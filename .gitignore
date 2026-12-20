@@ -1,0 +1,36 @@
+# Dependencies and package-manager stores
+node_modules/
+.pnpm-store/
+
+# Build and tool caches
+dist/
+.vite/
+.vite-temp/
+.vite-hooks/cache/
+.turbo/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Operating-system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editor metadata and temporary files
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+*.swo
+*~

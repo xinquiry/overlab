@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#13263c">
+  <meta name="description" content="胡闹实验室 · 午后实验课">
+  <link rel="icon" type="image/png" href="/胡闹实验室-图标.png">
+  <title>胡闹实验室 · 1-1 午后实验课</title>
+</head>
+<body>
+
+<div id="sky"></div><div id="rotate">横屏游玩，实验台会更大哦</div>
+<main id="game">
+<div id="floor"><div id="room"></div>
+<div id="dusk"></div><div id="target" hidden></div><div id="shadow"></div><div id="hero"></div><div id="island" hidden></div><div id="front"></div><div id="holding" hidden></div>
+<canvas id="fx" width="1600" height="1000"></canvas><div id="interactions"></div></div>
+<div id="logo"><h1></h1><div id="stage"><strong>1-1</strong>午后实验课</div></div>
+<div id="tickets"></div>
+<div id="stats"><div class="stat" id="time"></div><button id="pause" class="round" aria-label="暂停"></button><div class="stat" id="points"></div><button id="sound" class="round" aria-label="声音"></button></div>
+<div id="challenge" hidden aria-live="polite"></div><div id="combo" hidden></div>
+<div id="dock">
+<div id="keys"><kbd>WASD</kbd>移动<kbd>空格</kbd>互动<kbd>Shift</kbd>冲刺</div>
+<button id="start" class="primary"></button><div id="tip" hidden role="status"></div>
+<div id="right"><span id="clickhint"></span><button id="help" class="secondary"></button></div></div>
+<div id="shade" hidden><section class="panel" id="panel" role="dialog" aria-modal="true"></section></div>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
