@@ -1,12 +1,14 @@
 {
   "name": "overlab",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "scripts": {
     "dev": "vp dev",
     "build": "vp build",
     "preview": "vp preview",
+    "check": "vp check",
+    "test": "vp test",
     "prepare": "vp config"
   },
   "devDependencies": {
@@ -14,14 +16,14 @@
     "vite-plus": "catalog:"
   },
   "devEngines": {
-    "runtime": {
-      "name": "node",
-      "version": "24.23.0",
-      "onFail": "download"
-    },
     "packageManager": {
       "name": "pnpm",
       "version": "12.25.1",
+      "onFail": "download"
+    },
+    "runtime": {
+      "name": "node",
+      "version": "24.23.0",
       "onFail": "download"
     }
   }

@@ -29,3 +29,15 @@ release. Add a tool name to select part of the graph. For example, run
 - [ ] If setup, runtime, or package-manager behavior looks wrong, run `vp env doctor` and include its output when asking for help.
 
 <!--VITE PLUS END-->
+
+## Project Architecture
+
+Overlab (胡闹实验室) is a TypeScript static web game built with Vite+ and deployed to GitHub Pages (`dist/`).
+
+- `src/engine/`: Pure game simulation (navigation, recipes, hazards, state updates, level validator). Keep it DOM-free so tests can run headless simulations.
+- `src/content/`: Declarative game data (`disciplines/`, `levels/`, `characters/`, `overworld.ts`, `assets.ts`). One file per level/discipline to keep parallel edits conflict-free. Store images as real files in `src/assets/` rather than Base64 strings.
+- `src/render/`, `src/scenes/`, `src/input/`, `src/audio/`, `src/ui/`, `src/storage/`: Presentation, campus overworld, local co-op / gamepad input, WebAudio, and versioned `localStorage` persistence.
+- `docs/gameplay-design.md`: Living gameplay, discipline, level, hazard, and character design doc.
+- `prototype/legacy.html`: Preserved original single-file prototype for regression reference (ignored by lint/format).
+
+Before finishing changes, verify with `vp check`, `vp test`, and `vp build`. Every registered level in `src/content/levels/` is automatically validated for crafting solvability, spawn/dock reachability, and headless bot completion by `tests/levels/validate-levels.test.ts`.

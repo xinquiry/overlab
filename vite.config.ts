@@ -1,0 +1,30 @@
+import { defineConfig } from "vite-plus";
+
+export default defineConfig(({ mode }) => ({
+  staged: {
+    "*": "vp check --fix",
+  },
+  fmt: {
+    ignorePatterns: ["prototype/**", "dist/**"],
+  },
+  lint: {
+    ignorePatterns: ["prototype/**", "dist/**"],
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    rules: {
+      "vite-plus/prefer-vite-plus-imports": "error",
+    },
+    options: {
+      typeAware: true,
+      typeCheck: true,
+    },
+  },
+  test: {
+    include: ["tests/**/*.test.ts"],
+  },
+  // Project pages are served from /<repository>/ on github.io.
+  base: mode === "production" ? "./" : "/",
+  build: {
+    target: "es2020",
+    assetsInlineLimit: 4096,
+  },
+}));
