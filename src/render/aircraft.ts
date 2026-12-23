@@ -174,6 +174,31 @@ export function buildAircraft(sky: T.Texture) {
     bevelThickness: 0.045,
   });
   fit(fin.translate(0, 0, -0.0525).rotateY(-Math.PI / 2), red);
+  // Separate control surfaces pivot along the trailing edge, in aircraft coordinates.
+  const surfaces = [-1, 1].map((side) => {
+    function hinge(x: number, y: number, z: number, w: number, chord: number) {
+      const panel = new T.Group();
+      panel.position.set(x * side, y, z);
+      body.add(panel);
+      fit(new T.BoxGeometry(w, 0.044, chord), enamel, 0, 0, chord / 2, panel);
+      fit(new T.BoxGeometry(w, 0.05, 0.038), ink, 0, 0, 0, panel);
+      fit(new T.BoxGeometry(w, 0.047, 0.064), red, 0, 0, chord - 0.035, panel);
+      return panel;
+    }
+    const flap = hinge(2.54, 1.15, 0.394, 2.97, 0.362);
+    const aileron = hinge(5.43, 1.15, 0.394, 2.69, 0.282);
+    const elevator = hinge(1.26, 0.52, 5.412, 1.9, 0.231);
+    // Streamlined survey pods and forward-facing optical ports.
+    fit(sphere, ink, side * 5.74, 0.934, -0.82).scale.set(0.188, 0.198, 0.825);
+    fit(sphere, steel, side * 5.74, 0.932, -1.508).scale.set(0.136, 0.144, 0.21);
+    fit(sphere, glass, side * 5.74, 0.932, -1.65).scale.set(0.101, 0.101, 0.091);
+    fit(sphere, red, side * 5.74, 0.939, -0.15).scale.set(0.115, 0.124, 0.2);
+    return { side, flap, aileron, elevator };
+  });
+  const beacon = new T.MeshBasicMaterial({ color: 0xff4631 });
+  fit(sphere, beacon, 0, 2.766, 5.43).scale.set(0.087, 0.072, 0.138);
+  brace([0, 0.91, 1.65], [0, 1.44, 1.93], 0.037, ink);
+  brace([0, 1.44, 1.93], [0, 2.68, 5.18], 0.009, steel);
   const rubber = paint(0x15191d, 0.04, 0.86);
   function wheel(x: number, z: number, r: number) {
     const y = -2.06 + r;
@@ -250,8 +275,27 @@ export function buildAircraft(sky: T.Texture) {
     depthWrite: false,
     side: T.DoubleSide,
   });
-  fit(new T.CircleGeometry(1.62, 64), blur, 0, 0, 0, propeller);
+  const disc = fit(new T.CircleGeometry(1.62, 64), blur, 0, 0, 0, propeller);
   for (const sign of [-1, 1])
     fit(sphere, ink, 0, 0.83 * sign, 0, propeller).scale.set(0.095, 0.8, 0.026);
-  return { body, propeller };
+  for (const sign of [-1, 1])
+    fit(sphere, red, 0, sign * 1.545, 0, propeller).scale.set(0.052, 0.09, 0.031);
+  function animate(
+    time: number,
+    dt: number,
+    bank: number,
+    pitch: number,
+    landing: boolean,
+    parked: boolean,
+  ) {
+    disc.visible = !parked;
+    if (!parked) propeller.rotation.z += dt * 57;
+    beacon.color.setHex(!parked && time % 1.3 < 0.12 ? 0xfff1bc : 0xdf3014);
+    for (const { side, flap, aileron, elevator } of surfaces) {
+      flap.rotation.x = T.MathUtils.damp(flap.rotation.x, landing ? 0.5 : 0, 4, dt);
+      aileron.rotation.x = -side * bank * 0.74;
+      elevator.rotation.x = -pitch * 1.3;
+    }
+  }
+  return { body, animate };
 }

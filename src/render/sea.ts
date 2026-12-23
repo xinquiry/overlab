@@ -88,7 +88,9 @@ export function buildSea(scene: T.Scene, shallows: T.DataTexture) {
       float shoal=texture2D(shallows,(p+1.5*wave)/${COAST_SIZE.toFixed(1)}+0.5).r;
       water=mix(water,vec3(0.042,0.48,0.46),smoothstep(0.,1.,shoal)*0.8);
       vec3 color=mix(water,skyColor(bounced),0.066+0.69*fresnel);
-      color+=vec3(0.48,0.52,0.46)*smoothstep(0.85,1.05,shoal+wave.x*0.13);
+      float crest = sin(shoal*36.0-time*1.85+wave.y*2.9);
+      float surf = smoothstep(0.35,0.93,shoal)*smoothstep(0.48,1.,crest);
+      color+=vec3(0.54,0.62,0.59)*(0.65*surf+smoothstep(0.88,1.06,shoal+wave.x*0.13));
       color+=vec3(1.,0.72,0.39)*(pow(spec,440.)*3.4+pow(spec,55.)*0.15);
       gl_FragColor=vec4(mix(color,haze,1.-exp(-range*range*0.00000048)),1.);
       #include <colorspace_fragment>

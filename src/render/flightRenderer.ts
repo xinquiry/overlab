@@ -138,7 +138,7 @@ export class FlightRenderer {
       this.camera.updateProjectionMatrix();
     }
     const time = this.elapsed;
-    const { body, propeller } = this.plane;
+    const { body, animate } = this.plane;
     const clearance = Math.max(0, ship.altitude - RUNWAY.elevation - RUNWAY.gearHeight);
     const air = Math.min(1, clearance / 18);
     const parked = ship.phase === "parked";
@@ -150,7 +150,14 @@ export class FlightRenderer {
       -ship.bank + air * 0.025 * Math.sin(time * 0.94),
       "YXZ",
     );
-    if (!parked) propeller.rotation.z += dt * 57;
+    animate(
+      time,
+      dt,
+      ship.bank,
+      ship.pitch,
+      ship.phase === "descent" || ship.phase === "rollout",
+      parked,
+    );
     this.shadow.visible = onRoute && clearance < 19 && Math.abs(ship.along) < 100;
     if (this.shadow.visible) {
       body.updateMatrixWorld();
@@ -168,7 +175,7 @@ export class FlightRenderer {
     );
     const yaw = ship.heading - this.cameraOffset + this.orbit;
     const distance = Math.max(20 + air * 2, 29 / this.camera.aspect) + (ship.boost > 0 ? 1 : 0);
-    const heightAngle = 0.27 + air * 0.083 + this.elevation;
+    const heightAngle = 0.37 - air * 0.017 + this.elevation;
     this.eye.set(
       -Math.sin(yaw) * distance,
       Math.tan(heightAngle) * distance,

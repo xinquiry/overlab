@@ -57,6 +57,17 @@ export function buildCoast(scene: T.Scene) {
     roughness: 0.95,
   });
   function island(cx: number, cz: number, r: number, peak: number, station?: OverworldNode) {
+    const biome = station?.station;
+    const vegetation = new T.Color(
+      biome === "greenhouse"
+        ? 0x489960
+        : biome === "industrial"
+          ? 0x96964d
+          : biome === "antenna"
+            ? 0x507861
+            : grass,
+    );
+    const beach = biome === "dome" ? new T.Color(0xf0e1be) : sand;
     const heading = station ? runwayHeading(station) : 0;
     const cos = Math.cos(heading),
       sin = Math.sin(heading);
@@ -80,7 +91,11 @@ export function buildCoast(scene: T.Scene) {
     const shade = new T.Color();
     function elevation(x: number, z: number) {
       const m = relief(((x + cx) / r) * 4, ((z + cz) / r) * 4);
-      const d = Math.hypot(x, z * 1.1) / r;
+      const angle = Math.atan2(z, x);
+      const headland = station
+        ? 0.088 * Math.sin(angle * 3 + cx) + 0.046 * Math.cos(angle * 5 + cz)
+        : 0;
+      const d = (Math.hypot(x, z * 1.1) / r) * (1 + headland);
       const h = peak * (1.06 - d + (m - 0.56) * 1.03);
       return T.MathUtils.lerp(9, h, clearing(x, z));
     }
@@ -108,15 +123,15 @@ export function buildCoast(scene: T.Scene) {
       const turf = noise(wx / 19, wz / 19);
       shade
         .copy(rock)
-        .lerp(grass, far ? 0.15 : turf)
-        .lerp(sand, 1 - T.MathUtils.smoothstep(y, 0.8, 4));
+        .lerp(vegetation, far ? 0.15 : turf)
+        .lerp(beach, 1 - T.MathUtils.smoothstep(y, 1.1, biome === "greenhouse" ? 6 : 4));
       if (far) shade.lerp(snow, T.MathUtils.smoothstep(y + grain * 40, peak * 0.71, peak * 0.94));
       shade.multiplyScalar(1.26 + grain * 0.65);
       colors.push(shade.r, shade.g, shade.b);
       if (far || y < 0 || runway < 0.48) continue;
       if (station && Math.abs(x * cos + z * sin - RUNWAY.offset) < 20) continue;
       const tree = y > 4 && grain < 0.22 && turf > 0.25;
-      if (!tree && grain > 0.045) continue;
+      if (!tree && grain > (y < 2.5 ? 0.108 : 0.045)) continue;
       const k = hash(i + 37, cz);
       dummy.position.set(wx, y - (tree ? 1 : 0.3), wz);
       dummy.rotation.set(tree ? 0 : k, grain * 40, tree ? k * 0.12 - 0.06 : grain);
@@ -134,7 +149,7 @@ export function buildCoast(scene: T.Scene) {
   }
 
   OVERWORLD_NODES.forEach((n) => {
-    island(n.x, n.y, 136, 43, n);
+    island(n.x, n.y, 136, n.station === "greenhouse" ? 31 : n.station === "antenna" ? 52 : 43, n);
     buildStation(scene, n);
   });
   for (const [x, z, r, h] of OUTER_ISLANDS) {
@@ -254,16 +269,56 @@ function buildStation(scene: T.Scene, node: OverworldNode) {
     if (node.station === "greenhouse") part(new T.SphereGeometry(8, 18, 10), 0x6c9da2, cx, ht, cz);
   }
   const white = 0xeee8d6;
-  cylinder(3.3, 21, white, -7, 10.5, 35);
-  cylinder(5.15, 1.1, trim, -7, 20, 35);
-  cylinder(4.6, 3, 0x263e4c, -7, 22, 35);
-  cylinder(5.1, 0.85, white, -7, 23.7, 35);
-  cylinder(0.18, 9, 0xb3b6b6, -7, 28, 35);
+  // The tower sits beyond the apron, clear of the chase camera on rollout.
+  const towerX = 34;
+  cylinder(3.3, 21, white, towerX, 10.5, 30);
+  for (const y of [2, 14, 18]) cylinder(3.35, 0.7, trim, towerX, y, 30);
+  for (let j = 0; j < 10; j++) {
+    const angle = (j * Math.PI) / 5;
+    cylinder(0.125, 3.1, white, towerX + 4.55 * Math.cos(angle), 22, 30 + 4.55 * Math.sin(angle));
+  }
+  cylinder(5.15, 1.1, trim, towerX, 20, 30);
+  cylinder(4.6, 3, 0x263e4c, towerX, 22, 30);
+  cylinder(5.1, 0.85, white, towerX, 23.7, 30);
+  cylinder(0.18, 9, 0xb3b6b6, towerX, 28, 30);
+  if (node.station === "greenhouse") {
+    for (const z of [-31, 0, 31]) {
+      const y = z === 0 ? 13 : 8;
+      for (let i = 0; i < 6; i++) {
+        part(
+          new T.TorusGeometry(8.1, 0.135, 5, 32).rotateY((i * Math.PI) / 6),
+          0xb9ddd0,
+          15 + (z * 4) / 31,
+          y,
+          z,
+        );
+      }
+    }
+  }
+  if (node.levelId === "phys-2-2") {
+    for (const x of [6, 21]) {
+      for (const z of [-36, -17, 0, 17, 36]) cylinder(0.78, 18, trim, x, 9, z);
+      box(2.8, 1, 78, 0x153653, x, 18, 0);
+      for (const s of [-1, 1]) box(0.32, 0.2, 78, 0x67e1ec, x + s, 18.56, 0);
+      for (let k = 0; k < 3; k++) {
+        const z = (x === 6 ? -28 : 7) + k * 8;
+        box(2.8, 2.5, 7.8, white, x, 19.85, z);
+        box(2.93, 1, 7.9, 0x245670, x, 20, z);
+      }
+    }
+  }
+  if (node.levelId === "chem-1-3") {
+    for (const z of [-30, 30]) {
+      cylinder(7, 13, 0xb8dbde, 14, 15, z);
+      for (const h of [12, 18, 21]) cylinder(7.18, 0.8, 0x18869c, 14, h, z);
+      part(new T.SphereGeometry(7, 20, 10).scale(1, 0.36, 1), white, 14, 21, z);
+    }
+  }
   if (node.station === "dome") {
     part(new T.SphereGeometry(6.8, 20, 14), white, 10, 16, 0);
     cylinder(7, 1.3, trim, 10, 14, 0);
   }
-  if (node.station === "antenna") {
+  if (node.station === "antenna" && node.levelId !== "phys-2-2") {
     cylinder(1, 14, white, 12, 20, 0);
     part(
       new T.SphereGeometry(10, 28, 10, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5)
@@ -276,7 +331,7 @@ function buildStation(scene: T.Scene, node: OverworldNode) {
     );
     cylinder(0.42, 7, trim, 12, 30, 0);
   }
-  if (node.station === "industrial")
+  if (node.station === "industrial" && node.levelId !== "chem-1-3")
     for (let i = 0; i < 3; i++)
       for (let j = 0; j < 7; j++) cylinder(1.7, 4, j % 2 ? white : trim, i * 6, 2 + j * 4, -14);
   for (let i = 0; i < 4; i++) {
