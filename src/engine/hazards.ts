@@ -87,6 +87,7 @@ export function triggerHazard(
   if (hazard.createsSpill || hazard.effect === "spill") {
     world.spills.push({
       id: ++world.spillSeq,
+      stationId: station.id,
       x: spillSpot.x,
       y: spillSpot.y,
       radius: 0.95,

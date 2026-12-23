@@ -23,13 +23,22 @@ function makeHead(m: LabModels, body: T.Group, id: string, accent: string) {
   m.oval(head, "#aacfd4", 0, -0.105, 0.096, 0.124, 0.094, 0.098);
   for (let i = 0; i < 3; i++)
     m.box(head, "#7daaad", 0, -0.07 - i * 0.031, 0.19 - i * 0.004, 0.102, 0.008, 0.007);
-  m.box(head, "#142732", 0, 0.003, 0.126, 0.306, 0.114, 0.092, 0.04);
-  for (const s of [-1, 1]) {
-    m.box(head, "#285669", s * 0.071, 0.003, 0.167, 0.129, 0.078, 0.035, 0.016).rotation.y =
-      s * 0.14;
-    m.box(head, m.steel, s * 0.076, 0.027, 0.185, 0.09, 0.009, 0.004).rotation.y = s * 0.14;
-    m.box(head, accent, s * 0.154, 0.007, 0.113, 0.013, 0.046, 0.057, 0.005);
+  // A coloured gasket frames clear goggles. Separate eyelids keep the gaze readable from above.
+  const eyes = group(head, 0, 0.009, 0.17);
+  m.box(head, "#153040", 0, 0.006, 0.133, 0.335, 0.123, 0.081, 0.036);
+  m.box(head, accent, 0, 0.009, 0.161, 0.324, 0.112, 0.044, 0.021);
+  for (const side of [-1, 1]) {
+    const x = side * 0.078;
+    m.box(head, "#dff6f5", x, 0.009, 0.182, 0.142, 0.086, 0.018, 0.009);
+    m.oval(eyes, "#172539", x * 0.87, 0.004, 0.024, 0.026, 0.038, 0.012);
+    m.oval(eyes, "#ffffff", x * 0.87 - 0.007, 0.018, 0.035, 0.008);
+    m.box(head, hair, x, 0.061, 0.176, 0.091, 0.014, 0.016, 0.006).rotation.z = side * 0.085;
+    m.box(head, accent, side * 0.157, 0.004, 0.057, 0.023, 0.051, 0.155, 0.011);
+    m.oval(head, "#214555", side * 0.087, -0.102, 0.166, 0.037, 0.036, 0.021);
+    m.oval(head, accent, side * 0.087, -0.102, 0.18, 0.025, 0.025, 0.012);
   }
+  eyes.removeFromParent();
+  m.bake(eyes);
   m.oval(head, hair, 0, 0.082, -0.024, 0.17, 0.15, 0.177);
   m.oval(head, hair, 0, 0.006, -0.102, 0.146, 0.155, 0.095);
   if (id === "berry") {
@@ -53,8 +62,8 @@ function makeHead(m: LabModels, body: T.Group, id: string, accent: string) {
         head,
         hair,
         0.031 * i,
-        0.147 - 0.003 * i * i,
-        0.029,
+        0.164 - 0.003 * i * i,
+        0.012,
         0.053,
         0.096,
         0.168 - 0.003 * i * i,
@@ -68,7 +77,10 @@ function makeHead(m: LabModels, body: T.Group, id: string, accent: string) {
     if (id === "plum") m.oval(head, hair, 0, -0.02, -0.259, 0.104, 0.233, 0.091).rotation.x = 0.29;
   }
   m.bake(head);
-  return head;
+  head.add(eyes);
+  head.scale.setScalar(1.38);
+  head.position.y = 0.82;
+  return { head, eyes };
 }
 
 export function researcher(m: LabModels, parent: T.Object3D, id: string) {
@@ -96,8 +108,15 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
   m.box(body, navy, -0.139, 0.31, 0.132, 0.116, 0.14, 0.013, 0.009);
   m.box(body, accent, -0.139, 0.321, 0.142, 0.101, 0.084, 0.009);
   m.box(body, coat, -0.139, 0.288, 0.149, 0.083, 0.022, 0.005);
+  // A back yoke, utility pouch and clipped pens distinguish players walking away.
+  m.box(body, navy, 0, 0.25, -0.141, 0.24, 0.24, 0.064, 0.03);
+  m.box(body, accent, 0, 0.27, -0.18, 0.21, 0.14, 0.028, 0.013);
+  for (const s of [-1, 1]) {
+    m.box(body, accent, s * 0.16, 0.416, -0.111, 0.041, 0.202, 0.038, 0.013).rotation.z = -s * 0.23;
+    m.tube(body, s === 1 ? accent : navy, 0.123 + s * 0.025, 0.049, 0.137, 0.014, 0.091);
+  }
   m.bake(body);
-  const head = makeHead(m, body, id, accent);
+  const { head, eyes } = makeHead(m, body, id, accent);
   const limbs = [-1, 1].map((s) => {
     const leg = group(hip, s * 0.117, 0, 0);
     m.tube(leg, navy, 0, -0.235, 0, 0.087, 0.451, 0.115);
@@ -107,6 +126,7 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
     m.tube(knee, navy, 0, -0.204, 0, 0.073, 0.415, 0.092);
     m.box(knee, "#142330", 0, -0.421, 0.05, 0.169, 0.15, 0.305, 0.058);
     m.box(knee, "#47565d", 0, -0.487, 0.052, 0.173, 0.037, 0.315, 0.016);
+    m.box(knee, accent, 0, -0.37, 0.094, 0.157, 0.033, 0.052, 0.015);
     m.bake(knee);
     const arm = group(body, s * 0.247, 0.479, 0);
     m.oval(arm, coat, 0, -0.027, 0, 0.098, 0.117, 0.106);
@@ -148,7 +168,14 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
       0.127 * Math.sin((Math.PI * p.bump) / 0.24);
     body.rotation.x = p.stun ? 0.53 : working * 0.21 + (running ? 0.34 : p.walk ? 0.116 : 0);
     body.rotation.z = p.stun ? 0.18 * Math.sin(t * 13) : 0.037 * stride;
-    head.rotation.set(-0.15 + working * 0.29, 0.075 * Math.sin(t * 2), 0);
+    const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+    head.rotation.set(
+      -0.33 + working * 0.33 + (p.stun ? 0.26 : 0),
+      0.075 * Math.sin(t * 2) + T.MathUtils.clamp(turn, -0.38, 0.38),
+      p.stun ? 0.22 * Math.cos(t * 13) : -0.045 * stride,
+    );
+    eyes.scale.y = p.stun ? 0.13 : 1 - 0.94 * Math.pow(Math.max(0, Math.cos(t * 1.73)), 180);
+    body.rotation.y = p.hand ? 0 : -0.086 * stride;
     const carry = !!p.hand;
     for (const { leg, knee, arm, elbow, s } of limbs) {
       const bend = p.walk ? Math.max(0, -s * Math.cos(phase)) * (running ? 1.15 : 0.72) : 0;
@@ -180,9 +207,9 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
 export function portrait(renderer: T.WebGLRenderer, id: string) {
   const scene = new T.Scene(),
     models = new LabModels();
-  const camera = new T.OrthographicCamera(-0.61, 0.61, 0.61, -0.61, 0.01, 12);
-  camera.position.set(1.28, 1.94, 4);
-  camera.lookAt(0, 1.38, 0);
+  const camera = new T.OrthographicCamera(-0.68, 0.68, 0.68, -0.68, 0.01, 12);
+  camera.position.set(1.28, 2.07, 4);
+  camera.lookAt(0, 1.54, 0);
   scene.background = new T.Color("#243a4a");
   const light = new T.DirectionalLight("#fff1db", 2.4);
   light.position.set(2, 4, 3);

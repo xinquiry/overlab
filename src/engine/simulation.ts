@@ -101,6 +101,7 @@ function canAcceptInput(
 ): RecipeDefinition[] {
   const combined = [...existingInputs, nextItem];
   return candidateRecipes.filter((recipe) => {
+    if (recipe.ordered) return combined.every((item, i) => recipe.inputs[i] === item);
     const remaining = [...recipe.inputs];
     for (const item of combined) {
       const idx = remaining.indexOf(item);
@@ -135,7 +136,8 @@ function remainingNeededItems(
       remaining.splice(idx, 1);
     }
     if (valid) {
-      for (const item of remaining) needed.add(item);
+      if (recipe.ordered && remaining[0]) needed.add(remaining[0]);
+      else for (const item of remaining) needed.add(item);
     }
   }
   return [...needed];
@@ -223,6 +225,9 @@ export function createWorld(
     completed: 0,
     missed: 0,
     boosts: 0,
+    breakerId: level.stations.find((s) => s.kind === "breaker")?.id,
+    receiverId: level.stations.find((s) => s.kind === "receiver")?.id,
+    powerTripped: false,
     hazardsTriggered: 0,
     hazardsCleared: 0,
     discoveredAccidents: [],
@@ -317,6 +322,8 @@ export function canAssistStation(
     player.stun <= 0 &&
     !player.hand &&
     !!st &&
+    !st.queued &&
+    !world.powerTripped &&
     !st.onFire &&
     st.left > 0 &&
     player.nearestStation === stationId
@@ -380,6 +387,17 @@ function finishProcessor(
   events: SimEvent[],
 ): void {
   station.left = 0;
+  if (station.stationType === "rail" && world.receiverId) {
+    const exit = world.stations[world.receiverId]!;
+    exit.stash = station.out;
+    exit.pickupSeconds = 8;
+    station.out = "";
+    station.activeRecipeId = null;
+    station.input = [];
+    say(world, "模块到站！八秒内去右端取件", "good", 1.6, events);
+    events.push({ type: "sound", sfx: "ding" });
+    return;
+  }
   station.ready = true;
   station.burnTimer = 0;
   station.flashUntil = world.elapsed + 0.65;
@@ -426,7 +444,15 @@ export function assistStation(
   events: SimEvent[],
 ): void {
   const station = world.stations[stationId];
-  if (!station || !station.stationType || station.left <= 0 || station.onFire) return;
+  if (
+    !station ||
+    !station.stationType ||
+    station.left <= 0 ||
+    station.onFire ||
+    world.powerTripped ||
+    station.queued
+  )
+    return;
   const skill = discipline.stationSkills[station.stationType];
   if (!skill) return;
 
@@ -584,9 +610,7 @@ export function interactAtStation(
   if (spec.face !== undefined) {
     player.face = spec.face;
   } else {
-    const firstObs = level.obstacles[0];
-    const cx = firstObs ? (firstObs.minX + firstObs.maxX) / 2 : 0;
-    const cy = firstObs ? (firstObs.minY + firstObs.maxY) / 2 : -0.2;
+    const [cx, cy] = level.lab?.positions[stationId] ?? [0, -0.2];
     faceVector(player, cx - player.x, cy - player.y);
   }
   player.bump = 0.24;
@@ -621,6 +645,7 @@ export function interactAtStation(
     } else if (player.hand === EXTINGUISHER_ITEM_ID) {
       emitTransfer(world, discipline, player, player.hand, station.id, false, station.kind, events);
       player.hand = "";
+      player.freshness = undefined;
       events.push({ type: "sound", sfx: "put" });
     } else {
       say(world, "先放下手里的样品，才能拿灭火器", "warn", 1.5, events);
@@ -629,7 +654,40 @@ export function interactAtStation(
     return;
   }
 
+  if (station.kind === "receiver") {
+    if (player.hand || !station.stash) {
+      say(world, player.hand ? "先腾出手再取件" : "从左端投放基板，右端取件", "warn", 1.5, events);
+      return;
+    }
+    player.hand = station.stash;
+    station.stash = "";
+    station.pickupSeconds = undefined;
+    emitTransfer(world, discipline, player, player.hand, station.id, true, station.kind, events);
+    events.push({ type: "sound", sfx: "pop" });
+    return;
+  }
+  if (
+    station.stationType === "rail" &&
+    world.receiverId &&
+    world.stations[world.receiverId]?.stash
+  ) {
+    say(world, "先去右端取走上一个模块", "warn", 1.5, events);
+    return;
+  }
+  if (station.kind === "breaker") {
+    if (world.powerTripped) {
+      world.powerTripped = false;
+      world.hazardsCleared++;
+      events.push({ type: "sound", sfx: "switch" });
+      say(world, "已合闸，第三台设备排队启动", "good", 2, events);
+    } else say(world, "最多同时运行两台仪器", "", 1.5, events);
+    return;
+  }
   if (station.kind === "processor") {
+    if (world.powerTripped) {
+      say(world, "已断电，请先合闸", "warn", 1.6, events);
+      return;
+    }
     const candidates = getRecipesForStation(discipline, station.stationType);
     if (station.ready) {
       if (player.hand) {
@@ -640,6 +698,7 @@ export function interactAtStation(
       const produced = station.out;
       emitTransfer(world, discipline, player, produced, station.id, true, station.kind, events);
       player.hand = produced;
+      player.freshness = discipline.items[produced]?.freshSeconds;
       station.ready = false;
       station.input = [];
       station.activeRecipeId = null;
@@ -693,6 +752,7 @@ export function interactAtStation(
           const item = player.hand;
           emitTransfer(world, discipline, player, item, station.id, false, station.kind, events);
           player.hand = "";
+          player.freshness = undefined;
           triggerHazard(world, level, station, spec, hazard, events);
           return;
         }
@@ -713,6 +773,7 @@ export function interactAtStation(
     emitTransfer(world, discipline, player, item, station.id, false, station.kind, events);
     station.input.push(item);
     player.hand = "";
+    player.freshness = undefined;
     events.push({ type: "sound", sfx: "put" });
 
     const doneRecipe = findCompletedRecipe(matching, station.input);
@@ -721,6 +782,17 @@ export function interactAtStation(
       station.out = doneRecipe.output;
       station.duration = doneRecipe.duration;
       station.left = doneRecipe.duration;
+      if (world.breakerId && Object.values(world.stations).filter((s) => s.left > 0).length > 2) {
+        station.queued = true;
+        world.powerTripped = true;
+        world.hazardsTriggered++;
+        world.streak = 0;
+        say(world, "过载跳闸！到右下角按总电闸恢复供电", "danger", 2.6, events);
+        events.push(
+          { type: "sound", sfx: "bad" },
+          { type: "burst", x: spec.anchor[0], y: spec.anchor[1], color: "#ffdb54", count: 18 },
+        );
+      }
       station.taps = 0;
       station.heat = 0;
     } else {
@@ -750,6 +822,7 @@ export function interactAtStation(
     }
     emitTransfer(world, discipline, player, player.hand, station.id, false, station.kind, events);
     player.hand = "";
+    player.freshness = undefined;
     events.push({ type: "sound", sfx: "put" });
     return;
   }
@@ -769,6 +842,7 @@ export function interactAtStation(
       emitTransfer(world, discipline, player, prevStash, station.id, true, station.kind, events);
     }
     station.stash = prevHand;
+    [station.freshness, player.freshness] = [player.freshness, station.freshness];
     events.push({ type: "sound", sfx: "put" });
     return;
   }
@@ -842,6 +916,7 @@ export function interactAtStation(
     events.push({ type: "burst", x: ax, y: ay + 4, color: "#ffcb26", count: 19 });
     events.push({ type: "floatText", x: ax + 107, y: ay - 30, text: `+${earned}` });
     player.hand = "";
+    player.freshness = undefined;
     replaceOrder(world, level, discipline, targetOrder);
     events.push({ type: "sound", sfx: "ok" });
     return;
@@ -889,14 +964,23 @@ export function commandGoToStation(
   if (!player || !spec || player.stun > 0) return;
 
   player.dash = 0;
-  if (findNearestStation(player, level) === stationId) {
+  const cleanup =
+    player.hand === EXTINGUISHER_ITEM_ID && !world.stations[stationId]?.onFire
+      ? world.spills.find((spill) => spill.stationId === stationId)
+      : undefined;
+  if (
+    cleanup
+      ? distance(player, cleanup) <= cleanup.radius + 0.75
+      : findNearestStation(player, level) === stationId
+  ) {
     player.route = [];
     player.destination = "";
     interactAtStation(world, level, discipline, player, stationId, events);
     return;
   }
 
-  const paths = spec.docks
+  const docks: [number, number][] = cleanup ? [[cleanup.x, cleanup.y]] : spec.docks;
+  const paths = docks
     .map(([x, y]) => findPath(player, { x, y }, level.bounds, level.obstacles))
     .filter((p) => p.length > 0);
   if (paths.length === 0) return;
@@ -1054,6 +1138,12 @@ export function computeGuidance(
   const player = world.players.find((p) => p.id === world.activePlayerId) ?? world.players[0];
   if (!player) return { targetStationId: "", text: "", iconKey: "" };
 
+  if (world.powerTripped && world.breakerId)
+    return {
+      targetStationId: world.breakerId,
+      text: "去右下角合闸恢复供电",
+      iconKey: "breaker",
+    };
   // Emergency priority: burning station!
   const burningStation = Object.values(world.stations).find((s) => s.onFire);
   if (burningStation) {
@@ -1088,6 +1178,24 @@ export function computeGuidance(
     }
   }
 
+  if (player.hand === EXTINGUISHER_ITEM_ID) {
+    const spill = world.spills[0];
+    const station = spill && getStationSpec(level, spill.stationId);
+    if (station)
+      return {
+        targetStationId: station.id,
+        text: `再点${station.label}清理地面泼洒`,
+        iconKey: player.hand,
+      };
+    return {
+      targetStationId: level.stations.find((s) => s.kind === "extinguisher")?.id ?? "",
+      text: "将灭火器归还安全架",
+      iconKey: player.hand,
+    };
+  }
+  if (!player.hand && world.receiverId && world.stations[world.receiverId]?.stash) {
+    return { targetStationId: world.receiverId, text: "去右侧出料口取模块", iconKey: "module" };
+  }
   const localId = player.nearestStation;
   if (localId && canAssistStation(world, player, localId)) {
     const st = world.stations[localId];
@@ -1101,7 +1209,7 @@ export function computeGuidance(
             ? "过热了，松开再试"
             : "继续按住，进绿区松开";
       } else if (skill.kind === "mash") {
-        text = `再点或按空格 ${Math.max(1, skill.taps - st.taps)} 次，加速搅拌`;
+        text = `再点或按空格 ${Math.max(1, skill.taps - st.taps)} 次，加速${skill.verb}`;
       }
       return { targetStationId: localId, text, iconKey: "" };
     }
@@ -1190,7 +1298,8 @@ export function computeGuidance(
       const procSt = procId ? world.stations[procId] : undefined;
       if (procSt) {
         if (procSt.ready && procSt.out === productId) return procId;
-        if (procSt.left > 0 && procSt.out === productId) return procId;
+        if (procSt.left > 0 && procSt.out === productId)
+          return procSt.stationType === "rail" && world.receiverId ? world.receiverId : procId;
         const missingInput = recipe.inputs.find((inp) => !procSt.input.includes(inp));
         if (missingInput) return resolveStep(missingInput, depth + 1);
       }
@@ -1204,10 +1313,12 @@ export function computeGuidance(
   const targetState = targetId ? world.stations[targetId] : undefined;
   let text = "";
 
-  if (targetState?.kind === "tray") {
+  if (targetState?.kind === "receiver") {
+    text = "模块运输中，在右侧出料口等候";
+  } else if (targetState?.kind === "tray") {
     text = player.hand
-      ? `先把${getItemName(discipline, player.hand)}暂存到暂存台`
-      : `去暂存台取走${getItemName(discipline, targetState.stash)}`;
+      ? `先把${getItemName(discipline, player.hand)}放到${targetSpec?.label}`
+      : `去${targetSpec?.label}取走${getItemName(discipline, targetState.stash)}`;
   } else if (targetState?.kind === "bin") {
     text = "暂存台已满，可回收手中物品";
   } else if (targetState?.kind === "deliver") {
@@ -1270,12 +1381,44 @@ export function stepWorld(
     return events;
   }
 
+  const exit = world.receiverId ? world.stations[world.receiverId] : undefined;
+  if (exit?.stash && exit.pickupSeconds !== undefined && (exit.pickupSeconds -= dt) <= 1e-8) {
+    exit.pickupSeconds = undefined;
+    exit.stash = "";
+    world.hazardsTriggered++;
+    world.streak = 0;
+    say(world, "超时未取，模块已回收", "warn", 1.8, events);
+    events.push({ type: "sound", sfx: "bad" });
+  }
+  for (const p of world.players) {
+    if (p.freshness === undefined) continue;
+    p.freshness -= dt;
+    if (p.freshness <= 1e-8) {
+      p.freshness = undefined;
+      p.hand = "";
+      p.route = [];
+      p.destination = "";
+      world.hazardsTriggered++;
+      world.streak = 0;
+      const pos = floorToStage(p);
+      events.push(
+        { type: "burst", x: pos.x, y: pos.y - 88, color: "#71c86e", count: 20 },
+        { type: "sound", sfx: "bad" },
+      );
+      say(world, "星光花已经枯萎，下次先放冰箱", "warn", 2, events);
+    }
+  }
   // Update floor spills
   for (const spill of world.spills) {
     spill.remaining -= dt;
   }
   world.spills = world.spills.filter((s) => s.remaining > 0);
 
+  // After resetting an overload the first two jobs resume, then the queued one.
+  if (world.breakerId && !world.powerTripped) {
+    const jobs = Object.values(world.stations).filter((s) => s.left > 0);
+    if (jobs.length <= 2) for (const job of jobs) job.queued = false;
+  }
   // Update processors
   for (const spec of level.stations) {
     if (spec.kind !== "processor") continue;
@@ -1302,7 +1445,7 @@ export function stepWorld(
       continue;
     }
 
-    if (station.left <= 0) continue;
+    if (station.left <= 0 || world.powerTripped || station.queued) continue;
     station.left = Math.max(0, station.left - dt);
 
     const skill = station.stationType ? discipline.stationSkills[station.stationType] : undefined;

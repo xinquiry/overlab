@@ -1,6 +1,18 @@
 # 胡闹实验室
 
-一个面向浏览器分发的 2D HTML5 游戏原型。
+驾驶科研飞机穿梭群岛，在三分钟内完成实验订单。当前版本有 **3 个学科、6 个关卡、18 颗星**，支持单人、单人双控与本地双人同屏。
+
+## 快速试玩
+
+1. 按下方说明运行 `vp run dev`，打开终端显示的本地地址。推荐使用支持 WebGL 2 的浏览器。设备无法启用 WebGL 2 时，可以直接从底部任务栏选关，实验室使用二维画面。
+2. 在白礁分析站按空格自动降落，停稳后再按空格进入实验室。也可在航图或底部任务栏选择其他科研站。按 M 展开或收起航图。
+3. 点工位自动移动和互动。第一单依次点击泥盐水、过滤架，等加工结束后再点过滤架取出成品，最后点击提交。点击订单可切换追踪目标。
+4. 右上角切换操作模式。单人用 WASD 移动，空格互动，Shift 冲刺，双控用 Tab 或 Q 切人。本地双人时 P2 用方向键、回车和右 Shift。实验中按 H 打开手册，Esc 暂停。
+5. 结算时自动保存各关最佳成绩与星级。累计 1 至 5 星依次解锁安全规范演练、酸碱隔离室、电磁实验室、磁轨传输带和恒温培养室。调试时可在网址末尾加 `?unlockAll=1`。进度保存在当前浏览器，换设备或端口前可在图鉴中导出存档。
+
+详见[玩法与关卡设计](docs/gameplay-design.md)。
+
+## 工具链
 
 项目从一开始就使用 Vite+ 作为前端工具链入口，使用 pnpm 管理项目依赖。Vite+ 的全局命令是 `vp`，它负责解析项目固定的 Node.js 和 pnpm 版本，并统一提供开发、构建、检查和测试命令。
 
@@ -32,18 +44,20 @@ vp toolchain
 
 ```bash
 vp install
-vp dev
+vp run dev
 ```
 
 ## 构建发布
 
 ```bash
-vp build
-vp preview
+vp run check
+vp run test
+vp run build
+vp run preview
 ```
 
 `vp build` 和 `vp dev` 使用项目本地锁定的 Vite+ 工具链。需要执行 `package.json` 中的脚本时使用 `vp run <script>`。
 
-GitHub Pages 使用 `voidzero-dev/setup-vp` 初始化相同的 Vite+ 环境，然后运行 `vp build` 生成静态资源。
+推送到 `main` 或提交 PR 时自动运行检查、测试和生产构建。发布到 GitHub Pages 需手动运行工作流并勾选 `deploy_pages`。
 
 `prototype/legacy.html` 保留了迁移前的单文件版本，便于回归对照。

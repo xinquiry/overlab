@@ -71,7 +71,7 @@ export class LabRenderer {
     this.releaseRoom = buildRoom(m, scene, level);
     for (const spec of level.stations) {
       const animate = buildStation(m, scene, spec, level.lab!.positions[spec.id]!);
-      this.updates.push((w) => animate(w.stations[spec.id]!, w.elapsed));
+      this.updates.push((w) => animate(w.stations[spec.id]!, w.elapsed, w.powerTripped));
     }
     for (const player of world.players) {
       const actor = researcher(m, scene, player.characterId);
@@ -92,6 +92,7 @@ export class LabRenderer {
   }
   render(world: WorldState, dt: number) {
     for (const update of this.updates) update(world, dt);
+    this.sun.intensity = world.powerTripped ? 0.38 : 2.45;
     this.renderer.render(this.scene, this.camera);
   }
   dispose() {

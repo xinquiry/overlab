@@ -84,8 +84,18 @@ export function buildRoom(m: LabModels, scene: T.Scene, level: LevelDefinition) 
   const slab = new T.MeshStandardMaterial({ map: quartz, roughness: 0.35, metalness: 0.08 });
   const resin = new T.MeshStandardMaterial({ map: floor, roughness: 0.49, metalness: 0.08 });
   m.box(room, resin, 0, -0.06, 0, 16, 0.12, 12);
-  const paint = level.hazardsEnabled ? "#37556c" : "#28636a";
-  const accent = level.hazardsEnabled ? "#ec8d30" : "#56bcb7";
+  const paint =
+    level.theme.kind === "procedural"
+      ? level.theme.benchColor
+      : level.hazardsEnabled
+        ? "#37556c"
+        : "#28636a";
+  const accent =
+    level.theme.kind === "procedural"
+      ? level.theme.accentColor
+      : level.hazardsEnabled
+        ? "#ec8d30"
+        : "#56bcb7";
   function bench(x: number, z: number, w: number, d: number, n: number, angle = 0) {
     const b = group(room, x, 0, z);
     b.rotation.y = angle;
@@ -119,6 +129,15 @@ export function buildRoom(m: LabModels, scene: T.Scene, level: LevelDefinition) 
     );
   }
 
+  if (level.obstacles.some((o) => o.id === "partition")) {
+    for (const z of [-2.49, -0.77, 0.62, 1.04]) {
+      m.box(room, metal, 0, 1.635, z, 0.103, 1.34, 0.075);
+    }
+    m.box(room, m.glass, 0, 1.62, -1.637, 0.062, 1.243, 1.66);
+    m.box(room, m.glass, 0, 1.62, 0.83, 0.062, 1.243, 0.397);
+    m.box(room, accent, 0, 2.32, -0.73, 0.14, 0.08, 3.6);
+    m.box(room, ink, 0, 1.11, -1.63, 0.088, 0.055, 1.7);
+  }
   // Glazed rear wall, steel mullions, service ducts and perimeter equipment.
   const daylight = m.light("#fff0ce"),
     strip = m.light("#dcfffd");
@@ -177,6 +196,55 @@ export function buildRoom(m: LabModels, scene: T.Scene, level: LevelDefinition) 
     m.box(t, ink, 0, 0.022, 0.473, 0.789, 0.045, 0.26, 0.016);
     for (let i = 0; i < 4; i++) m.box(t, metal, 0, 0.048, 0.386 + 0.056 * i, 0.71, 0.038, 0.038);
   }
+  // Keep silhouettes low at the rear so the supply taps remain readable.
+  function planter(x: number, z: number) {
+    const p = group(room, x, counterHeight, z);
+    m.contact(p, 0, 0, 1.09, 0.83);
+    m.tube(p, "#aa5031", 0, 0.16, 0, 0.19, 0.32, 0.26);
+    m.tube(p, "#ef925e", 0, 0.315, 0, 0.28, 0.078);
+    m.tube(p, "#403030", 0, 0.358, 0, 0.241, 0.014);
+    for (let j = 0; j < 11; j++) {
+      const leaf = group(p, 0, 0.35, 0);
+      leaf.rotation.y = j * 2.4;
+      const angle = 0.3 + j * 0.11;
+      m.oval(
+        leaf,
+        ["#41905b", "#8fbd50", "#235c51"][j % 3]!,
+        0,
+        0.28 * Math.cos(angle),
+        0.28 * Math.sin(angle),
+        0.107,
+        0.32,
+        0.043,
+      ).rotation.x = angle;
+    }
+  }
+  function microscope(x: number, z: number) {
+    const r = group(room, x, counterHeight, z);
+    r.rotation.y = -0.68 * Math.sign(x);
+    m.contact(r, 0, 0, 1.44, 1.15);
+    m.box(r, ink, 0, 0.065, 0, 0.66, 0.13, 0.81, 0.06);
+    m.box(r, porcelain, 0, 0.515, -0.216, 0.19, 0.89, 0.24, 0.081).rotation.x = 0.16;
+    m.box(r, metal, 0, 0.388, 0.084, 0.68, 0.05, 0.44, 0.02);
+    m.tube(r, strip, 0, 0.425, 0.115, 0.118, 0.025);
+    m.box(r, porcelain, 0, 0.89, 0, 0.32, 0.217, 0.513, 0.07);
+    m.tube(r, ink, 0, 0.767, 0.118, 0.159, 0.088);
+    for (const s of [-1, 1]) {
+      m.tube(r, ink, s * 0.084, 1.064, 0.185, 0.069, 0.31).rotation.x = 0.42;
+      m.tube(r, m.steel, s * 0.078, 0.656, 0.12, 0.05, 0.157).rotation.z = s * 0.22;
+      m.tube(r, accent, s * 0.15, 0.53, -0.221, 0.084, 0.092).rotation.z = Math.PI / 2;
+    }
+  }
+  function safetyCase(x: number, z: number) {
+    const kit = group(room, x, counterHeight, z);
+    m.contact(kit, 0, 0, 1.61, 0.99);
+    m.box(kit, "#c43531", 0, 0.34, 0, 1.02, 0.67, 0.404, 0.084);
+    m.box(kit, ink, 0, 0.725, 0, 0.45, 0.129, 0.123, 0.042);
+    for (const a of [0, Math.PI / 2])
+      m.box(kit, porcelain, 0, 0.346, 0.207, 0.411, 0.126, 0.013).rotation.z = a;
+    for (const s of [-1, 1])
+      m.box(kit, m.steel, s * 0.32, 0.622, 0.132, 0.091, 0.144, 0.156, 0.019);
+  }
   for (const s of [-1, 1]) {
     const side = group(room, s * 6.72, 0, 0);
     m.box(side, ink, 0, 1.26, 0, 0.48, 2.55, 12);
@@ -200,11 +268,16 @@ export function buildRoom(m: LabModels, scene: T.Scene, level: LevelDefinition) 
       for (let j = -4; j <= 4; j += 2)
         m.tube(side, ink, s * (0.48 + 0.285 * i), 1.2, j, 0.139, 0.087).rotation.x = Math.PI / 2;
     }
-    rack(1.78 * s, -3.85, 0);
-    rack(5.38 * s, -3.84, 0);
-    rack(s * 5.98, 1.99, (-s * Math.PI) / 2);
+    if (s > 0 || !level.lab?.positions.acid) rack(1.78 * s, -3.85, 0);
+    if (level.hazardsEnabled && s > 0) safetyCase(5.38, -3.77);
+    else planter(5.38 * s, -3.8);
+    if (level.disciplineId === "biology") planter(s * 5.5, 1.98);
+    else if (level.disciplineId === "physics") terminal(s * 5.47, 1.97, -s * 1.14);
+    else rack(s * 5.98, 1.99, (-s * Math.PI) / 2);
     terminal(s * 5.56, -2.04, -s * 0.65);
-    terminal(s * 5.56, 3.58, Math.PI - s * 0.52);
+    if (s === -1) microscope(-5.49, 3.51);
+    else if (level.hazardsEnabled) safetyCase(5.49, 3.51);
+    else planter(5.49, 3.51);
     // An inset sink and swan-neck tap
     const x = 2.035 * s;
     m.box(room, m.steel, x, 0.98, 3.535, 1.12, 0.043, 0.98, 0.053);
@@ -215,8 +288,8 @@ export function buildRoom(m: LabModels, scene: T.Scene, level: LevelDefinition) 
     m.tube(room, m.steel, x, 1.393, 3.775, 0.035, 0.363).rotation.x = Math.PI / 2;
     m.tube(room, m.steel, x, 1.349, 3.62, 0.035, 0.132);
   }
-  if (level.obstacles.length === 1) {
-    terminal(1.074, -0.43, -0.33);
+  if (level.obstacles[0]?.id === "central-island") {
+    terminal(1.141, -0.43, -0.22);
     rack(-1.046, -0.485, 0.13);
   }
   m.bake(room);

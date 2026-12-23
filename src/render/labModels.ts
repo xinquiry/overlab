@@ -203,6 +203,26 @@ export class LabModels {
 }
 
 export const liquids: Record<string, string> = {
+  water: "#54caff",
+  acid: "#ff932c",
+  seed: "#93bcff",
+  buffer: "#1cc6b1",
+  glow: "#bd81ff",
+  cell: "#687f9c",
+  battery: "#2dd399",
+  wire: "#de7f36",
+  coil: "#f89641",
+  lens: "#70c3fa",
+  prism: "#7793fd",
+  board: "#299c68",
+  module: "#289494",
+  circuit: "#216d75",
+  bud: "#80bc56",
+  leaf: "#2aaf6f",
+  drop: "#e9588a",
+  bloom: "#ffbc31",
+  slide: "#3ccab2",
+  stain: "#de588e",
   mud: "#a25121",
   clear: "#00bdfa",
   purple: "#8f25d9",
@@ -213,7 +233,58 @@ export const liquids: Record<string, string> = {
 
 export function makeSample(m: LabModels, p: T.Object3D, id: string) {
   const sample = group(p);
-  if (id === "extinguisher") {
+  const color = liquids[id] ?? "#adc5d1";
+  if (["cell", "battery"].includes(id)) {
+    m.tube(sample, color, 0, 0.2, 0, 0.146, 0.38);
+    m.tube(sample, m.steel, 0, 0.4, 0, 0.144, 0.032);
+    m.tube(sample, "#273041", 0, 0.437, 0, 0.068, 0.052);
+    for (const angle of [0, Math.PI / 2])
+      m.box(sample, "#ffffff", 0, 0.223, 0.145, 0.139, 0.032, 0.011).rotation.z = angle;
+  } else if (["wire", "coil"].includes(id)) {
+    m.tube(sample, "#253d4d", 0, 0.167, 0, 0.119, 0.334);
+    for (const y of [0.034, 0.304]) m.tube(sample, m.steel, 0, y, 0, 0.18, 0.047);
+    for (let j = 0; j < 6; j++) m.ring(sample, color, 0, 0.074 + j * 0.038, 0, 0.131, 0.021);
+  } else if (["board", "module", "circuit", "slide", "stain"].includes(id)) {
+    m.box(sample, color, 0, 0.117, 0, 0.363, 0.173, 0.29, 0.024);
+    m.box(sample, "#1e3541", 0, 0.217, 0, 0.139, 0.042, 0.127, 0.015);
+    for (const s of [-1, 1])
+      for (let j = -1; j <= 1; j++)
+        m.box(sample, "#f2cc65", s * 0.114, 0.208, j * 0.073, 0.07, 0.014, 0.026);
+  } else if (["bud", "leaf", "bloom"].includes(id)) {
+    m.tube(sample, "#bb7048", 0, 0.087, 0, 0.105, 0.168, 0.149);
+    m.tube(sample, "#438746", 0, 0.227, 0, 0.018, 0.158);
+    for (let j = 0; j < 6; j++) {
+      const branch = group(sample, 0, 0.189 + j * 0.019, 0);
+      branch.rotation.y = j * 2.4;
+      m.oval(
+        branch,
+        j % 2 ? "#559646" : "#8aba34",
+        0,
+        0.051,
+        0.077,
+        0.047,
+        0.023,
+        0.116,
+      ).rotation.x = -0.64;
+    }
+    if (id === "bloom")
+      for (let j = 0; j < 6; j++)
+        m.oval(
+          sample,
+          color,
+          0.085 * Math.cos((j * Math.PI) / 3),
+          0.411,
+          0.085 * Math.sin((j * Math.PI) / 3),
+          0.061,
+        );
+  } else if (id === "seed" || id === "glow" || id === "prism") {
+    for (let i = -1; i <= 1; i++)
+      m.tube(sample, color, i * 0.087, 0.162, 0, 0.086, i ? 0.247 : 0.392, 0.01).rotation.z =
+        -0.37 * i;
+  } else if (id === "lens") {
+    m.oval(sample, color, 0, 0.135, 0, 0.201, 0.103, 0.201);
+    m.ring(sample, m.steel, 0, 0.135, 0, 0.198, 0.018);
+  } else if (id === "extinguisher") {
     m.tube(sample, "#c51d13", 0, 0.24, 0, 0.15, 0.46);
     m.oval(sample, "#e32614", 0, 0.46, 0, 0.15, 0.09, 0.15);
     m.tube(sample, "#faf5e4", 0, 0.26, 0, 0.152, 0.18);

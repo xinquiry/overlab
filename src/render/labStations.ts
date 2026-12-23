@@ -25,9 +25,18 @@ export function buildStation(
     fluid.visible = false;
     return fluid;
   };
-  let animate: (st: StationState, t: number) => void = () => {};
+  let animate: (st: StationState, t: number, tripped: boolean) => void = () => {};
   if (spec.kind === "source") {
-    if (spec.providesItem === "lemon") {
+    if (["cell", "lens", "wire", "bud", "leaf", "board", "seed"].includes(spec.providesItem!)) {
+      m.box(frame, ink, 0, 0.109, 0, 1.24, 0.214, 0.94, 0.067);
+      m.box(frame, accent, 0, 0.206, 0, 1.256, 0.068, 0.962, 0.031);
+      for (const s of [-1, 1]) {
+        const sample = makeSample(m, base, spec.providesItem!);
+        sample.position.set(s * 0.29, 0.239, s * 0.081);
+        sample.scale.setScalar(1.51);
+        sample.rotation.y = 0.31 * s;
+      }
+    } else if (spec.providesItem === "lemon") {
       m.tube(frame, steel, 0, 0.161, 0, 0.356, 0.32, 0.58);
       m.ring(frame, white, 0, 0.316, 0, 0.571, 0.028);
       for (let i = 0; i < 11; i++) {
@@ -66,7 +75,30 @@ export function buildStation(
     m.box(frame, led, -0.207, 0.118, 0.493, 0.322, 0.088, 0.011);
     for (let i = 0; i < 2; i++)
       m.tube(frame, steel, 0.171 + i * 0.17, 0.107, 0.501, 0.056, 0.058).rotation.x = Math.PI / 2;
-    if (spec.stationType === "stove") {
+    // Match the coloured bezel to the order ticket, even while the vessel is empty.
+    const bezel =
+      spec.tint ??
+      (spec.stationType === "stove"
+        ? "#ed753e"
+        : spec.stationType === "mixer"
+          ? "#df4271"
+          : "#348fdb");
+    for (const s of [-1, 1]) m.box(frame, bezel, 0.497 * s, 0.26, 0, 0.067, 0.06, 0.907, 0.021);
+    if (spec.id === "rail") {
+      for (const s of [-1, 1]) {
+        m.box(frame, ink, 1.98, 0.211, s * 0.389, 3.96, 0.112, 0.102);
+        m.box(frame, led, 1.98, 0.276, s * 0.389, 3.96, 0.023, 0.049);
+        for (let i = 0; i < 4; i++)
+          m.box(frame, mint, 0.83 + i * 0.73, 0.102, s * 0.082, 0.277, 0.028, 0.051).rotation.y =
+            s * 0.69;
+      }
+      const shuttle = makeSample(m, base, "module");
+      shuttle.scale.setScalar(1.82);
+      animate = (st) => {
+        shuttle.visible = st.left > 0;
+        if (shuttle.visible) shuttle.position.set(3.96 * (1 - st.left / st.duration), 0.27, 0);
+      };
+    } else if (spec.id === "stove") {
       m.tube(frame, ink, 0, 0.28, 0, 0.458, 0.05);
       const coil = m.ring(base, m.light("#ff5c14"), 0, 0.32, 0, 0.437, 0.037);
       m.tube(frame, steel, 0, 0.367, 0, 0.314, 0.096, 0.444);
@@ -90,7 +122,8 @@ export function buildStation(
       }
       m.bake(salt);
       animate = (st) => {
-        water.visible = coil.visible = st.left > 0;
+        water.visible = st.left > 0;
+        coil.visible = st.left > 0 || (st.ready && st.burnTimer > 0);
         salt.visible = st.ready || st.left > 0;
         salt.scale.setScalar(
           st.ready ? 1 : Math.max(0.001, 1 - st.left / Math.max(0.01, st.duration)),
@@ -115,6 +148,47 @@ export function buildStation(
         water.position.y = 0.26 + water.scale.y / 2;
         drop.position.y = 0.93 - ((t * 2.5) % 1) * (0.67 - progress * 0.44);
       };
+    } else if (spec.id !== "mixer") {
+      const rotor = group(base, 0, 0.279, 0);
+      if (spec.id === "magnet") {
+        m.tube(rotor, ink, 0, 0.398, 0, 0.193, 0.792);
+        for (let j = 0; j < 8; j++) m.ring(rotor, "#da7636", 0, 0.083 + j * 0.081, 0, 0.254, 0.043);
+        m.box(rotor, white, 0.07, 0.8, 0, 0.256, 0.028, 0.05);
+      } else if (spec.id === "optics" || spec.id === "scanner") {
+        for (const s of [-1, 1]) {
+          m.box(frame, ink, s * 0.336, 0.56, 0, 0.088, 0.612, 0.084);
+          m.ring(frame, steel, s * 0.336, 0.93, 0, 0.269, 0.037).rotation.z = Math.PI / 2;
+          m.oval(frame, glass, s * 0.336, 0.93, 0, 0.075, 0.26, 0.26);
+        }
+        m.box(rotor, led, 0, 0.654, 0, 0.955, 0.03, 0.029);
+      } else if (spec.id === "charger" || spec.id === "assembler") {
+        for (const s of [-1, 1]) m.box(frame, accent, s * 0.384, 0.53, 0, 0.13, 0.56, 0.56, 0.048);
+        m.box(rotor, ink, 0, 0.544, 0, 0.69, 0.144, 0.52, 0.04);
+        m.box(rotor, mint, 0, 0.562, 0.266, 0.38, 0.042, 0.014);
+      } else {
+        m.tube(frame, glass, 0, 0.674, 0, 0.414, 0.829);
+        m.tube(frame, accent, 0, 1.12, 0, 0.453, 0.09);
+        m.ring(frame, steel, 0, 0.304, 0, 0.407, 0.035);
+        m.box(rotor, led, 0, 0.085, 0, 0.654, 0.047, 0.038);
+      }
+      m.bake(rotor);
+      const samples = new Map<string, T.Group>();
+      animate = (st, t, tripped) => {
+        const moving = st.left > 0 && !tripped && !st.queued;
+        if (spec.id === "charger" || spec.id === "assembler")
+          rotor.position.y = moving ? 0.22 + 0.065 * Math.sin(t * 5) : 0.279;
+        else if (spec.id === "optics" || spec.id === "scanner") rotor.visible = moving;
+        else rotor.rotation.y = moving ? t * 4 : 0;
+        const key = st.ready ? st.out : st.input[0];
+        if (key && !samples.has(key)) {
+          const sample = makeSample(m, base, key);
+          sample.scale.setScalar(1.3);
+          sample.position.y = 0.301;
+          samples.set(key, sample);
+        }
+        for (const [id, sample] of samples) sample.visible = id === key;
+        if (spec.id === "magnet") rotor.visible = !st.ready;
+      };
     } else {
       m.tube(frame, glass, 0, 0.686, 0, 0.384, 0.842);
       m.ring(frame, steel, 0, 1.096, 0, 0.387, 0.03);
@@ -136,6 +210,16 @@ export function buildStation(
         });
       };
     }
+  } else if (spec.kind === "breaker") {
+    m.box(frame, ink, 0, 0.14, 0, 1.03, 0.28, 0.89, 0.055);
+    m.box(frame, accent, 0, 0.285, 0, 0.886, 0.055, 0.774);
+    const lever = group(base, 0, 0.312, 0);
+    for (const s of [-1, 1]) m.tube(lever, steel, s * 0.237, 0.243, 0, 0.047, 0.49);
+    m.box(lever, red, 0, 0.518, 0, 0.744, 0.139, 0.142, 0.055);
+    m.bake(lever);
+    animate = (_st, _t, tripped) => {
+      lever.rotation.x = tripped ? 0.87 : -0.87;
+    };
   } else if (spec.kind === "extinguisher") {
     m.box(frame, red, 0, 0.033, 0, 0.99, 0.064, 0.88, 0.031);
     m.box(frame, white, 0, 0.072, 0, 0.87, 0.027, 0.769);
@@ -163,6 +247,12 @@ export function buildStation(
     } else {
       m.box(frame, steel, 0, 0.196, 0, 0.94, 0.036, 0.798);
       m.ring(frame, led, 0, 0.233, 0, 0.319, 0.021);
+      if (spec.id === "fridge") {
+        m.box(frame, glass, 0, 0.612, 0, 1.027, 0.82, 0.849);
+        m.box(frame, white, 0, 1.043, 0, 1.063, 0.067, 0.861, 0.03);
+        for (const i of [-1, 0, 1])
+          m.box(frame, led, 0, 1.081, 0, 0.64, 0.02, 0.052).rotation.y = (i * Math.PI) / 3;
+      }
       const stash = new Map<string, T.Group>();
       animate = (st) => {
         if (st.stash && !stash.has(st.stash)) {

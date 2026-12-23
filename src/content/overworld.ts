@@ -1,6 +1,10 @@
 import type { LevelDefinition, OverworldNode } from "../engine/types.ts";
 import { LEVEL_CHEM_1_1 } from "./levels/chem-1-1.ts";
 import { LEVEL_CHEM_1_2 } from "./levels/chem-1-2.ts";
+import { LEVEL_CHEM_1_3 } from "./levels/chem-1-3.ts";
+import { PHYS_2_1 } from "./levels/phys-2-1.ts";
+import { PHYS_2_2 } from "./levels/phys-2-2.ts";
+import { BIO_3_1 } from "./levels/bio-3-1.ts";
 
 function mission(
   level: LevelDefinition,
@@ -34,30 +38,38 @@ export const OVERWORLD_NODES: OverworldNode[] = [
     x: 79,
     y: -455,
   }),
-  {
-    id: "node-phys-wing",
+  mission(LEVEL_CHEM_1_3, {
+    runwayHeading: 120,
+    station: "industrial",
+    site: "西汐隔离站",
+    subtitle: LEVEL_CHEM_1_3.subtitle,
+    x: -532,
+    y: 52,
+  }),
+  mission(PHYS_2_1, {
     runwayHeading: 100,
     station: "antenna",
     site: "东岬观测站",
-    kind: "locked-wing",
-    label: "物理电路岛",
-    subtitle: "过载跳闸与磁轨传输",
+    subtitle: PHYS_2_1.subtitle,
     x: 420,
     y: 110,
-    disciplineId: "physics",
-  },
-  {
-    id: "node-bio-wing",
+  }),
+  mission(PHYS_2_2, {
+    runwayHeading: 145,
+    station: "antenna",
+    site: "南湾磁轨站",
+    subtitle: PHYS_2_2.subtitle,
+    x: 232,
+    y: 493,
+  }),
+  mission(BIO_3_1, {
     runwayHeading: 220,
     station: "greenhouse",
     site: "南屿生态站",
-    kind: "locked-wing",
-    label: "生物培养岛",
-    subtitle: "温室与样本保鲜",
+    subtitle: BIO_3_1.subtitle,
     x: -307,
     y: 319,
-    disciplineId: "biology",
-  },
+  }),
 ];
 
 export const ENERGY_RINGS = [

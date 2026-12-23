@@ -107,7 +107,7 @@ export class StageRenderer {
     this.shakeRemaining = 0;
 
     const canvas = this.root.querySelector<HTMLCanvasElement>("#lab-3d")!;
-    if (!this.lab && level.lab?.layout === "chemistry") {
+    if (!this.lab && level.lab) {
       const context = canvas.getContext("webgl2", { antialias: true, alpha: false });
       if (context)
         this.lab = new LabRenderer(
@@ -503,6 +503,11 @@ export class StageRenderer {
       if (!st) continue;
       const [ax, ay] = spec.anchor;
 
+      if (!this.lab && st.stationType === "rail" && st.left > 0) {
+        const icon = this.cache.getItemImage("module");
+        if (icon?.naturalWidth)
+          ctx.drawImage(icon, ax + (1 - st.left / st.duration) * 408 - 24, ay - 20, 48, 48);
+      }
       // Active fire on station!
       if (st.onFire) {
         for (let i = 0; i < 8; i++) {
@@ -525,7 +530,7 @@ export class StageRenderer {
       // Stashed item on tray
       if (
         !this.lab &&
-        st.kind === "tray" &&
+        (st.kind === "tray" || st.kind === "receiver") &&
         st.stash &&
         !this.flights.some((f) => f.stationId === st.id && !f.toHand)
       ) {
@@ -703,7 +708,7 @@ export class StageRenderer {
         const pt = floorToStage(p);
         const multi = world.players.length > 1;
         const x = pt.x + p.x * 4.4;
-        const y = pt.y - 164;
+        const y = pt.y - 182;
         if (multi) {
           ctx.fillStyle = p.id === "p1" ? "#ffbd43" : "#59f5ff";
           ctx.beginPath();
@@ -727,6 +732,20 @@ export class StageRenderer {
         }
       }
 
+    for (const p of world.players) {
+      if (p.freshness === undefined) continue;
+      const pt = floorToStage(p);
+      const x = pt.x + 90,
+        y = pt.y - 176;
+      ctx.fillStyle = p.freshness <= 3 ? "#a52819" : "#154c43";
+      ctx.beginPath();
+      ctx.roundRect(x - 23, y - 17, 46, 30, 8);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 19px Arial";
+      ctx.textAlign = "center";
+      ctx.fillText(Math.ceil(p.freshness) + "s", x, y + 5);
+    }
     // Flying / pouring items
     for (const f of this.flights) {
       const t = clamp((world.elapsed - f.startTime) / f.duration, 0, 1);

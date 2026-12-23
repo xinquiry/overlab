@@ -50,6 +50,12 @@ describe("laboratory hazards and safety recovery", () => {
       true,
     );
 
+    stepWorld(world, LEVEL_CHEM_1_2, CHEMISTRY_DISCIPLINE, {}, 1 / 60);
+    expect(world.guidance.targetStationId).toBe("filter");
+    interactAtStation(world, LEVEL_CHEM_1_2, CHEMISTRY_DISCIPLINE, p1, "filter", clearEvents);
+    expect(world.spills).toHaveLength(0);
+    stepWorld(world, LEVEL_CHEM_1_2, CHEMISTRY_DISCIPLINE, {}, 1 / 60);
+    expect(world.guidance.targetStationId).toBe("extinguisher");
     // Return extinguisher to rack
     interactAtStation(world, LEVEL_CHEM_1_2, CHEMISTRY_DISCIPLINE, p1, "extinguisher", clearEvents);
     expect(p1.hand).toBe("");

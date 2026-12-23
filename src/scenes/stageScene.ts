@@ -141,6 +141,8 @@ export class StageScene {
   }
 
   private mountStaticUi(): void {
+    this.root.querySelector<HTMLElement>("#logo")!.dataset.discipline =
+      this.discipline.id.toUpperCase();
     this.stageBadgeEl.innerHTML = `<strong>${this.level.code}</strong>${this.level.title}`;
     this.startBtn.innerHTML = `${svgIcon("play")}开始实验`;
     this.helpBtn.innerHTML = `${svgIcon("book")}实验手册`;
@@ -547,6 +549,10 @@ export class StageScene {
     const activePlayer =
       this.world.players.find((p) => p.id === this.world.activePlayerId) ?? this.world.players[0];
 
+    const load = this.world.breakerId
+      ? Object.values(this.world.stations).filter((st) => st.left > 0 && !st.queued).length
+      : 0;
+    this.root.classList.toggle("power-cut", this.world.powerTripped);
     for (const spot of this.spots.values()) {
       const { spec, el, label } = spot;
       const st = this.world.stations[spec.id];
@@ -569,7 +575,23 @@ export class StageScene {
         "partial",
         st.kind === "processor" && st.input.length > 0 && st.left <= 0 && !st.ready,
       );
-      el.classList.toggle("ready", st.ready || (st.kind === "tray" && Boolean(st.stash)));
+      el.classList.toggle("ready", st.ready || Boolean(st.stash));
+      let status = "";
+      if (st.kind === "breaker")
+        status = this.world.powerTripped ? "跳闸 · 点击合闸" : `总电闸 · ${load}/2`;
+      else if (st.left > 0 && this.world.powerTripped) status = "断电";
+      else if (st.queued) status = "排队中";
+      else if (st.pickupSeconds !== undefined) status = `取件 · 剩 ${Math.ceil(st.pickupSeconds)}s`;
+      else if (st.freshness !== undefined) status = `冷藏 · 余 ${Math.ceil(st.freshness)}s`;
+      if (status) {
+        if (spot.lastFlag !== status) {
+          label.textContent = status;
+          spot.lastFlag = status;
+        }
+        label.classList.remove("green");
+        el.classList.toggle("burn-warning", !!st.pickupSeconds && st.pickupSeconds <= 3);
+        continue;
+      }
 
       if (activePlayer) {
         const playerStage = floorToStage(activePlayer);
@@ -592,6 +614,11 @@ export class StageScene {
         );
       }
 
+      const safetySeconds =
+        st.ready && this.level.burnoutSeconds && this.discipline.recipes[st.out]?.volatile
+          ? Math.ceil(this.level.burnoutSeconds - st.burnTimer)
+          : 0;
+      el.classList.toggle("burn-warning", safetySeconds > 0 && safetySeconds <= 5);
       const flag = st.onFire
         ? "fire"
         : showSkill
@@ -599,7 +626,7 @@ export class StageScene {
           : st.left > 0
             ? "busy"
             : st.ready
-              ? `ready:${st.out}`
+              ? `ready:${st.out}:${safetySeconds}`
               : st.input.length > 0
                 ? `in:${st.input.join(",")}`
                 : st.kind === "tray" && st.stash
@@ -616,7 +643,7 @@ export class StageScene {
         } else if (st.left > 0) {
           label.innerHTML = '<span class="meter"><i></i></span><span></span>';
         } else if (st.ready) {
-          label.innerHTML = `${itemImg(st.out, "mini")}完成 · 取走`;
+          label.innerHTML = `${itemImg(st.out, "mini")}${safetySeconds ? `干烧前 ${safetySeconds}s · 取走` : "完成 · 取走"}`;
         } else if (st.kind === "processor" && st.input.length > 0) {
           const first = st.input[0] ?? "";
           const rec = Object.values(this.discipline.recipes).find(
@@ -712,9 +739,11 @@ export class StageScene {
           })
           .join("") +
         `<p class="lesson">${
-          this.level.hazardsEnabled
-            ? "⚠️ 本关启用实验室危害：放错试剂会引发爆沸起火，控温过头或结晶干烧也会着火！请第一时间拿起红色灭火器扑救。"
-            : "投料后可离开备料，也可留在机器旁按空格或鼠标加速。过滤架看准绿区点一下，混合器连点三下，蒸发台按住进绿区松开。"
+          this.level.lab?.layout === "workshop"
+            ? this.level.subtitle
+            : this.level.hazardsEnabled
+              ? "⚠️ 本关启用实验室危害：放错试剂会引发爆沸起火，控温过头或结晶干烧也会着火！请第一时间拿起红色灭火器扑救。"
+              : "投料后可离开备料，也可留在机器旁按空格或鼠标加速。过滤架看准绿区点一下，混合器连点三下，蒸发台按住进绿区松开。"
         }</p><p>${goalText}</p><button class="primary" id="return">${svgIcon("check")}明白了</button>`;
     } else if (type === "pause") {
       html =

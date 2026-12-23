@@ -1,6 +1,14 @@
 export type PlayerId = "p1" | "p2";
 export type ControlMode = "solo" | "solo-dual" | "coop-local";
-export type StationKind = "source" | "processor" | "deliver" | "bin" | "tray" | "extinguisher";
+export type StationKind =
+  | "source"
+  | "processor"
+  | "deliver"
+  | "bin"
+  | "tray"
+  | "extinguisher"
+  | "breaker"
+  | "receiver";
 export type HazardKind = "explosion" | "fire" | "spill";
 export type MessageTone = "" | "good" | "warn" | "danger";
 
@@ -52,6 +60,7 @@ export interface ItemDefinition {
   id: string;
   name: string;
   icon: string;
+  freshSeconds?: number;
   pourColor?: string;
   /** Optional contextual hint when brought to deliver while no matching order is active */
   altDeliverHint?: string;
@@ -62,6 +71,7 @@ export interface RecipeDefinition {
   output: string;
   stationType: string;
   inputs: string[];
+  ordered?: boolean;
   duration: number;
   value: number;
   color: string;
@@ -160,7 +170,7 @@ export interface LevelDefinition {
   duration: number;
   goals: [number, number, number];
   /** 3D floor plan and the x/z coordinates of its instruments. Theme remains the 2D fallback. */
-  lab?: { layout: "chemistry"; positions: Record<string, [number, number]> };
+  lab?: { layout: "chemistry" | "workshop"; positions: Record<string, [number, number]> };
   theme: LevelVisualTheme;
   bounds: RoomBounds;
   obstacles: ObstacleRect[];
@@ -220,6 +230,7 @@ export interface PlayerState {
   stun: number;
   dx: number;
   dy: number;
+  freshness?: number;
   hand: string;
   route: Vec2[];
   destination: string;
@@ -240,12 +251,16 @@ export interface StationState {
   taps: number;
   heat: number;
   flashUntil: number;
+  freshness?: number;
   stash: string;
   onFire: boolean;
   burnTimer: number;
+  pickupSeconds?: number;
+  queued?: boolean;
 }
 
 export interface FloorSpill {
+  stationId: string;
   id: number;
   x: number;
   y: number;
@@ -337,6 +352,9 @@ export interface WorldState {
   completed: number;
   missed: number;
   boosts: number;
+  breakerId?: string;
+  receiverId?: string;
+  powerTripped: boolean;
   hazardsTriggered: number;
   hazardsCleared: number;
   discoveredAccidents: string[];

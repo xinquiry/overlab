@@ -4,7 +4,6 @@ import skyUrl from "../assets/campus/sky.webp";
 import catIdleUrl from "../assets/characters/cat-idle.webp";
 import catLiftingUrl from "../assets/characters/cat-lifting.webp";
 import clearUrl from "../assets/items/clear.webp";
-import extinguisherUrl from "../assets/items/extinguisher.svg";
 import filterUrl from "../assets/items/filter.webp";
 import grayUrl from "../assets/items/gray.webp";
 import lemonUrl from "../assets/items/lemon.webp";
@@ -32,7 +31,15 @@ export const ITEM_IMAGES: Record<string, string> = {
   rose: roseUrl,
   star: starUrl,
   gray: grayUrl,
-  extinguisher: extinguisherUrl,
+  ...Object.fromEntries(
+    Object.entries(
+      import.meta.glob<string>("../assets/items/*.svg", {
+        eager: true,
+        import: "default",
+        query: "?url",
+      }),
+    ).map(([path, url]) => [path.slice(path.lastIndexOf("/") + 1, -4), url]),
+  ),
 };
 
 export const CHARACTER_SPRITES = {
