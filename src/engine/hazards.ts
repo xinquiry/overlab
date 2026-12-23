@@ -33,7 +33,7 @@ export function findWrongInputHazard(
 
 export function findStationHazardByTrigger(
   discipline: DisciplineDefinition,
-  kind: "overheat" | "burnout",
+  kind: "overheat" | "burnout" | "unbalanced",
   stationType: string | undefined,
 ): HazardReactionDefinition | undefined {
   if (!stationType) return undefined;

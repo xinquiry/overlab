@@ -1,3 +1,4 @@
+import { crossAirShower, updateCleanroomPlayer } from "./cleanroom.ts";
 import {
   clearHazardWithExtinguisher,
   clearNearbySpills,
@@ -582,7 +583,7 @@ export function interactAtStation(
   stationId: string,
   events: SimEvent[],
 ): void {
-  if (player.stun > 0) return;
+  if (player.stun > 0 || player.shower) return;
 
   // Allow extinguisher to put out burning stations or clean nearby floor spills
   // (unless the player is explicitly returning it to the extinguisher rack).
@@ -721,6 +722,13 @@ export function interactAtStation(
     }
 
     if (!player.hand) {
+      if (level.hazardsEnabled && station.input.length === 1) {
+        const hazard = findStationHazardByTrigger(discipline, "unbalanced", station.stationType);
+        if (hazard) {
+          triggerHazard(world, level, station, spec, hazard, events);
+          return;
+        }
+      }
       const needed = remainingNeededItems(candidates, station.input);
       say(
         world,
@@ -969,9 +977,10 @@ export function commandGoToStation(
       ? world.spills.find((spill) => spill.stationId === stationId)
       : undefined;
   if (
-    cleanup
+    !player.shower &&
+    (cleanup
       ? distance(player, cleanup) <= cleanup.radius + 0.75
-      : findNearestStation(player, level) === stationId
+      : findNearestStation(player, level) === stationId)
   ) {
     player.route = [];
     player.destination = "";
@@ -1027,6 +1036,8 @@ function movePlayer(
     return;
   }
 
+  if (level.id === "bio-3-2" && updateCleanroomPlayer(world, player, input, dt, events)) return;
+
   const hasManualMove = Math.abs(input.moveX) > 0.01 || Math.abs(input.moveY) > 0.01;
   if (hasManualMove) {
     player.route = [];
@@ -1054,8 +1065,8 @@ function movePlayer(
 
   const inSpill = world.spills.some((s) => distance(player, s) <= s.radius);
   let speed = inSpill ? 2.55 : 4.52;
-  let vx = input.moveX;
-  let vy = input.moveY;
+  let vx = player.slip?.x ?? input.moveX;
+  let vy = player.slip?.y ?? input.moveY;
   const mag = Math.hypot(vx, vy);
   if (mag > 1) {
     vx /= mag;
@@ -1099,6 +1110,7 @@ function movePlayer(
     if (!isBlocked(player.x, ny, level.obstacles)) player.y = ny;
   }
 
+  if (level.id === "bio-3-2") crossAirShower(player, prev, events);
   const moved = distance(prev, player) > 0.0001;
   player.walk = moved ? (player.walk + dt * (speed > 6 ? 23 : 13)) % 4 : 0;
   if (player.dash > 0 && moved) {
@@ -1114,7 +1126,7 @@ function movePlayer(
 
   player.nearestStation = findNearestStation(player, level);
 
-  if (input.interactPressed) {
+  if (input.interactPressed && !player.shower) {
     player.route = [];
     player.destination = "";
     const nearId = player.nearestStation;
@@ -1405,7 +1417,7 @@ export function stepWorld(
         { type: "burst", x: pos.x, y: pos.y - 88, color: "#71c86e", count: 20 },
         { type: "sound", sfx: "bad" },
       );
-      say(world, "星光花已经枯萎，下次先放冰箱", "warn", 2, events);
+      say(world, "星光花已经枯萎，取花后十秒内提交", "warn", 2, events);
     }
   }
   // Update floor spills

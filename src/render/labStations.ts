@@ -1,6 +1,6 @@
 import * as T from "three";
 import type { LevelStationSpec, StationState } from "../engine/types.ts";
-import { group, LabModels, liquids, makeSample } from "./labModels.ts";
+import { group, LabModels, liquids, makeSample, spectralColors } from "./labModels.ts";
 import { counterHeight } from "./labRoom.ts";
 
 const ink = "#182732",
@@ -27,7 +27,21 @@ export function buildStation(
   };
   let animate: (st: StationState, t: number, tripped: boolean) => void = () => {};
   if (spec.kind === "source") {
-    if (["cell", "lens", "wire", "bud", "leaf", "board", "seed"].includes(spec.providesItem!)) {
+    if (spec.id === "sample" || spec.id === "balance") {
+      m.box(frame, ink, 0, 0.087, 0, 1.24, 0.17, 0.85, 0.04);
+      for (const side of [-1, 1]) {
+        m.box(frame, steel, side * 0.579, 0.279, 0, 0.06, 0.347, 0.76, 0.018);
+        for (let j = -1; j <= 1; j++) {
+          const tube = makeSample(m, base, spec.id);
+          tube.scale.setScalar(1.29);
+          tube.position.set(j * 0.359, 0.172, side * 0.192);
+        }
+      }
+      m.box(frame, accent, 0, 0.408, 0, 1.238, 0.095, 0.823, 0.023);
+      m.box(frame, white, 0, 0.409, 0.414, 0.54, 0.032, 0.01);
+    } else if (
+      ["cell", "lens", "wire", "bud", "leaf", "board", "seed"].includes(spec.providesItem!)
+    ) {
       m.box(frame, ink, 0, 0.109, 0, 1.24, 0.214, 0.94, 0.067);
       m.box(frame, accent, 0, 0.206, 0, 1.256, 0.068, 0.962, 0.031);
       for (const s of [-1, 1]) {
@@ -84,7 +98,56 @@ export function buildStation(
           ? "#df4271"
           : "#348fdb");
     for (const s of [-1, 1]) m.box(frame, bezel, 0.497 * s, 0.26, 0, 0.067, 0.06, 0.907, 0.021);
-    if (spec.id === "rail") {
+    if (spec.id === "centrifuge") {
+      m.tube(frame, white, 0, 0.411, 0, 0.514, 0.319, 0.569);
+      m.ring(frame, accent, 0, 0.557, 0, 0.548, 0.05);
+      m.tube(frame, ink, 0, 0.572, 0, 0.502, 0.04);
+      m.ring(frame, steel, 0, 0.597, 0, 0.485, 0.014);
+      const rotor = group(base, 0, 0.609, 0);
+      m.box(rotor, steel, 0, 0.043, 0, 0.709, 0.074, 0.208, 0.029);
+      m.tube(rotor, white, 0, 0.081, 0, 0.127, 0.156);
+      m.tube(rotor, accent, 0, 0.163, 0, 0.093, 0.02);
+      for (const s of [-1, 1]) {
+        m.tube(rotor, steel, s * 0.32, 0.078, 0, 0.139, 0.134);
+        m.tube(rotor, ink, s * 0.32, 0.146, 0, 0.11, 0.016);
+      }
+      m.bake(rotor);
+      const tubes = ["sample", "balance"].map((id, i) => {
+        const tube = makeSample(m, rotor, id);
+        tube.scale.setScalar(0.81);
+        tube.position.x = i ? 0.32 : -0.32;
+        return { tube, id };
+      });
+      const result = makeSample(m, base, "fraction");
+      result.position.y = 0.785;
+      const warning = m.box(base, m.light("#ff6733"), 0, 0.411, 0.542, 0.33, 0.059, 0.019);
+      animate = (st, t) => {
+        const progress = st.left > 0 ? 1 - st.left / st.duration : 0;
+        // Smoothly accelerate and brake through ten full turns.
+        rotor.rotation.y = 20 * Math.PI * progress ** 2 * (3 - 2 * progress);
+        for (const { tube, id } of tubes) tube.visible = !st.ready && st.input.includes(id);
+        result.visible = st.ready;
+        warning.visible = st.input.length === 1 && Math.sin(t * 9) > 0;
+      };
+    } else if (spec.id === "spectrometer") {
+      m.box(frame, accent, 0, 0.71, -0.305, 1.09, 0.91, 0.326, 0.068);
+      m.box(frame, ink, 0, 0.807, -0.141, 0.973, 0.587, 0.061, 0.024);
+      for (const [j, c] of spectralColors.entries()) {
+        const h = 0.24 + 0.19 * Math.sin(1.71 * j + 1);
+        m.box(frame, m.light(c), (j - 2) * 0.166, 0.569 + h / 2, -0.098, 0.119, h, 0.026);
+      }
+      const scan = m.box(base, mint, 0, 0.81, -0.074, 0.024, 0.506, 0.013);
+      m.tube(frame, steel, 0, 0.331, 0.192, 0.197, 0.154);
+      const vial = makeSample(m, base, "fraction");
+      vial.position.set(0, 0.348, 0.192);
+      const result = makeSample(m, base, "spectrum");
+      result.position.set(0, 0.395, 0.192);
+      animate = (st, t) => {
+        scan.visible = vial.visible = st.left > 0;
+        scan.position.x = 0.409 * Math.sin(t * 5);
+        result.visible = st.ready;
+      };
+    } else if (spec.id === "rail") {
       for (const s of [-1, 1]) {
         m.box(frame, ink, 1.98, 0.211, s * 0.389, 3.96, 0.112, 0.102);
         m.box(frame, led, 1.98, 0.276, s * 0.389, 3.96, 0.023, 0.049);
@@ -154,10 +217,21 @@ export function buildStation(
         m.tube(rotor, ink, 0, 0.398, 0, 0.193, 0.792);
         for (let j = 0; j < 8; j++) m.ring(rotor, "#da7636", 0, 0.083 + j * 0.081, 0, 0.254, 0.043);
         m.box(rotor, white, 0.07, 0.8, 0, 0.256, 0.028, 0.05);
-      } else if (spec.id === "optics" || spec.id === "scanner") {
+      } else if (spec.id === "scanner") {
+        m.box(frame, ink, 0, 0.29, 0.07, 0.777, 0.064, 0.681, 0.025);
+        m.box(frame, mint, 0, 0.325, 0.071, 0.59, 0.013, 0.53);
+        for (const s of [-1, 1]) m.box(frame, steel, s * 0.429, 0.311, 0, 0.056, 0.092, 0.828);
+        m.box(frame, ink, 0, 0.732, -0.387, 0.188, 0.938, 0.126, 0.043);
+        m.box(frame, white, 0, 1.167, -0.209, 0.261, 0.195, 0.501, 0.039);
+        m.tube(frame, accent, 0, 1.122, 0, 0.226, 0.327);
+        m.tube(frame, ink, 0, 1.296, 0, 0.178, 0.047);
+        m.tube(frame, steel, 0, 0.914, 0, 0.105, 0.134, 0.173);
+        m.tube(frame, led, 0, 0.847, 0, 0.091, 0.034);
+        m.box(rotor, led, 0, 0.264, 0, 0.685, 0.027, 0.026);
+      } else if (spec.id === "optics") {
         for (const s of [-1, 1]) {
           m.box(frame, ink, s * 0.336, 0.56, 0, 0.088, 0.612, 0.084);
-          m.ring(frame, steel, s * 0.336, 0.93, 0, 0.269, 0.037).rotation.z = Math.PI / 2;
+          m.ring(frame, steel, s * 0.336, 0.93, 0, 0.269, 0.037).rotation.set(0, Math.PI / 2, 0);
           m.oval(frame, glass, s * 0.336, 0.93, 0, 0.075, 0.26, 0.26);
         }
         m.box(rotor, led, 0, 0.654, 0, 0.955, 0.03, 0.029);
@@ -166,6 +240,15 @@ export function buildStation(
         m.box(rotor, ink, 0, 0.544, 0, 0.69, 0.144, 0.52, 0.04);
         m.box(rotor, mint, 0, 0.562, 0.266, 0.38, 0.042, 0.014);
       } else {
+        if (spec.id === "nursery" || spec.id === "dye") {
+          for (const s of [-1, 1]) {
+            m.box(frame, steel, s * 0.358, 0.69, -0.222, 0.067, 0.828, 0.075);
+            m.box(frame, white, s * 0.359, 0.69, 0.226, 0.048, 0.828, 0.067);
+          }
+          m.ring(frame, mint, 0, 1.062, 0, 0.423, 0.014);
+          m.tube(frame, ink, 0, 1.179, 0, 0.293, 0.046);
+          for (let i = -2; i <= 2; i++) m.box(frame, steel, 0, 1.21, i * 0.071, 0.39, 0.023, 0.029);
+        }
         m.tube(frame, glass, 0, 0.674, 0, 0.414, 0.829);
         m.tube(frame, accent, 0, 1.12, 0, 0.453, 0.09);
         m.ring(frame, steel, 0, 0.304, 0, 0.407, 0.035);
@@ -177,13 +260,15 @@ export function buildStation(
         const moving = st.left > 0 && !tripped && !st.queued;
         if (spec.id === "charger" || spec.id === "assembler")
           rotor.position.y = moving ? 0.22 + 0.065 * Math.sin(t * 5) : 0.279;
-        else if (spec.id === "optics" || spec.id === "scanner") rotor.visible = moving;
-        else rotor.rotation.y = moving ? t * 4 : 0;
+        else if (spec.id === "optics" || spec.id === "scanner") {
+          rotor.visible = moving;
+          if (spec.id === "scanner") rotor.position.z = 0.23 * Math.sin(t * 4);
+        } else rotor.rotation.y = moving ? t * 4 : 0;
         const key = st.ready ? st.out : st.input[0];
         if (key && !samples.has(key)) {
           const sample = makeSample(m, base, key);
           sample.scale.setScalar(1.3);
-          sample.position.y = 0.301;
+          sample.position.y = spec.id === "scanner" ? 0.329 : 0.301;
           samples.set(key, sample);
         }
         for (const [id, sample] of samples) sample.visible = id === key;

@@ -439,7 +439,7 @@ export class StageRenderer {
       ctx.roundRect(bx + 6, by + 12, bw, bh, 20);
       ctx.fill();
 
-      ctx.fillStyle = t.benchColor;
+      ctx.fillStyle = obs.id.startsWith("shower-") ? "#168997" : t.benchColor;
       ctx.beginPath();
       ctx.roundRect(bx, by, bw, bh, 20);
       ctx.fill();
@@ -680,8 +680,26 @@ export class StageRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // Stunned dizzy stars over players
     for (const p of world.players) {
+      if (p.shower) {
+        const pt = floorToStage(p);
+        ctx.save();
+        ctx.strokeStyle = "#b4faff";
+        ctx.lineCap = "round";
+        ctx.lineWidth = 3;
+        for (let i = 0; i < 18; i++) {
+          const phase = (i * 0.618 + this.clock * 2.5) % 1;
+          const x = pt.x + 41 * Math.sin(i * 2.4);
+          const y = pt.y - 157 + 143 * phase;
+          ctx.globalAlpha = Math.sin(Math.PI * phase);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + 14);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      // Stunned dizzy stars over players
       if (p.stun <= 0) continue;
       const pt = floorToStage(p);
       for (let i = 0; i < 3; i++) {

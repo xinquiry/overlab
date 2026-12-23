@@ -94,7 +94,7 @@ export type HazardTrigger =
       stationType: string;
     }
   | {
-      kind: "burnout";
+      kind: "burnout" | "unbalanced";
       stationType: string;
     };
 
@@ -228,6 +228,8 @@ export interface PlayerState {
   reach: number;
   showHandAt: number;
   stun: number;
+  shower?: number;
+  slip?: Vec2;
   dx: number;
   dy: number;
   freshness?: number;

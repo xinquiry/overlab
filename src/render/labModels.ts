@@ -202,6 +202,8 @@ export class LabModels {
   }
 }
 
+export const spectralColors = ["#9869ff", "#46c8ff", "#4df29d", "#ffcf45", "#ff5763"];
+
 export const liquids: Record<string, string> = {
   water: "#54caff",
   acid: "#ff932c",
@@ -214,6 +216,10 @@ export const liquids: Record<string, string> = {
   coil: "#f89641",
   lens: "#70c3fa",
   prism: "#7793fd",
+  sample: "#ff913e",
+  balance: "#1fc6ed",
+  fraction: "#f9c946",
+  spectrum: "#ab76f8",
   board: "#299c68",
   module: "#289494",
   circuit: "#216d75",
@@ -234,7 +240,19 @@ export const liquids: Record<string, string> = {
 export function makeSample(m: LabModels, p: T.Object3D, id: string) {
   const sample = group(p);
   const color = liquids[id] ?? "#adc5d1";
-  if (["cell", "battery"].includes(id)) {
+  if (["sample", "balance", "fraction"].includes(id)) {
+    m.tube(sample, m.glass, 0, 0.247, 0, 0.117, 0.375);
+    m.tube(sample, color, 0, 0.195, 0, 0.106, 0.257);
+    m.oval(sample, color, 0, 0.083, 0, 0.106, 0.08, 0.106);
+    m.tube(sample, "#effaff", 0, 0.421, 0, 0.121, 0.043);
+    m.tube(sample, color, 0, 0.476, 0, 0.133, 0.079);
+    for (let i = 0; i < 3; i++)
+      m.box(sample, "#ffffff", 0, 0.163 + i * 0.056, 0.108, i === 1 ? 0.046 : 0.096, 0.013, 0.012);
+  } else if (id === "spectrum") {
+    m.box(sample, "#263351", 0, 0.155, 0, 0.438, 0.296, 0.074, 0.018);
+    for (const [i, c] of spectralColors.entries())
+      m.box(sample, c, (i - 2) * 0.073, 0.159, 0, 0.052, 0.209, 0.079);
+  } else if (["cell", "battery"].includes(id)) {
     m.tube(sample, color, 0, 0.2, 0, 0.146, 0.38);
     m.tube(sample, m.steel, 0, 0.4, 0, 0.144, 0.032);
     m.tube(sample, "#273041", 0, 0.437, 0, 0.068, 0.052);
@@ -244,13 +262,28 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
     m.tube(sample, "#253d4d", 0, 0.167, 0, 0.119, 0.334);
     for (const y of [0.034, 0.304]) m.tube(sample, m.steel, 0, y, 0, 0.18, 0.047);
     for (let j = 0; j < 6; j++) m.ring(sample, color, 0, 0.074 + j * 0.038, 0, 0.131, 0.021);
-  } else if (["board", "module", "circuit", "slide", "stain"].includes(id)) {
+  } else if (id === "slide" || id === "stain") {
+    m.box(sample, "#c8f1fa", 0, 0.058, 0, 0.461, 0.053, 0.257, 0.018);
+    m.box(sample, color, -0.18, 0.087, 0, 0.083, 0.018, 0.235);
+    m.oval(sample, color, 0.035, 0.092, 0, 0.102, 0.021, 0.084);
+    m.box(sample, m.glass, 0.035, 0.112, 0, 0.225, 0.016, 0.19);
+  } else if (["board", "module", "circuit"].includes(id)) {
     m.box(sample, color, 0, 0.117, 0, 0.363, 0.173, 0.29, 0.024);
     m.box(sample, "#1e3541", 0, 0.217, 0, 0.139, 0.042, 0.127, 0.015);
     for (const s of [-1, 1])
       for (let j = -1; j <= 1; j++)
         m.box(sample, "#f2cc65", s * 0.114, 0.208, j * 0.073, 0.07, 0.014, 0.026);
-  } else if (["bud", "leaf", "bloom"].includes(id)) {
+  } else if (id === "leaf") {
+    m.tube(sample, "#387589", 0, 0.06, 0, 0.112, 0.12, 0.139);
+    m.ring(sample, "#90dfdc", 0, 0.116, 0, 0.137, 0.012);
+    for (let j = 0; j < 3; j++) {
+      const blade = group(sample, 0, 0.115, 0);
+      blade.rotation.y = j * 2.094;
+      blade.rotation.x = j === 0 ? 0.36 : 0.81;
+      m.oval(blade, j === 0 ? "#66d1bd" : "#1d9b85", 0, 0.151, 0, 0.093, 0.179, 0.038);
+      m.oval(blade, "#b8f8be", 0, 0.148, 0.034, 0.009, 0.136, 0.008);
+    }
+  } else if (id === "bud" || id === "bloom") {
     m.tube(sample, "#bb7048", 0, 0.087, 0, 0.105, 0.168, 0.149);
     m.tube(sample, "#438746", 0, 0.227, 0, 0.018, 0.158);
     for (let j = 0; j < 6; j++) {
@@ -267,7 +300,11 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
         0.116,
       ).rotation.x = -0.64;
     }
-    if (id === "bloom")
+    if (id === "bud") {
+      m.tube(sample, "#438746", 0, 0.344, 0, 0.017, 0.104);
+      m.oval(sample, "#ffae35", 0, 0.407, 0, 0.066, 0.091, 0.066);
+      m.oval(sample, "#fff18d", 0, 0.465, 0, 0.041);
+    } else
       for (let j = 0; j < 6; j++)
         m.oval(
           sample,

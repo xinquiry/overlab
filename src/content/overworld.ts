@@ -4,7 +4,9 @@ import { LEVEL_CHEM_1_2 } from "./levels/chem-1-2.ts";
 import { LEVEL_CHEM_1_3 } from "./levels/chem-1-3.ts";
 import { PHYS_2_1 } from "./levels/phys-2-1.ts";
 import { PHYS_2_2 } from "./levels/phys-2-2.ts";
+import { PHYS_2_3 } from "./levels/phys-2-3.ts";
 import { BIO_3_1 } from "./levels/bio-3-1.ts";
+import { BIO_3_2 } from "./levels/bio-3-2.ts";
 
 function mission(
   level: LevelDefinition,
@@ -62,6 +64,14 @@ export const OVERWORLD_NODES: OverworldNode[] = [
     x: 232,
     y: 493,
   }),
+  mission(PHYS_2_3, {
+    runwayHeading: 55,
+    station: "dome",
+    site: "东礁离心站",
+    subtitle: PHYS_2_3.subtitle,
+    x: 468,
+    y: -293,
+  }),
   mission(BIO_3_1, {
     runwayHeading: 220,
     station: "greenhouse",
@@ -69,6 +79,14 @@ export const OVERWORLD_NODES: OverworldNode[] = [
     subtitle: BIO_3_1.subtitle,
     x: -307,
     y: 319,
+  }),
+  mission(BIO_3_2, {
+    runwayHeading: 244,
+    station: "greenhouse",
+    site: "霜湾净化站",
+    subtitle: BIO_3_2.subtitle,
+    x: -477,
+    y: -392,
   }),
 ];
 
@@ -83,8 +101,8 @@ export const OUTER_ISLANDS = [
   [-520, -72, 128, 43],
   [260, -208, 73, 27],
   [78, 341, 124, 35],
-  [-513, -516, 161, 46],
-  [540, -366, 167, 39],
+  [-368, -669, 94, 36],
+  [679, -511, 102, 39],
   [-604, 241, 135, 47],
   [312, 543, 142, 44],
   [-116, -664, 88, 27],

@@ -484,6 +484,7 @@ svg {
   margin-right: 0.25em;
 }
 #ow-footer {
+  gap: 2em;
   bottom: 0;
   height: 9vh;
   border-top: 1px solid #d8eaf745;
@@ -492,8 +493,8 @@ svg {
   height: 9vh;
   white-space: nowrap;
 }
-#ow-routes,
 #ow-tools {
+  flex-shrink: 0;
   gap: 2.2em;
 }
 #ow-routes button {
@@ -651,9 +652,8 @@ svg {
   font-size: 0.88em;
 }
 #ow-routes {
-  gap: clamp(12px, 1.6vw, 32px);
+  gap: 1.22em;
   overflow-x: auto;
-  max-width: 70%;
   scrollbar-width: thin;
 }
 #ow-routes button:disabled {
@@ -1660,6 +1660,7 @@ kbd {
 }
 
 #tip.warn {
+  color: #472d08;
   background: #ffdd71;
   box-shadow:
     0 5px #13396070,
@@ -1667,6 +1668,7 @@ kbd {
 }
 
 #tip.good {
+  color: #17401e;
   background: #beff9f;
   box-shadow:
     0 5px #13396070,
@@ -1674,11 +1676,11 @@ kbd {
 }
 
 #tip.danger {
-  background: #ff6959;
+  background: #bb352c;
   color: #fffdf5;
   box-shadow:
     0 5px #57120c70,
-    inset 0 -5px #cc3426;
+    inset 0 -5px #8f251d;
 }
 
 /* Finale Challenge & Sunset */

@@ -266,7 +266,8 @@ function buildStation(scene: T.Scene, node: OverworldNode) {
     box(29.6, 0.18, 19.75, 0x73858e, cx, 2.13, cz);
     for (let k = -3; k <= 3; k++) box(0.36, ht - 1, 19.6, 0xd7d6c8, cx + k * 4, ht / 2, cz);
     for (let k = 0; k < 3; k++) box(3, 1.4, 3, 0xabb4b5, cx + 8, ht + 1.32, cz - 5 + k * 5);
-    if (node.station === "greenhouse") part(new T.SphereGeometry(8, 18, 10), 0x6c9da2, cx, ht, cz);
+    if (node.station === "greenhouse" && node.levelId !== "bio-3-2")
+      part(new T.SphereGeometry(8, 18, 10), 0x6c9da2, cx, ht, cz);
   }
   const white = 0xeee8d6;
   // The tower sits beyond the apron, clear of the chase camera on rollout.
@@ -281,7 +282,27 @@ function buildStation(scene: T.Scene, node: OverworldNode) {
   cylinder(4.6, 3, 0x263e4c, towerX, 22, 30);
   cylinder(5.1, 0.85, white, towerX, 23.7, 30);
   cylinder(0.18, 9, 0xb3b6b6, towerX, 28, 30);
-  if (node.station === "greenhouse") {
+  if (node.levelId === "bio-3-2") {
+    for (const z of [-31, 0, 31]) {
+      const y = z === 0 ? 14 : 9;
+      const cx = 15 + (z * 4) / 31;
+      box(24, 4, 15, white, cx, y + 2, z);
+      box(24.1, 1.1, 15.1, 0x128c99, cx, y + 3.1, z);
+      for (const x of [cx - 6, cx + 6]) {
+        cylinder(5.2, 1.5, 0x356273, x, y + 4.7, z);
+        cylinder(4.65, 1.55, 0x193444, x, y + 4.7, z);
+        for (let j = 0; j < 4; j++)
+          part(
+            new T.BoxGeometry(8.6, 0.45, 1.12).rotateX(0.34).rotateY((j * Math.PI) / 4),
+            0x91bec0,
+            x,
+            y + 5.61,
+            z,
+          );
+        cylinder(1.22, 1.1, white, x, y + 5.73, z);
+      }
+    }
+  } else if (node.station === "greenhouse") {
     for (const z of [-31, 0, 31]) {
       const y = z === 0 ? 13 : 8;
       for (let i = 0; i < 6; i++) {
@@ -314,7 +335,18 @@ function buildStation(scene: T.Scene, node: OverworldNode) {
       part(new T.SphereGeometry(7, 20, 10).scale(1, 0.36, 1), white, 14, 21, z);
     }
   }
-  if (node.station === "dome") {
+  if (node.levelId === "phys-2-3") {
+    // Paired orange and blue counterweights echo the rotor in the lab.
+    cylinder(9.7, 2, 0x24455a, 15, 14.6, 0);
+    cylinder(2.7, 11, white, 15, 19, 0);
+    for (const angle of [0.45, -0.45])
+      part(new T.TorusGeometry(12, 0.78, 8, 48).rotateX(Math.PI / 2 + angle), 0xbed6d7, 15, 22, 0);
+    box(21, 1.6, 2.1, 0x233e51, 15, 22, 0);
+    for (const s of [-1, 1]) {
+      cylinder(3.2, 7, white, 15 + s * 10, 22, 0);
+      cylinder(3.34, 3.8, s < 0 ? 0xf17b33 : 0x128abd, 15 + s * 10, 24, 0);
+    }
+  } else if (node.station === "dome") {
     part(new T.SphereGeometry(6.8, 20, 14), white, 10, 16, 0);
     cylinder(7, 1.3, trim, 10, 14, 0);
   }

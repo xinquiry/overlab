@@ -120,6 +120,42 @@ export function buildRoom(m: LabModels, scene: T.Scene, level: LevelDefinition) 
   bench(0, 3.56, 12.7, 1.6, 15);
   for (const s of [-1, 1]) bench(s * 5.26, 0, 5.53, 2.2, 7, (-s * Math.PI) / 2);
   for (const o of level.obstacles) {
+    if (o.id === "shower-north" || o.id === "shower-south") {
+      const side = o.id === "shower-north" ? -1 : 1;
+      const edge = side < 0 ? o.maxY : o.minY;
+      const length = o.maxY - o.minY;
+      const z = (o.minY + o.maxY) / 2;
+      const glow = m.light("#81fff5");
+      // Low glazing on the near side keeps the crossing visible from above.
+      const height = side < 0 ? 1.91 : 0.89;
+      m.box(room, ink, 0, 0.1, z, 0.36, 0.2, length, 0.039);
+      m.box(room, m.glass, 0, height / 2, z, 0.111, height, length);
+      m.box(room, accent, 0, height, z, 0.222, 0.073, length);
+      m.box(room, metal, 0, height / 2, z + side * (length / 2 - 0.04), 0.153, height, 0.093);
+      m.box(room, porcelain, 0, height / 2, edge + side * 0.084, 0.54, height + 0.039, 0.31, 0.056);
+      m.box(room, accent, 0, height / 2, edge - side * 0.078, 0.41, height - 0.134, 0.047);
+      for (const s of [-1, 1]) {
+        m.box(room, glow, s * 0.244, height / 2, edge - side * 0.059, 0.033, height - 0.11, 0.045);
+        m.box(room, glow, s * 0.31, 0.012, edge / 2, 0.031, 0.02, Math.abs(edge));
+      }
+      for (let i = 0; i < 3; i++) {
+        const vent = m.tube(
+          room,
+          ink,
+          0,
+          height * (0.25 + i * 0.241),
+          edge - side * 0.117,
+          0.089,
+          0.061,
+        );
+        vent.rotation.x = Math.PI / 2;
+        m.tube(room, glow, 0, vent.position.y, edge - side * 0.15, 0.047, 0.013).rotation.x =
+          Math.PI / 2;
+      }
+      for (let i = 0; i < 6; i++)
+        m.box(room, metal, 0, 0.009, (edge * (i + 0.5)) / 6, 0.56, 0.016, 0.057);
+      continue;
+    }
     bench(
       (o.minX + o.maxX) / 2,
       (o.minY + o.maxY) / 2,
@@ -268,7 +304,11 @@ export function buildRoom(m: LabModels, scene: T.Scene, level: LevelDefinition) 
       for (let j = -4; j <= 4; j += 2)
         m.tube(side, ink, s * (0.48 + 0.285 * i), 1.2, j, 0.139, 0.087).rotation.x = Math.PI / 2;
     }
-    if (s > 0 || !level.lab?.positions.acid) rack(1.78 * s, -3.85, 0);
+    const rackX = 1.78 * s;
+    const occupied = Object.values(level.lab?.positions ?? {}).some(
+      ([x, z]) => z < -2 && Math.abs(x - rackX) < 1.25,
+    );
+    if (!occupied) rack(rackX, -3.85, 0);
     if (level.hazardsEnabled && s > 0) safetyCase(5.38, -3.77);
     else planter(5.38 * s, -3.8);
     if (level.disciplineId === "biology") planter(s * 5.5, 1.98);

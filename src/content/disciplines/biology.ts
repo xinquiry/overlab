@@ -33,7 +33,7 @@ export const BIOLOGY: DisciplineDefinition = {
       color: "#b2f6d8",
       chain: ["bud", "arrow", "nursery"],
       how: "星芽送入恒温箱，取出星光花后十秒内提交。",
-      why: "冰箱可暂停新鲜度计时，取出后继续倒计时。",
+      why: "恒温培养室可用冰箱暂停计时。无菌洁净间要为风淋预留 0.8 秒。",
     },
     slide: {
       id: "slide",
