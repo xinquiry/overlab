@@ -9,6 +9,20 @@ export const LEVEL_CHEM_1_1: LevelDefinition = {
   requiredStars: 0,
   duration: 180,
   goals: [240, 540, 900],
+  lab: {
+    layout: "chemistry",
+    positions: {
+      mud: [-3.57, -3.52],
+      purple: [0, -3.52],
+      lemon: [3.57, -3.52],
+      filter: [-5.29, -0.29],
+      mixer: [5.29, -0.29],
+      bin: [-3.9, 3.49],
+      deliver: [0, 3.49],
+      stove: [0, -0.1],
+      tray: [3.9, 3.49],
+    },
+  },
   theme: {
     kind: "illustrated",
     roomArtKey: "chem-1-1",

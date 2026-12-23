@@ -1,4 +1,4 @@
-import { CHARACTER_SPRITES, ITEM_IMAGES, ROOM_IMAGES } from "../content/assets.ts";
+import { CAMPUS_IMAGES, CHARACTER_SPRITES, ITEM_IMAGES, ROOM_IMAGES } from "../content/assets.ts";
 
 export class AssetCache {
   private images = new Map<string, HTMLImageElement>();
@@ -56,6 +56,7 @@ export class AssetCache {
 
   async preloadCore(onProgress?: (loaded: number, total: number) => void): Promise<void> {
     const urls = [
+      ...Object.values(CAMPUS_IMAGES),
       CHARACTER_SPRITES.catIdle,
       CHARACTER_SPRITES.catLifting,
       ...Object.values(ITEM_IMAGES),

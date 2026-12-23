@@ -1,4 +1,5 @@
-import { CHARACTER_SPRITES, ROOM_IMAGES } from "../content/assets.ts";
+import { LabRenderer } from "./labRenderer.ts";
+import { CAMPUS_IMAGES, CHARACTER_SPRITES, ROOM_IMAGES } from "../content/assets.ts";
 import { getCharacter } from "../content/characters/index.ts";
 import { clamp, floorToStage } from "../engine/navigation.ts";
 import type {
@@ -55,6 +56,7 @@ interface PlayerDom {
 }
 
 export class StageRenderer {
+  private lab?: LabRenderer;
   private readonly floorEl: HTMLElement;
   private readonly roomEl: HTMLElement;
   private readonly roomBgCanvas: HTMLCanvasElement;
@@ -75,7 +77,10 @@ export class StageRenderer {
   private shakeRemaining = 0;
   private clock = 0;
 
-  constructor(root: HTMLElement, cache: AssetCache) {
+  constructor(
+    private readonly root: HTMLElement,
+    cache: AssetCache,
+  ) {
     this.cache = cache;
     this.floorEl = root.querySelector("#floor")!;
     this.roomEl = root.querySelector("#room")!;
@@ -89,6 +94,11 @@ export class StageRenderer {
     this.ctx = this.canvas.getContext("2d")!;
   }
 
+  dispose() {
+    this.lab?.dispose();
+    this.lab = undefined;
+  }
+
   configureLevel(level: LevelDefinition, world: WorldState): void {
     this.particles = [];
     this.flights = [];
@@ -96,7 +106,30 @@ export class StageRenderer {
     this.shakeIntensity = 0;
     this.shakeRemaining = 0;
 
+    const canvas = this.root.querySelector<HTMLCanvasElement>("#lab-3d")!;
+    if (!this.lab && level.lab?.layout === "chemistry") {
+      const context = canvas.getContext("webgl2", { antialias: true, alpha: false });
+      if (context)
+        this.lab = new LabRenderer(
+          canvas,
+          context,
+          level,
+          world,
+          this.cache.getImage(CAMPUS_IMAGES.sky),
+        );
+    }
+    this.root.classList.toggle("lab-3d", !!this.lab);
+    canvas.hidden = !this.lab;
+    this.roomEl.hidden = !!this.lab;
+    if (this.lab) {
+      this.playersLayerEl.replaceChildren(this.islandEl);
+      this.roomBgCanvas.hidden = this.frontEl.hidden = this.islandEl.hidden = true;
+      this.floorEl.dataset.room = "";
+      return;
+    }
     // Configure illustrated vs procedural room background
+    this.floorEl.dataset.room = level.theme.kind === "illustrated" ? level.theme.roomArtKey : "";
+    this.islandEl.hidden = true;
     if (level.theme.kind === "illustrated") {
       const roomUrl = ROOM_IMAGES[level.theme.roomArtKey] ?? "";
       const bg = roomUrl ? `url("${roomUrl}") center / 2400px 1400px no-repeat` : "none";
@@ -106,19 +139,24 @@ export class StageRenderer {
       this.roomEl.classList.remove("procedural");
       this.roomBgCanvas.hidden = true;
       this.frontEl.hidden = false;
+      if (level.theme.islandHideY !== undefined) {
+        // Sort the cutout with the actors so a player behind a bench never hides a teammate in front.
+        const depth = floorToStage({ x: 0, y: level.theme.islandHideY }).y;
+        this.islandEl.style.zIndex = String(Math.round(depth) + 1);
+        this.islandEl.hidden = false;
+      }
     } else {
       this.roomEl.style.background = "none";
       this.islandEl.style.background = "none";
       this.frontEl.style.background = "none";
       this.roomEl.classList.add("procedural");
       this.roomBgCanvas.hidden = false;
-      this.islandEl.hidden = true;
       this.frontEl.hidden = true;
       this.drawProceduralRoom(level);
     }
 
     // Build player DOM layers for all players in the world
-    this.playersLayerEl.replaceChildren();
+    this.playersLayerEl.replaceChildren(this.islandEl);
     this.playerDoms.clear();
     for (const p of world.players) {
       const shadow = document.createElement("div");
@@ -215,6 +253,7 @@ export class StageRenderer {
     const a = (player.face * Math.PI) / 4;
     const side = Math.sin(a);
     const back = Math.cos(a) < -0.2;
+    if (this.lab) return [base.x + side * 54, base.y - 74 + Math.cos(a) * 43];
     const x = base.x + (back && Math.abs(side) < 0.1 ? 55 : 57 * side);
     const y = base.y - (back ? 87 : Math.abs(side) > 0.9 ? 64 : 32);
     return [x, y + Math.sin(this.clock * (player.walk ? 18 : 4)) * 2];
@@ -226,6 +265,8 @@ export class StageRenderer {
     discipline: DisciplineDefinition,
     dt: number,
   ): void {
+    // resetRound draws the ready scene once with dt=0. Its world clock is frozen.
+    if (this.lab && world.mode === "ready" && dt > 0) return;
     this.clock += dt;
 
     // Camera shake
@@ -239,15 +280,13 @@ export class StageRenderer {
       this.floorEl.style.translate = "";
     }
 
-    this.renderPlayers(world, level);
+    if (this.lab) this.lab.render(world, dt);
+    else this.renderPlayers(world);
+    this.renderDestination(world);
     this.renderCanvas(world, level, discipline, dt);
   }
 
-  private renderPlayers(world: WorldState, level: LevelDefinition): void {
-    let anyBehindIsland = false;
-    const activePlayer =
-      world.players.find((p) => p.id === world.activePlayerId) ?? world.players[0];
-
+  private renderPlayers(world: WorldState): void {
     for (const p of world.players) {
       const dom = this.playerDoms.get(p.id);
       if (!dom) continue;
@@ -306,16 +345,12 @@ export class StageRenderer {
       const [hx, hy] = this.landingPoint(p);
       dom.holding.style.visibility = world.elapsed < p.showHandAt ? "hidden" : "visible";
       dom.holding.style.transform = `translate(${hx - 28.5}px, ${hy - 28.5 - bump}px) rotate(${p.walk ? 4 * Math.sin(this.clock * 15) : 0}deg)`;
-
-      if (level.theme.kind === "illustrated" && level.theme.islandHideY !== undefined) {
-        if (p.y <= level.theme.islandHideY) anyBehindIsland = true;
-      }
     }
+  }
 
-    if (level.theme.kind === "illustrated") {
-      this.islandEl.hidden = !anyBehindIsland;
-    }
-
+  private renderDestination(world: WorldState) {
+    const activePlayer =
+      world.players.find((p) => p.id === world.activePlayerId) ?? world.players[0];
     const route = activePlayer?.route ?? [];
     this.targetEl.hidden = route.length === 0;
     const endPt = route.length > 0 ? route[route.length - 1] : undefined;
@@ -489,6 +524,7 @@ export class StageRenderer {
 
       // Stashed item on tray
       if (
+        !this.lab &&
         st.kind === "tray" &&
         st.stash &&
         !this.flights.some((f) => f.stationId === st.id && !f.toHand)
@@ -501,7 +537,7 @@ export class StageRenderer {
 
       if (st.kind !== "processor") continue;
 
-      if (st.stationType === "filter" && (st.left > 0 || st.ready)) {
+      if (!this.lab && st.stationType === "filter" && (st.left > 0 || st.ready)) {
         const p = st.duration > 0 ? 1 - st.left / st.duration : 1;
         this.ellipse(ax - 3, ay, 40 - 19 * p, 28 - 15 * p, "#a76535");
         for (let i = 0; i < 14; i++) {
@@ -519,7 +555,7 @@ export class StageRenderer {
           const a = (this.clock * 2) % 1;
           this.ellipse(ax + 3 + a * 8, ay + 36 + a * 47, 5, 7, "#48ceee");
         }
-      } else if (st.stationType === "mixer" && (st.input.length > 0 || st.ready)) {
+      } else if (!this.lab && st.stationType === "mixer" && (st.input.length > 0 || st.ready)) {
         const p = st.ready ? 1 : st.left > 0 && st.duration > 0 ? 1 - st.left / st.duration : 0;
         const hue =
           st.input.length === 1 && st.input[0] === "lemon" ? 48 : 266 + 70 * Math.min(1, p * 1.35);
@@ -545,33 +581,35 @@ export class StageRenderer {
         }
         ctx.restore();
       } else if (st.stationType === "stove" && (st.left > 0 || st.ready)) {
-        const p = st.duration > 0 ? 1 - st.left / st.duration : 1;
-        if (st.heat > 0) {
-          this.ellipse(ax, ay + 2, 59, 48, `rgba(255,108,15,${st.heat * 0.8})`);
-        }
-        this.ellipse(ax, ay + 1, 47, 37, `rgba(239,249,255,${p * 0.94})`);
-        if (st.left > 0) {
-          ctx.save();
-          ctx.translate(ax, ay + 1);
-          ctx.scale(1, 0.82);
-          ctx.rotate(this.clock * 3);
-          ctx.lineWidth = 3;
-          ctx.strokeStyle = "#fff9";
-          ctx.beginPath();
-          ctx.arc(0, 0, 29, 0, 2.4);
-          ctx.stroke();
-          ctx.restore();
-        }
-        if (saltImg && saltImg.complete) {
-          for (let i = 0; i < 6; i++) {
-            const a = i * 2.4;
-            const r = Math.sqrt(i) * 14;
-            const t = clamp((p - 0.18 - 0.091 * i) * 4.2, 0, 1);
-            const sx = ax + r * Math.cos(a);
-            const sy = ay + 1 + r * 0.65 * Math.sin(a);
-            if (t > 0.005) {
-              const w = (i === 0 ? 54 : 29) * t;
-              ctx.drawImage(saltImg, sx - w * 0.5, sy - w * 0.67, w, w);
+        if (!this.lab) {
+          const p = st.duration > 0 ? 1 - st.left / st.duration : 1;
+          if (st.heat > 0) {
+            this.ellipse(ax, ay + 2, 59, 48, `rgba(255,108,15,${st.heat * 0.8})`);
+          }
+          this.ellipse(ax, ay + 1, 47, 37, `rgba(239,249,255,${p * 0.94})`);
+          if (st.left > 0) {
+            ctx.save();
+            ctx.translate(ax, ay + 1);
+            ctx.scale(1, 0.82);
+            ctx.rotate(this.clock * 3);
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "#fff9";
+            ctx.beginPath();
+            ctx.arc(0, 0, 29, 0, 2.4);
+            ctx.stroke();
+            ctx.restore();
+          }
+          if (saltImg && saltImg.complete) {
+            for (let i = 0; i < 6; i++) {
+              const a = i * 2.4;
+              const r = Math.sqrt(i) * 14;
+              const t = clamp((p - 0.18 - 0.091 * i) * 4.2, 0, 1);
+              const sx = ax + r * Math.cos(a);
+              const sy = ay + 1 + r * 0.65 * Math.sin(a);
+              if (t > 0.005) {
+                const w = (i === 0 ? 54 : 29) * t;
+                ctx.drawImage(saltImg, sx - w * 0.5, sy - w * 0.67, w, w);
+              }
             }
           }
         }
@@ -659,6 +697,35 @@ export class StageRenderer {
 
     this.drawSpills(world);
     this.drawStationEffects(world, level);
+
+    if (this.lab)
+      for (const p of world.players) {
+        const pt = floorToStage(p);
+        const multi = world.players.length > 1;
+        const x = pt.x + p.x * 4.4;
+        const y = pt.y - 164;
+        if (multi) {
+          ctx.fillStyle = p.id === "p1" ? "#ffbd43" : "#59f5ff";
+          ctx.beginPath();
+          ctx.roundRect(x - 21, y - 14, 42, 26, 7);
+          ctx.fill();
+          ctx.fillStyle = "#0b2233";
+          ctx.font = "bold 18px Arial";
+          ctx.textAlign = "center";
+          ctx.fillText(p.id.toUpperCase(), x, y + 5);
+        }
+        if (p.hand && world.elapsed >= p.showHandAt) {
+          const img = this.cache.getItemImage(p.hand);
+          if (img?.complete) {
+            const hx = x + (multi ? 47 : 0);
+            ctx.fillStyle = "#0c2039cf";
+            ctx.beginPath();
+            ctx.arc(hx, y - 4, 24, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.drawImage(img, hx - 21, y - 25, 42, 42);
+          }
+        }
+      }
 
     // Flying / pouring items
     for (const f of this.flights) {

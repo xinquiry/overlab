@@ -24,29 +24,48 @@
     </div>
 
     <!-- Playable Campus Overworld Scene -->
-    <section id="overworld" hidden aria-label="科研园区地图">
+    <section id="overworld" hidden aria-label="群岛科研基地">
       <div id="ow-campus">
-        <div class="ow-wing ow-wing-chem"><span>化学实验翼</span></div>
-        <div class="ow-wing ow-wing-phys"><span>物理电路翼</span></div>
-        <div class="ow-wing ow-wing-bio"><span>生物培养翼</span></div>
-        <div class="ow-path-h"></div>
-        <div class="ow-path-v"></div>
+        <canvas id="ow-flight" aria-label="三维飞行视角，拖动环顾四周"></canvas>
         <div id="ow-nodes"></div>
-        <div id="ow-avatar"></div>
       </div>
       <header id="ow-topbar">
         <div id="ow-logo">
           <h1></h1>
-          <div class="ow-sub">科研园区选关地图</div>
+          <div class="ow-sub">OVERLAB　/　群岛科研任务</div>
+        </div>
+        <div id="ow-compass">
+          <div></div>
+          <output></output>
         </div>
         <div id="ow-controls">
-          <div class="stat ow-stars-pill" id="ow-stars"></div>
-          <button class="secondary" id="ow-mode"></button>
-          <button class="round" id="ow-sound" aria-label="声音"></button>
+          <div id="ow-stars"></div>
+          <button id="ow-mode"></button>
+          <button id="ow-sound"></button>
         </div>
       </header>
+      <div id="ow-prompt" aria-live="polite"></div>
+      <div id="ow-chart" hidden>
+        <button id="ow-map" aria-label="展开航图">
+          <canvas width="768" height="768"></canvas>
+        </button>
+        <div id="ow-pins"></div>
+        <button id="ow-expand"><kbd>M</kbd> 展开航图</button>
+      </div>
+      <div id="ow-instruments">
+        <div id="ow-meters"></div>
+        <div id="ow-flying">
+          <kbd>W</kbd><kbd>S</kbd> 调速　<kbd>A</kbd><kbd>D</kbd> 转向　<kbd>Q</kbd
+          ><kbd>E</kbd> 升降
+        </div>
+        <div id="ow-help"><kbd>Shift</kbd> 加速　拖动环视　<kbd>Esc</kbd> 停留</div>
+      </div>
       <footer id="ow-footer">
-        <div id="ow-prompt"></div>
+        <nav id="ow-routes" aria-label="选择目的地"></nav>
+        <div id="ow-tools">
+          <button id="ow-wardrobe"></button>
+          <button id="ow-codex"></button>
+        </div>
       </footer>
       <div id="ow-shade" class="shade-layer" hidden>
         <section class="panel" id="ow-panel" role="dialog" aria-modal="true"></section>
@@ -58,10 +77,12 @@
       <div id="floor">
         <div id="room"></div>
         <canvas id="room-bg" width="1600" height="1000" hidden></canvas>
+        <canvas id="lab-3d" hidden></canvas>
         <div id="dusk"></div>
         <div id="target" hidden></div>
-        <div id="players"></div>
-        <div id="island" hidden></div>
+        <div id="players">
+          <div id="island" hidden></div>
+        </div>
         <div id="front"></div>
         <canvas id="fx" width="1600" height="1000"></canvas>
         <div id="interactions"></div>

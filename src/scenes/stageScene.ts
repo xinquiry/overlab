@@ -144,7 +144,7 @@ export class StageScene {
     this.stageBadgeEl.innerHTML = `<strong>${this.level.code}</strong>${this.level.title}`;
     this.startBtn.innerHTML = `${svgIcon("play")}开始实验`;
     this.helpBtn.innerHTML = `${svgIcon("book")}实验手册`;
-    this.backBtn.innerHTML = `${svgIcon("map")}返回园区`;
+    this.backBtn.innerHTML = `${svgIcon("map")}返回群岛`;
     this.clickHintEl.innerHTML = `${svgIcon("mouse")}点击工位自动前往`;
     this.pauseBtn.innerHTML = svgIcon("pause");
     this.updateSoundButton();
@@ -316,6 +316,10 @@ export class StageScene {
       },
     });
     this.input.setEnabled(!this.modal);
+  }
+
+  dispose() {
+    this.renderer.dispose();
   }
 
   private resetRound(): void {
@@ -570,10 +574,20 @@ export class StageScene {
       if (activePlayer) {
         const playerStage = floorToStage(activePlayer);
         const nearX = Math.abs(playerStage.x - spec.hitbox[0]);
+        const [x, y, , height] = spec.hitbox;
+        const overlaps =
+          this.root.classList.contains("lab-3d") &&
+          this.world.players.some((p) => {
+            const feet = floorToStage(p);
+            return (
+              Math.abs(feet.x - x) < 105 && feet.y > y + height - 43 && feet.y < y + height + 178
+            );
+          });
         el.classList.toggle(
           "away",
           this.world.mode === "running" &&
-            ((spec.hitbox[1] < 120 && nearX < 130 && activePlayer.y < -1.1) ||
+            (overlaps ||
+              (spec.hitbox[1] < 120 && nearX < 130 && activePlayer.y < -1.1) ||
               (spec.centralDockRangeX !== undefined && nearX < 146 && activePlayer.y > 1)),
         );
       }
@@ -709,7 +723,7 @@ export class StageScene {
         `<div class="panel-actions">` +
         `<button class="primary" id="return">${svgIcon("play")}继续实验</button>` +
         `<button class="secondary" id="replay">${svgIcon("redo")}重新开始</button>` +
-        `<button class="secondary" id="to-campus">${svgIcon("map")}返回园区</button>` +
+        `<button class="secondary" id="to-campus">${svgIcon("map")}返回群岛</button>` +
         `</div>`;
     } else {
       const stars = computeStars(this.world.score, this.level.goals);
@@ -727,7 +741,7 @@ export class StageScene {
         `<p class="summary">手动加速 ${this.world.boosts} 次　·　下课挑战 ${this.world.finale.delivered.length}/${this.world.finale.products.length}</p>` +
         `<div class="panel-actions">` +
         `<button class="primary" id="replay">${svgIcon("redo")}再来一局</button>` +
-        `<button class="secondary" id="to-campus">${svgIcon("map")}返回科研园区</button>` +
+        `<button class="secondary" id="to-campus">${svgIcon("map")}返回群岛</button>` +
         `</div>`;
     }
 

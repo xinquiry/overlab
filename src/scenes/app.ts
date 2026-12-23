@@ -2,6 +2,7 @@ import { SoundEngine } from "../audio/soundEngine.ts";
 import { getDiscipline } from "../content/disciplines/index.ts";
 import { getLevel } from "../content/levels/index.ts";
 import { InputManager } from "../input/inputManager.ts";
+import { FlightRenderer } from "../render/flightRenderer.ts";
 import { AssetCache } from "../render/preloader.ts";
 import { loadSave, persistSave, recordLevelResult, type SaveDataV1 } from "../storage/save.ts";
 import { itemImg, svgIcon } from "../ui/markup.ts";
@@ -20,6 +21,7 @@ export class OverlabApp {
   private readonly sound: SoundEngine;
   private save: SaveDataV1;
 
+  private flightRenderer?: FlightRenderer;
   private activeOverworld: OverworldScene | null = null;
   private activeStage: StageScene | null = null;
   private lastTime = performance.now();
@@ -103,21 +105,35 @@ export class OverlabApp {
     requestAnimationFrame(loop);
   }
 
-  private showOverworld(): void {
+  private showOverworld(returnedLevelId?: string): void {
+    this.activeStage?.dispose();
     this.activeStage = null;
     this.stageEl.hidden = true;
     this.overworldEl.hidden = false;
-    document.title = "胡闹实验室 · 科研园区";
+    document.title = "胡闹实验室 · 群岛科研基地";
 
-    this.activeOverworld = new OverworldScene(this.overworldEl, this.save, this.sound, this.input, {
-      onEnterLevel: (levelId) => {
-        void this.enterLevel(levelId);
+    if (!this.flightRenderer) {
+      const canvas = this.overworldEl.querySelector<HTMLCanvasElement>("#ow-flight")!;
+      const context = canvas.getContext("webgl2", { antialias: true, alpha: false, stencil: true });
+      if (context) this.flightRenderer = new FlightRenderer(canvas, context);
+    }
+    this.activeOverworld = new OverworldScene(
+      this.overworldEl,
+      this.save,
+      this.sound,
+      this.input,
+      this.flightRenderer,
+      {
+        onEnterLevel: (levelId) => {
+          void this.enterLevel(levelId);
+        },
+        onSaveUpdated: (next) => {
+          this.save = next;
+          persistSave(next);
+        },
       },
-      onSaveUpdated: (next) => {
-        this.save = next;
-        persistSave(next);
-      },
-    });
+      returnedLevelId,
+    );
   }
 
   private async enterLevel(levelId: string): Promise<void> {
@@ -126,7 +142,8 @@ export class OverlabApp {
     const discipline = getDiscipline(level.disciplineId);
     if (!discipline) return;
 
-    if (level.theme.kind === "illustrated") {
+    const useLab = level.lab && this.flightRenderer;
+    if (!useLab && level.theme.kind === "illustrated") {
       this.loadingEl.hidden = false;
       this.loadingBarEl.style.width = "65%";
       this.loadingTextEl.textContent = `正在进入 ${level.code} ${level.title}...`;
@@ -149,7 +166,7 @@ export class OverlabApp {
       this.sound,
       this.input,
       {
-        onExitToOverworld: () => this.showOverworld(),
+        onExitToOverworld: () => this.showOverworld(level.id),
         onSaveUpdated: (next) => {
           this.save = next;
           persistSave(next);

@@ -1,3 +1,6 @@
+import firUrl from "../assets/campus/fir.webp";
+import terrainUrl from "../assets/campus/terrain.webp";
+import skyUrl from "../assets/campus/sky.webp";
 import catIdleUrl from "../assets/characters/cat-idle.webp";
 import catLiftingUrl from "../assets/characters/cat-lifting.webp";
 import clearUrl from "../assets/items/clear.webp";
@@ -13,6 +16,9 @@ import saltUrl from "../assets/items/salt.webp";
 import starUrl from "../assets/items/star.webp";
 import stoveUrl from "../assets/items/stove.webp";
 import chem11RoomUrl from "../assets/rooms/chem-1-1.webp";
+import chem12RoomUrl from "../assets/rooms/chem-1-2.webp";
+
+export const CAMPUS_IMAGES = { sky: skyUrl, terrain: terrainUrl, fir: firUrl };
 
 export const ITEM_IMAGES: Record<string, string> = {
   mud: mudUrl,
@@ -36,9 +42,11 @@ export const CHARACTER_SPRITES = {
 
 export const ROOM_IMAGES: Record<string, string> = {
   "chem-1-1": chem11RoomUrl,
+  "chem-1-2": chem12RoomUrl,
 };
 
 export const SVG_PATHS: Record<string, string> = {
+  switch: '<path d="M3 7h18l-4-4M21 17H3l4 4" stroke-width="2.5"/>',
   clock:
     '<path fill="#ffc340" d="M9 2h6v4H9z"/><circle cx="12" cy="13" r="9.8" fill="#ff7448" stroke-width="1.6"/><circle cx="12" cy="13" r="7.2" fill="#fffdf1" stroke="none"/><path d="M12 8v5l3.5 1.7" stroke-width="1.7"/>',
   pause: '<path d="M8 5v14m8-14v14" stroke-width="5"/>',

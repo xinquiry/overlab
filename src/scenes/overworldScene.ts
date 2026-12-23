@@ -1,12 +1,24 @@
 import type { SoundEngine } from "../audio/soundEngine.ts";
-import { CHARACTER_SPRITES } from "../content/assets.ts";
-import { CHARACTERS, getCharacter } from "../content/characters/index.ts";
+import { CAMPUS_IMAGES, CHARACTER_SPRITES } from "../content/assets.ts";
+import { CHARACTERS } from "../content/characters/index.ts";
 import { DISCIPLINES } from "../content/disciplines/index.ts";
-import { getLevel } from "../content/levels/index.ts";
-import { OVERWORLD_NODES } from "../content/overworld.ts";
-import { clamp, faceFromVector } from "../engine/navigation.ts";
+import { getLevel, LEVELS } from "../content/levels/index.ts";
+import { ENERGY_RINGS, OVERWORLD_NODES } from "../content/overworld.ts";
+import {
+  navigateTo,
+  takeOff,
+  createFlight,
+  crossesRing,
+  holdFlight,
+  nearbyIsland,
+  stepFlight,
+  type FlightState,
+} from "../engine/flight.ts";
 import type { ControlMode, OverworldNode } from "../engine/types.ts";
 import type { InputManager } from "../input/inputManager.ts";
+import { RUNWAY, runwayNumber } from "../engine/runway.ts";
+import { FlightChart } from "../render/flightChart.ts";
+import type { FlightRenderer } from "../render/flightRenderer.ts";
 import {
   exportSaveCode,
   importSaveCode,
@@ -14,7 +26,7 @@ import {
   totalStars,
   type SaveDataV1,
 } from "../storage/save.ts";
-import { itemImg, svgIcon } from "../ui/markup.ts";
+import { itemImg, svgIcon, formatTime } from "../ui/markup.ts";
 
 export interface OverworldHooks {
   onEnterLevel: (levelId: string) => void;
@@ -23,310 +35,334 @@ export interface OverworldHooks {
 
 const MODE_LABELS: Record<ControlMode, string> = {
   solo: "单人模式",
-  "solo-dual": "单人双控 (Tab切人)",
-  "coop-local": "本地双人同屏",
+  "solo-dual": "单人双控",
+  "coop-local": "本地双人",
 };
-
 const MODE_ORDER: ControlMode[] = ["solo", "solo-dual", "coop-local"];
 
-/**
- * Playable Overcooked-style Lab Campus Map.
- * Walk your researcher around campus with WASD/Arrows or click any lab door to approach & enter!
- */
 export class OverworldScene {
-  private readonly sound: SoundEngine;
-  private readonly input: InputManager;
-  private readonly hooks: OverworldHooks;
-  private save: SaveDataV1;
-
-  private playerX = 560;
-  private playerY = 560;
-  private playerFace = 0;
-  private playerWalk = 0;
-  private targetNode: OverworldNode | null = null;
-  private targetPoint: { x: number; y: number } | null = null;
-  private modal: "" | "wardrobe" | "codex" = "";
-  private noticeText = "";
-  private noticeUntil = 0;
-  private clock = 0;
-
-  private readonly campusEl: HTMLElement;
-  private readonly avatarEl: HTMLElement;
-  private readonly nodesEl: HTMLElement;
-  private readonly starsEl: HTMLElement;
-  private readonly modeBtn: HTMLButtonElement;
-  private readonly soundBtn: HTMLButtonElement;
-  private readonly promptEl: HTMLElement;
+  private readonly ship: FlightState;
+  private readonly heading: HTMLElement;
+  private readonly meters: HTMLElement;
+  private readonly routeButtons = new Map<string, HTMLButtonElement>();
+  private readonly chart?: FlightChart;
+  private readonly rings = new Set<number>();
+  private readonly nodeButtons = new Map<string, HTMLButtonElement>();
   private readonly shadeEl: HTMLElement;
   private readonly panelEl: HTMLElement;
-  private nodeButtons = new Map<string, HTMLButtonElement>();
+  private readonly promptEl: HTMLElement;
+  private modal: "" | "wardrobe" | "codex" = "";
+  private current?: OverworldNode;
+  private entering = false;
 
   constructor(
-    root: HTMLElement,
-    save: SaveDataV1,
-    sound: SoundEngine,
-    input: InputManager,
-    hooks: OverworldHooks,
+    private readonly root: HTMLElement,
+    private save: SaveDataV1,
+    private readonly sound: SoundEngine,
+    private readonly input: InputManager,
+    private readonly renderer: FlightRenderer | undefined,
+    private readonly hooks: OverworldHooks,
+    returnedLevelId?: string,
   ) {
-    this.save = save;
-    this.sound = sound;
-    this.input = input;
-    this.hooks = hooks;
-
-    this.campusEl = root.querySelector("#ow-campus")!;
-    this.avatarEl = root.querySelector("#ow-avatar")!;
-    this.nodesEl = root.querySelector("#ow-nodes")!;
-    this.starsEl = root.querySelector("#ow-stars")!;
-    this.modeBtn = root.querySelector("#ow-mode")!;
-    this.soundBtn = root.querySelector("#ow-sound")!;
     this.promptEl = root.querySelector("#ow-prompt")!;
     this.shadeEl = root.querySelector("#ow-shade")!;
     this.panelEl = root.querySelector("#ow-panel")!;
-
-    // Spawn near the last played level
-    const lastNode = OVERWORLD_NODES.find((n) => n.levelId === save.lastLevelId);
-    if (lastNode) {
-      this.playerX = lastNode.x;
-      this.playerY = lastNode.y + 84;
-    }
-
+    const origin =
+      OVERWORLD_NODES.find((n) => n.levelId === (returnedLevelId ?? save.lastLevelId)) ??
+      OVERWORLD_NODES[0]!;
+    this.ship = createFlight(origin, !!returnedLevelId && !!renderer);
+    this.heading = root.querySelector("#ow-compass output")!;
+    this.meters = root.querySelector("#ow-meters")!;
+    if (renderer)
+      this.chart = new FlightChart(
+        root.querySelector<HTMLElement>("#ow-chart")!,
+        renderer.coast.image.data,
+        (node) => this.choose(node),
+      );
     this.mount();
   }
 
   private mount(): void {
-    this.avatarEl.style.setProperty("--idle-sprite", `url("${CHARACTER_SPRITES.catIdle}")`);
-    this.buildNodes();
-    this.syncHeader();
-    this.syncAvatar();
-
-    this.modeBtn.onclick = () => {
+    const nodes = this.root.querySelector<HTMLElement>("#ow-nodes")!;
+    const routes = this.root.querySelector<HTMLElement>("#ow-routes")!;
+    nodes.replaceChildren();
+    routes.replaceChildren();
+    this.root.classList.toggle("no-webgl", !this.renderer);
+    this.root.style.setProperty("--sky", `url("${CAMPUS_IMAGES.sky}")`);
+    this.renderer?.resetView();
+    for (const [i, node] of OVERWORLD_NODES.entries()) {
+      const marker = document.createElement("button");
+      marker.className = "ow-node";
+      marker.hidden = true;
+      marker.onclick = () => this.choose(node);
+      nodes.append(marker);
+      this.nodeButtons.set(node.id, marker);
+      const route = document.createElement("button");
+      route.innerHTML = `<span>${String(i + 1).padStart(2, "0")}</span>${node.label}`;
+      route.onclick = () => this.choose(node);
+      routes.append(route);
+      this.routeButtons.set(node.id, route);
+    }
+    this.root.querySelector<HTMLButtonElement>("#ow-mode")!.onclick = () => {
       const idx = MODE_ORDER.indexOf(this.save.controlMode);
-      const nextMode = MODE_ORDER[(idx + 1) % MODE_ORDER.length] ?? "solo";
-      this.save = { ...this.save, controlMode: nextMode };
+      this.save = { ...this.save, controlMode: MODE_ORDER[(idx + 1) % MODE_ORDER.length]! };
       this.hooks.onSaveUpdated(this.save);
       this.sound.play("pop");
       this.syncHeader();
     };
-
-    this.soundBtn.onclick = () => {
-      const muted = this.sound.toggleMuted();
-      this.save = { ...this.save, muted };
+    this.root.querySelector<HTMLButtonElement>("#ow-sound")!.onclick = () => {
+      this.save = { ...this.save, muted: this.sound.toggleMuted() };
       this.hooks.onSaveUpdated(this.save);
       this.syncHeader();
     };
-
-    this.campusEl.onclick = (e) => {
-      if (this.modal) return;
-      if ((e.target as HTMLElement).closest("button")) return;
-      const rect = this.campusEl.getBoundingClientRect();
-      this.targetNode = null;
-      this.targetPoint = {
-        x: clamp(((e.clientX - rect.left) / rect.width) * 1600, 140, 1460),
-        y: clamp(((e.clientY - rect.top) / rect.height) * 1030, 220, 860),
-      };
+    const wardrobe = this.root.querySelector<HTMLButtonElement>("#ow-wardrobe")!;
+    wardrobe.innerHTML = svgIcon("wardrobe") + "换装";
+    wardrobe.onclick = () => {
+      this.sound.play("pop");
+      this.openWardrobeModal();
     };
-
+    const codex = this.root.querySelector<HTMLButtonElement>("#ow-codex")!;
+    codex.innerHTML = svgIcon("book") + "图鉴与存档";
+    codex.onclick = () => {
+      this.sound.play("pop");
+      this.openCodexModal();
+    };
     this.shadeEl.onclick = (e) => {
       if (e.target === this.shadeEl) this.closeModal();
     };
-
     this.input.configure("solo", "p1", {
+      flight: true,
+      onChart: () => this.chart?.toggle(),
       onEscape: () => {
         if (this.modal) this.closeModal();
+        else if (this.chart?.expanded) this.chart.toggle();
+        else if (this.renderer) {
+          if (this.runwayBusy && !this.ship.cruising) this.ship.cruising = true;
+          else holdFlight(this.ship);
+          this.renderer?.resetView();
+          this.showIsland(this.focusNode());
+        }
       },
     });
     this.input.setEnabled(true);
+
+    this.syncHeader();
+    this.refreshNodeCards();
+
+    this.renderer?.render(this.ship, this.rings, 0, this.nodeButtons);
   }
 
   private isNodeUnlocked(node: OverworldNode): boolean {
-    if (node.kind === "locked-wing") return false;
-    if (isUnlockAllEnabled()) return true;
-    const req = node.requiredStars ?? 0;
-    return totalStars(this.save) >= req;
-  }
-
-  private buildNodes(): void {
-    this.nodesEl.replaceChildren();
-    this.nodeButtons.clear();
-
-    for (const node of OVERWORLD_NODES) {
-      const btn = document.createElement("button");
-      btn.className = `ow-node ow-${node.kind}`;
-      btn.style.left = `${node.x}px`;
-      btn.style.top = `${node.y}px`;
-      btn.style.setProperty("--accent", node.accentColor);
-      btn.onclick = () => {
-        if (this.modal) return;
-        const dist = Math.hypot(this.playerX - node.x, this.playerY - node.y);
-        if (dist < 125) {
-          this.activateNode(node);
-        } else {
-          this.targetNode = node;
-          this.targetPoint = { x: node.x, y: node.y + 42 };
-        }
-      };
-      this.nodesEl.append(btn);
-      this.nodeButtons.set(node.id, btn);
-    }
-    this.refreshNodeCards();
+    return (
+      node.kind === "level" &&
+      (isUnlockAllEnabled() || totalStars(this.save) >= (node.requiredStars ?? 0))
+    );
   }
 
   private refreshNodeCards(): void {
     for (const node of OVERWORLD_NODES) {
-      const btn = this.nodeButtons.get(node.id);
-      if (!btn) continue;
+      const btn = this.nodeButtons.get(node.id)!;
+      const level = node.levelId ? getLevel(node.levelId) : undefined;
+      const stars = level ? (this.save.levels[level.id]?.stars ?? 0) : 0;
       const unlocked = this.isNodeUnlocked(node);
+      const lock = level ? `${node.requiredStars} 星解锁` : "筹备中";
       btn.classList.toggle("locked", !unlocked);
-
-      if (node.kind === "level" && node.levelId) {
-        const progress = this.save.levels[node.levelId];
-        const stars = progress?.stars ?? 0;
-        const starHtml = [0, 1, 2]
-          .map((i) => itemImg(i < stars ? "star" : "gray", "ow-star"))
-          .join("");
-        btn.innerHTML =
-          `<div class="ow-badge">${unlocked ? svgIcon("play") : svgIcon("lock")}</div>` +
-          `<div class="ow-card"><strong>${node.label}</strong><small>${
-            unlocked ? node.subtitle : `需要累计 ${node.requiredStars ?? 0} 颗星解锁`
-          }</small><div class="ow-stars-row">${starHtml}</div></div>`;
-      } else if (node.kind === "wardrobe") {
-        const p1 = getCharacter(this.save.characters.p1);
-        const p2 = getCharacter(this.save.characters.p2);
-        btn.innerHTML =
-          `<div class="ow-badge">${svgIcon("wardrobe")}</div>` +
-          `<div class="ow-card"><strong>${node.label}</strong><small>P1 ${p1.name} · P2 ${p2.name}</small></div>`;
-      } else if (node.kind === "codex") {
-        const allHazards = Object.values(DISCIPLINES).flatMap((d) => d.hazards);
-        const found = this.save.discoveredAccidents.length;
-        const total = allHazards.length;
-        btn.innerHTML =
-          `<div class="ow-badge">${svgIcon("book")}</div>` +
-          `<div class="ow-card"><strong>${node.label}</strong><small>配方百科 · 已记录事故 ${found}/${total}</small></div>`;
-      } else {
-        btn.innerHTML =
-          `<div class="ow-badge">${svgIcon("lock")}</div>` +
-          `<div class="ow-card"><strong>${node.label}</strong><small>${node.subtitle}</small></div>`;
-      }
+      btn.setAttribute(
+        "aria-label",
+        `${level?.code ?? ""} ${node.label} · ${unlocked ? stars + " 星" : lock}`.trim(),
+      );
+      btn.innerHTML = `<b>${level?.code ?? svgIcon("lock")}</b>${node.label}<small>${unlocked ? "★".repeat(stars) + "☆".repeat(3 - stars) : lock}</small>`;
     }
+    this.showIsland(this.renderer ? this.focusNode() : (this.current ?? this.focusNode()));
   }
 
   private syncHeader(): void {
-    const stars = totalStars(this.save);
-    this.starsEl.innerHTML = `${itemImg("star")}<span>${stars}</span><small>星</small>`;
-    this.modeBtn.innerHTML = `${svgIcon("users")}${MODE_LABELS[this.save.controlMode]}`;
-    const muted = this.sound.isMuted();
-    this.soundBtn.innerHTML = svgIcon(muted ? "mute" : "sound");
-    this.soundBtn.title = muted ? "开启音效" : "关闭音效";
+    this.root.querySelector("#ow-stars")!.innerHTML =
+      `★ ${totalStars(this.save)}<small>/ ${LEVELS.length * 3}</small>`;
+    const mode = this.root.querySelector<HTMLButtonElement>("#ow-mode")!;
+    mode.innerHTML = svgIcon("users") + MODE_LABELS[this.save.controlMode] + svgIcon("switch");
+    mode.title = "切换单人、双控或本地双人模式";
+    const sound = this.root.querySelector<HTMLButtonElement>("#ow-sound")!;
+    sound.innerHTML = svgIcon(this.sound.isMuted() ? "mute" : "sound");
+    sound.title = this.sound.isMuted() ? "开启音效" : "关闭音效";
+    sound.setAttribute("aria-label", sound.title);
   }
 
-  private syncAvatar(): void {
-    const charDef = getCharacter(this.save.characters.p1);
-    const frame = this.playerWalk ? 1 + Math.floor(this.playerWalk) : 0;
-    const idle = this.playerWalk ? 0 : Math.sin(this.clock * 3) * 0.02;
-    this.avatarEl.style.filter = charDef.cssFilter;
-    this.avatarEl.style.backgroundPosition = `${-184 * frame}px ${-184 * this.playerFace}px`;
-    this.avatarEl.style.transform = `translate(${this.playerX - 92}px, ${this.playerY - 140}px) scale(0.82, ${
-      0.82 * (1 + idle)
-    })`;
+  private enter(node: OverworldNode): void {
+    if (
+      (this.renderer && (this.ship.phase !== "parked" || this.ship.airfield !== node)) ||
+      this.entering ||
+      !node.levelId ||
+      !this.isNodeUnlocked(node)
+    )
+      return;
+    this.entering = true;
+    this.input.setEnabled(false);
+    this.sound.play("begin");
+    this.hooks.onEnterLevel(node.levelId);
   }
 
-  private activateNode(node: OverworldNode): void {
-    if (!this.isNodeUnlocked(node)) {
-      this.sound.play("bad");
-      this.noticeText =
-        node.kind === "locked-wing"
-          ? `${node.label}正在筹备施工中，敬请期待！`
-          : `还差 ${Math.max(0, (node.requiredStars ?? 0) - totalStars(this.save))} 颗星即可解锁 ${node.label}`;
-      this.noticeUntil = this.clock + 2.4;
-      this.promptEl.textContent = this.noticeText;
+  private get runwayBusy() {
+    return this.ship.phase !== "airborne" && this.ship.phase !== "parked";
+  }
+  private focusNode() {
+    return this.ship.target ?? this.ship.airfield ?? nearbyIsland(this.ship, OVERWORLD_NODES);
+  }
+  private choose(node: OverworldNode): void {
+    if (this.modal || this.entering || this.runwayBusy || this.chart?.expanded) return;
+    if (!this.renderer) {
+      if (this.current === node) this.enter(node);
+      else this.showIsland(node);
       return;
     }
-
-    if (node.kind === "level" && node.levelId) {
-      this.sound.play("begin");
-      this.hooks.onEnterLevel(node.levelId);
-    } else if (node.kind === "wardrobe") {
-      this.sound.play("pop");
-      this.openWardrobeModal();
-    } else if (node.kind === "codex") {
-      this.sound.play("pop");
-      this.openCodexModal();
+    if (this.ship.phase === "parked" && node === this.ship.airfield) {
+      if (this.isNodeUnlocked(node)) this.enter(node);
+      else this.sound.play("bad");
+      return;
     }
+    this.renderer.resetView();
+    navigateTo(this.ship, node);
+    this.showIsland(node);
+    this.sound.play("dash");
+  }
+
+  private showIsland(node?: OverworldNode): void {
+    this.current = node;
+    const ship = this.ship;
+    const parked = ship.phase === "parked";
+    const busy = this.runwayBusy;
+    for (const [id, btn] of this.nodeButtons) {
+      const selected = id === node?.id;
+      btn.classList.toggle("near", selected);
+      const route = this.routeButtons.get(id)!;
+      route.classList.toggle("selected", selected);
+      route.disabled = busy;
+    }
+    this.root.querySelector<HTMLElement>("#ow-flying")!.hidden = busy || parked;
+    this.root.querySelector<HTMLElement>("#ow-help")!.innerHTML = busy
+      ? "拖动环视　<kbd>Esc</kbd> 暂停 / 继续"
+      : parked
+        ? "<kbd>W</kbd> 起飞　拖动环视"
+        : "<kbd>Shift</kbd> 加速　拖动环视　<kbd>Esc</kbd> 停留";
+    if (!node) {
+      this.promptEl.innerHTML =
+        "<small>自由飞行</small><h2>群岛巡航</h2><p>在航图或下方任务栏选择科研站</p>";
+      return;
+    }
+    const field = ship.airfield ?? node;
+    const runway = runwayNumber(field);
+    if (busy || ship.target) {
+      const phase = {
+        airborne: "飞往进近点",
+        align: "对准跑道",
+        descent: "下降进近",
+        rollout: "着陆滑行",
+        departure: "起飞爬升",
+        parked: "停稳",
+      }[ship.phase];
+      const hint = busy ? (ship.cruising ? "自动驾驶中" : "飞行已暂停") : "方向键可接管飞行";
+      this.promptEl.innerHTML = `<small>${field.site}　/　跑道 ${runway}</small><h2>${phase}</h2>
+      <p>${ship.target?.label ?? "自由飞行"}　·　${hint}</p>
+      ${busy ? '<div class="progress"><i></i></div>' : ""}
+      ${busy && !ship.cruising ? '<button id="ow-enter">继续飞行 <kbd>空格</kbd></button>' : ""}`;
+      this.promptEl.querySelector("button")?.addEventListener("click", () => {
+        ship.cruising = true;
+        this.showIsland(node);
+      });
+      return;
+    }
+    const level = node.levelId ? getLevel(node.levelId) : undefined;
+    const best = level ? this.save.levels[level.id]?.bestScore : 0;
+    const open = this.isNodeUnlocked(node);
+    const available = parked || !this.renderer;
+    const status = level
+      ? `还差 ${Math.max(0, (node.requiredStars ?? 0) - totalStars(this.save))} 颗星解锁`
+      : "科研任务筹备中";
+    const action = available ? "开始任务" : open ? "接受任务并降落" : "降落参观";
+    const brief = level
+      ? `<div class="brief"><span>限时 <b>${formatTime(level.duration)}</b></span><span>一星目标 <b>${level.goals[0]} 分</b></span>${best ? "<span>最高 <b>" + best + " 分</b></span>" : ""}</div>`
+      : "";
+    this.promptEl.innerHTML = `<small>${parked ? "已降落" : level ? "任务 " + level.code : "科研站预览"}　/　${node.site}　·　${runway} 号跑道</small>
+    <h2>${node.label}</h2><p>${node.subtitle}</p>${brief}
+    ${open ? "" : '<div class="ow-status">' + svgIcon("lock") + status + "</div>"}
+    <div class="actions">
+    ${open || !available ? `<button id="ow-enter">${svgIcon("play")}${action}<kbd>空格</kbd></button>` : ""}
+    ${parked ? '<button class="again">再次起飞 <kbd>W</kbd></button>' : ""}
+    </div>`;
+    this.promptEl.querySelector("#ow-enter")?.addEventListener("click", () => this.choose(node));
+    this.promptEl.querySelector(".again")?.addEventListener("click", () => {
+      this.renderer?.resetView();
+      takeOff(ship);
+      this.showIsland(node);
+    });
   }
 
   update(dt: number): void {
-    this.clock += dt;
-    if (this.modal) return;
-
-    const sampled = this.input.sample().p1;
-    let vx = sampled.moveX;
-    let vy = sampled.moveY;
-    const speed = 380;
-
-    if (Math.abs(vx) > 0.01 || Math.abs(vy) > 0.01) {
-      this.targetNode = null;
-      this.targetPoint = null;
-      const mag = Math.hypot(vx, vy) || 1;
-      vx /= mag;
-      vy /= mag;
-      this.playerX = clamp(this.playerX + vx * speed * dt, 140, 1460);
-      this.playerY = clamp(this.playerY + vy * speed * dt, 220, 860);
-      this.playerFace = faceFromVector(vx, vy);
-      this.playerWalk = (this.playerWalk + dt * 13) % 4;
-    } else if (this.targetPoint) {
-      const dx = this.targetPoint.x - this.playerX;
-      const dy = this.targetPoint.y - this.playerY;
-      const d = Math.hypot(dx, dy);
-      if (d <= speed * dt + 4) {
-        this.playerX = this.targetPoint.x;
-        this.playerY = this.targetPoint.y;
-        this.targetPoint = null;
-        this.playerWalk = 0;
-        if (this.targetNode) {
-          const node = this.targetNode;
-          this.targetNode = null;
-          this.activateNode(node);
+    if (this.modal || this.entering) return;
+    const input = this.input.sample().p1;
+    if (this.chart?.expanded) {
+      this.chart.draw(this.ship, this.current);
+      return;
+    }
+    const ship = this.ship;
+    if (input.interactPressed) {
+      if (this.runwayBusy) {
+        if (!ship.cruising) {
+          ship.cruising = true;
+          this.showIsland(this.current);
         }
-      } else {
-        this.playerX += (dx / d) * speed * dt;
-        this.playerY += (dy / d) * speed * dt;
-        this.playerFace = faceFromVector(dx, dy);
-        this.playerWalk = (this.playerWalk + dt * 13) % 4;
-      }
-    } else {
-      this.playerWalk = 0;
+      } else if (this.current) this.choose(this.current);
+      if (this.entering) return;
     }
+    if (!this.renderer) return;
+    const from = { x: ship.x, y: ship.y, altitude: ship.altitude };
+    const phase = ship.phase,
+      target = ship.target,
+      moving = ship.cruising;
+    stepFlight(ship, input, dt, this.input.flightLift());
+    if (input.dashPressed && ship.phase === "airborne") this.sound.play("dash");
+    if (ship.cruising && ship.phase === "airborne") {
+      ENERGY_RINGS.forEach((ring, i) => {
+        if (this.rings.has(i) || !crossesRing(from, ship, ring)) return;
+        this.rings.add(i);
+        this.sound.play(this.rings.size === ENERGY_RINGS.length ? "unlock" : "ding");
+      });
+    }
+    const focus = this.focusNode();
+    if (
+      phase !== ship.phase ||
+      target !== ship.target ||
+      focus !== this.current ||
+      moving !== ship.cruising
+    ) {
+      if (ship.phase === "parked") this.sound.play("ok");
+      if (ship.phase === "departure" && phase === "parked") this.renderer.resetView();
+      this.showIsland(focus);
+    }
+    this.renderer.render(ship, this.rings, dt, this.nodeButtons);
+    this.chart?.draw(ship, focus);
+    this.syncInstruments();
+  }
 
-    // Find closest interactive node
-    let closest: OverworldNode | null = null;
-    let bestDist = 140;
-    for (const node of OVERWORLD_NODES) {
-      const d = Math.hypot(this.playerX - node.x, this.playerY - node.y);
-      if (d < bestDist) {
-        bestDist = d;
-        closest = node;
-      }
+  private syncInstruments(): void {
+    const ship = this.ship;
+    const degrees = ((Math.round((ship.heading * 180) / Math.PI) % 360) + 360) % 360;
+    const heading = String(degrees).padStart(3, "0") + "°";
+    if (this.heading.textContent !== heading) this.heading.textContent = heading;
+    const meters = `航速　${Math.round(ship.speed * 3.6)} km/h　　海拔　${Math.round(ship.altitude)} m`;
+    const readout =
+      ship.cruising && ship.phase === "airborne" && !ship.target
+        ? meters + `　　穿环 ${this.rings.size}/${ENERGY_RINGS.length}`
+        : meters;
+    if (this.meters.textContent !== readout) this.meters.textContent = readout;
+    const bar = this.promptEl.querySelector<HTMLElement>(".progress i");
+    if (bar) {
+      const progress =
+        ship.phase === "departure"
+          ? ship.along / RUNWAY.departure
+          : 1 - ship.along / RUNWAY.approach;
+      bar.style.transform = "scaleX(" + progress + ")";
     }
-    for (const [id, btn] of this.nodeButtons) {
-      btn.classList.toggle("near", closest?.id === id);
-    }
-
-    if (this.clock < this.noticeUntil && this.noticeText) {
-      this.promptEl.textContent = this.noticeText;
-    } else if (closest) {
-      const level = closest.levelId ? getLevel(closest.levelId) : undefined;
-      const bestScore = closest.levelId ? (this.save.levels[closest.levelId]?.bestScore ?? 0) : 0;
-      const extra = level && bestScore > 0 ? ` · 最高 ${bestScore} 分` : "";
-      this.promptEl.innerHTML = `按 <kbd>空格</kbd> 或点击进入 <strong>${closest.label}</strong>${extra}`;
-    } else {
-      this.promptEl.innerHTML =
-        "使用 <kbd>WASD</kbd> / 方向键漫步科研园区，或直接点击任意实验室门牌进入";
-    }
-    if (closest && sampled.interactPressed) {
-      this.activateNode(closest);
-    }
-
-    this.syncAvatar();
   }
 
   private openWardrobeModal(): void {
@@ -354,6 +390,11 @@ export class OverworldScene {
         }).join("")}</div>` +
         `<button class="primary" id="ow-ok">${svgIcon("check")}换装完成</button>`;
 
+      this.panelEl.querySelectorAll<HTMLElement>(".char-avatar").forEach((avatar, i) => {
+        if (!this.renderer) return;
+        avatar.removeAttribute("style");
+        avatar.append(this.renderer.characterPortrait(CHARACTERS[i]!.id));
+      });
       this.panelEl.querySelectorAll<HTMLButtonElement>(".pick-btn").forEach((btn) => {
         btn.onclick = () => {
           const slot = btn.dataset.slot as "p1" | "p2";
@@ -365,7 +406,7 @@ export class OverworldScene {
           this.hooks.onSaveUpdated(this.save);
           this.sound.play("pop");
           this.refreshNodeCards();
-          this.syncAvatar();
+
           render();
         };
       });
@@ -439,7 +480,7 @@ export class OverworldScene {
         this.sound.play("unlock");
         this.refreshNodeCards();
         this.syncHeader();
-        this.syncAvatar();
+
         if (msg) msg.textContent = "导入成功！进度已更新。";
       } else if (msg) {
         msg.textContent = "存档码格式无效，请检查是否完整复制。";

@@ -1,68 +1,80 @@
-import type { OverworldNode } from "../engine/types.ts";
+import type { LevelDefinition, OverworldNode } from "../engine/types.ts";
+import { LEVEL_CHEM_1_1 } from "./levels/chem-1-1.ts";
+import { LEVEL_CHEM_1_2 } from "./levels/chem-1-2.ts";
 
+function mission(
+  level: LevelDefinition,
+  location: Pick<OverworldNode, "site" | "station" | "runwayHeading" | "x" | "y" | "subtitle">,
+): OverworldNode {
+  return {
+    ...location,
+    id: "node-" + level.id,
+    kind: "level",
+    label: level.title,
+    levelId: level.id,
+    requiredStars: level.requiredStars,
+  };
+}
+
+// Horizontal coordinates in metres, increasing east and south respectively.
 export const OVERWORLD_NODES: OverworldNode[] = [
-  {
-    id: "node-chem-1-1",
-    kind: "level",
-    label: "1-1 午后实验课",
-    subtitle: "化学实验翼 · 基础入门",
-    x: 420,
-    y: 440,
-    levelId: "chem-1-1",
-    disciplineId: "chemistry",
-    requiredStars: 0,
-    accentColor: "#36b5c7",
-  },
-  {
-    id: "node-chem-1-2",
-    kind: "level",
-    label: "1-2 安全规范演练",
-    subtitle: "化学实验翼 · 错配爆沸 & 灭火器",
-    x: 780,
-    y: 410,
-    levelId: "chem-1-2",
-    disciplineId: "chemistry",
-    requiredStars: 1,
-    accentColor: "#ff8a3d",
-  },
-  {
-    id: "node-wardrobe",
-    kind: "wardrobe",
-    label: "研究员更衣柜",
-    subtitle: "切换角色外观 · P1 / P2 搭档",
-    x: 340,
-    y: 720,
-    accentColor: "#8d6eff",
-  },
-  {
-    id: "node-codex",
-    kind: "codex",
-    label: "实验与事故图鉴",
-    subtitle: "查看配方原理与触发过的爆笑事故",
-    x: 800,
-    y: 730,
-    accentColor: "#e55d52",
-  },
+  mission(LEVEL_CHEM_1_1, {
+    runwayHeading: 310,
+    station: "dome",
+    site: "白礁分析站",
+    subtitle: "过滤浑水，完成显色与蒸发结晶",
+    x: -198,
+    y: -164,
+  }),
+  mission(LEVEL_CHEM_1_2, {
+    runwayHeading: 340,
+    station: "industrial",
+    site: "北湾安全中心",
+    subtitle: "监控加热设备，防止干烧并扑灭火灾",
+    x: 79,
+    y: -455,
+  }),
   {
     id: "node-phys-wing",
+    runwayHeading: 100,
+    station: "antenna",
+    site: "东岬观测站",
     kind: "locked-wing",
-    label: "2-1 物理电路翼",
-    subtitle: "规划中 · 过载跳闸 & 磁轨传输",
-    x: 1170,
-    y: 360,
+    label: "物理电路岛",
+    subtitle: "过载跳闸与磁轨传输",
+    x: 420,
+    y: 110,
     disciplineId: "physics",
-    requiredStars: 4,
-    accentColor: "#4c8dff",
   },
   {
     id: "node-bio-wing",
+    runwayHeading: 220,
+    station: "greenhouse",
+    site: "南屿生态站",
     kind: "locked-wing",
-    label: "3-1 生物培养翼",
-    subtitle: "规划中 · 培养时效 & 污染清理",
-    x: 1220,
-    y: 660,
+    label: "生物培养岛",
+    subtitle: "温室与样本保鲜",
+    x: -307,
+    y: 319,
     disciplineId: "biology",
-    requiredStars: 7,
-    accentColor: "#3ec46d",
   },
 ];
+
+export const ENERGY_RINGS = [
+  { x: 12, y: -259 },
+  { x: 309, y: -93 },
+  { x: -102, y: 210 },
+];
+
+// Uninhabited islands: east, south, radius and peak height in metres.
+export const OUTER_ISLANDS = [
+  [-520, -72, 128, 43],
+  [260, -208, 73, 27],
+  [78, 341, 124, 35],
+  [-513, -516, 161, 46],
+  [540, -366, 167, 39],
+  [-604, 241, 135, 47],
+  [312, 543, 142, 44],
+  [-116, -664, 88, 27],
+  [-35, 106, 46, 14],
+] as const;

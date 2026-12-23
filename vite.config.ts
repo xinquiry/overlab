@@ -1,6 +1,7 @@
 import { defineConfig } from "vite-plus";
 
 export default defineConfig(({ mode }) => ({
+  server: { host: "0.0.0.0" },
   staged: {
     "*": "vp check --fix",
   },
@@ -26,5 +27,15 @@ export default defineConfig(({ mode }) => ({
   build: {
     target: "es2020",
     assetsInlineLimit: 4096,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "three-core", test: /three\/build\/three\.core\.js/ },
+            { name: "three-webgl", test: /three\/build\/three\.module\.js/ },
+          ],
+        },
+      },
+    },
   },
 }));

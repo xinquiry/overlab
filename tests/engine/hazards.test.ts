@@ -85,8 +85,8 @@ describe("laboratory hazards and safety recovery", () => {
 
     const p1 = world.players[0]!;
     // Stand at the top dock of 1-2 stove (furthest from docks[0])
-    p1.x = -1.55;
-    p1.y = -0.85;
+    const stove = LEVEL_CHEM_1_2.stations.find((station) => station.id === "stove")!;
+    [p1.x, p1.y] = stove.docks[1]!;
     p1.nearestStation = "stove";
     p1.hand = "lemon";
 

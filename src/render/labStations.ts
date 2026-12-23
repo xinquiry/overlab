@@ -1,0 +1,180 @@
+import * as T from "three";
+import type { LevelStationSpec, StationState } from "../engine/types.ts";
+import { group, LabModels, liquids, makeSample } from "./labModels.ts";
+import { counterHeight } from "./labRoom.ts";
+
+const ink = "#182732",
+  white = "#e6edef",
+  red = "#d53328";
+
+export function buildStation(
+  m: LabModels,
+  scene: T.Scene,
+  spec: LevelStationSpec,
+  [x, z]: [number, number],
+) {
+  const base = group(scene, x, counterHeight, z);
+  m.contact(base, 0, 0, spec.kind === "deliver" ? 2.05 : 1.56, 1.59);
+  const frame = group(base);
+  const mint = m.light("#57fcd9");
+  const { steel, glass } = m;
+  const accent = spec.tint ?? "#148293";
+  const led = m.light("#7de4ff");
+  const liquid = (color: string, r: number, h: number, y: number) => {
+    const fluid = m.tube(base, color, 0, y, 0, r, h);
+    fluid.visible = false;
+    return fluid;
+  };
+  let animate: (st: StationState, t: number) => void = () => {};
+  if (spec.kind === "source") {
+    if (spec.providesItem === "lemon") {
+      m.tube(frame, steel, 0, 0.161, 0, 0.356, 0.32, 0.58);
+      m.ring(frame, white, 0, 0.316, 0, 0.571, 0.028);
+      for (let i = 0; i < 11; i++) {
+        const a = i * 2.4,
+          r = 0.121 * Math.sqrt(i);
+        const lemon = makeSample(m, base, "lemon");
+        lemon.position.set(r * Math.sin(a), 0.464 - r * 0.54, r * Math.cos(a));
+        lemon.rotation.set(i * 0.035, a, 0.31 * Math.sin(i));
+      }
+    } else {
+      const color = liquids[spec.providesItem!]!;
+      m.tube(frame, ink, 0, 0.075, 0, 0.48, 0.15);
+      m.tube(frame, glass, 0, 0.554, 0, 0.443, 0.807);
+      m.tube(frame, color, 0, 0.432, 0, 0.412, 0.59);
+      m.tube(frame, steel, 0, 0.973, 0, 0.457, 0.087);
+      m.tube(frame, ink, 0, 1.035, 0, 0.228, 0.061);
+      m.tube(frame, color, 0, 1.079, 0, 0.213, 0.044);
+      m.ring(frame, steel, 0, 0.19, 0, 0.438, 0.029);
+      m.tube(frame, steel, 0, 0.334, 0.501, 0.048, 0.19).rotation.x = Math.PI / 2;
+      m.tube(frame, ink, 0, 0.319, 0.58, 0.056, 0.139);
+      for (let i = 0; i < 6; i++)
+        m.box(
+          frame,
+          white,
+          -0.188,
+          0.29 + 0.1 * i,
+          0.393,
+          i % 2 ? 0.08 : 0.143,
+          0.016,
+          0.011,
+        ).rotation.y = -0.44;
+    }
+  } else if (spec.kind === "processor") {
+    m.box(frame, ink, 0, 0.109, 0, 1.075, 0.22, 0.979, 0.048);
+    m.box(frame, steel, 0, 0.226, 0, 1.042, 0.059, 0.926, 0.025);
+    m.box(frame, led, -0.207, 0.118, 0.493, 0.322, 0.088, 0.011);
+    for (let i = 0; i < 2; i++)
+      m.tube(frame, steel, 0.171 + i * 0.17, 0.107, 0.501, 0.056, 0.058).rotation.x = Math.PI / 2;
+    if (spec.stationType === "stove") {
+      m.tube(frame, ink, 0, 0.28, 0, 0.458, 0.05);
+      const coil = m.ring(base, m.light("#ff5c14"), 0, 0.32, 0, 0.437, 0.037);
+      m.tube(frame, steel, 0, 0.367, 0, 0.314, 0.096, 0.444);
+      m.tube(frame, white, 0, 0.421, 0, 0.419, 0.024);
+      m.ring(frame, steel, 0, 0.455, 0, 0.428, 0.035);
+      const water = liquid(liquids.clear!, 0.37, 0.033, 0.452);
+      const salt = group(base, 0, 0.455, 0);
+      for (let i = 0; i < 26; i++) {
+        const r = 0.055 * Math.sqrt(i),
+          a = i * 2.4;
+        m.box(
+          salt,
+          white,
+          Math.cos(a) * r,
+          0.137 - r * 0.34,
+          Math.sin(a) * r,
+          0.082,
+          0.087,
+          0.106,
+        ).rotation.set(i, a, a);
+      }
+      m.bake(salt);
+      animate = (st) => {
+        water.visible = coil.visible = st.left > 0;
+        salt.visible = st.ready || st.left > 0;
+        salt.scale.setScalar(
+          st.ready ? 1 : Math.max(0.001, 1 - st.left / Math.max(0.01, st.duration)),
+        );
+      };
+    } else if (spec.stationType === "filter") {
+      m.tube(frame, steel, -0.423, 0.911, -0.303, 0.038, 1.39);
+      m.box(frame, ink, -0.215, 1.216, -0.3, 0.492, 0.071, 0.068);
+      m.ring(frame, steel, 0, 1.2, 0, 0.315, 0.034);
+      m.tube(frame, glass, 0, 1.187, 0, 0.047, 0.511, 0.422);
+      m.ring(frame, white, 0, 1.439, 0, 0.424, 0.025);
+      m.tube(frame, glass, 0, 0.517, 0, 0.284, 0.53);
+      m.ring(frame, white, 0, 0.786, 0, 0.286, 0.015);
+      const sediment = liquid(liquids.mud!, 0.323, 0.032, 1.345);
+      const water = liquid(liquids.clear!, 0.268, 0.443, 0.481);
+      const drop = m.oval(base, liquids.clear!, 0, 0.816, 0, 0.037, 0.066, 0.037);
+      animate = (st, t) => {
+        water.visible = st.left > 0 || st.ready;
+        sediment.visible = drop.visible = st.left > 0;
+        const progress = st.ready ? 1 : 1 - st.left / Math.max(st.duration, 0.01);
+        water.scale.y = 0.443 * Math.max(progress, 0.01);
+        water.position.y = 0.26 + water.scale.y / 2;
+        drop.position.y = 0.93 - ((t * 2.5) % 1) * (0.67 - progress * 0.44);
+      };
+    } else {
+      m.tube(frame, glass, 0, 0.686, 0, 0.384, 0.842);
+      m.ring(frame, steel, 0, 1.096, 0, 0.387, 0.03);
+      m.box(frame, ink, 0, 0.881, -0.415, 0.159, 1.314, 0.134, 0.018);
+      m.box(frame, "#308492", 0, 1.431, -0.125, 0.371, 0.276, 0.79, 0.064);
+      m.box(frame, led, 0, 1.45, 0.272, 0.21, 0.04, 0.012);
+      m.tube(frame, steel, 0, 0.897, 0, 0.033, 0.8);
+      const blade = m.box(base, steel, 0, 0.847, 0, 0.585, 0.047, 0.073);
+      const fluids = ["purple", "lemon", "rose"].map((id) =>
+        liquid(liquids[id]!, 0.364, 0.464, 0.516),
+      );
+      animate = (st, t) => {
+        blade.rotation.y = st.left > 0 ? t * 17 : 0;
+        fluids.forEach((v, i) => {
+          v.visible =
+            st.ready || st.left > 0
+              ? i === 2
+              : st.input.length === 1 && i === (st.input[0] === "lemon" ? 1 : 0);
+        });
+      };
+    }
+  } else if (spec.kind === "extinguisher") {
+    m.box(frame, red, 0, 0.033, 0, 0.99, 0.064, 0.88, 0.031);
+    m.box(frame, white, 0, 0.072, 0, 0.87, 0.027, 0.769);
+    const tank = makeSample(m, base, "extinguisher");
+    tank.scale.setScalar(2.16);
+    tank.position.y = 0.099;
+  } else if (spec.kind === "deliver") {
+    m.box(frame, ink, 0, 0.076, 0, 1.69, 0.144, 1.43, 0.035);
+    for (let i = 0; i < 9; i++)
+      m.tube(frame, steel, 0, 0.138, (i - 4) * 0.147, 0.068, 1.286).rotation.z = Math.PI / 2;
+    for (const s of [-1, 1]) {
+      m.box(frame, accent, s * 0.746, 0.182, 0, 0.177, 0.19, 1.42, 0.032);
+      m.box(frame, mint, s * 0.746, 0.285, 0, 0.055, 0.025, 1.239);
+      for (let i = 0; i < 2; i++)
+        m.box(frame, mint, s * 0.147, 0.219, 0.32 * i - 0.187, 0.386, 0.026, 0.072).rotation.y =
+          s * 0.55;
+    }
+  } else {
+    m.box(frame, accent, 0, 0.083, 0, 1.14, 0.165, 1.006, 0.048);
+    m.box(frame, ink, 0, 0.168, 0, 1.004, 0.034, 0.841, 0.015);
+    if (spec.kind === "bin") {
+      for (let i = 0; i < 10; i++)
+        m.box(frame, "#484a4f", (i - 4.5) * 0.091, 0.191, 0, 0.068, 0.031, 0.531).rotation.z = 0.49;
+      m.box(frame, red, 0, 0.205, 0.373, 0.69, 0.031, 0.064);
+    } else {
+      m.box(frame, steel, 0, 0.196, 0, 0.94, 0.036, 0.798);
+      m.ring(frame, led, 0, 0.233, 0, 0.319, 0.021);
+      const stash = new Map<string, T.Group>();
+      animate = (st) => {
+        if (st.stash && !stash.has(st.stash)) {
+          const item = makeSample(m, base, st.stash);
+          item.scale.setScalar(1.6);
+          item.position.y = 0.218;
+          stash.set(st.stash, item);
+        }
+        for (const [id, item] of stash) item.visible = id === st.stash;
+      };
+    }
+  }
+  m.bake(frame);
+  return animate;
+}

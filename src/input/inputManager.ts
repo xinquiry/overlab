@@ -22,6 +22,8 @@ function createEdgeState(): EdgeState {
 }
 
 export interface InputCallbacks {
+  flight?: boolean;
+  onChart?: () => void;
   onEscape?: () => void;
   onHelp?: () => void;
   onSwitchPlayer?: () => void;
@@ -128,6 +130,7 @@ export class InputManager {
     if (!this.enabled) return;
 
     const isCoopEnter = this.controlMode === "coop-local" && code === "Enter";
+    if (this.callbacks.flight && code === "Tab") return;
     if (HANDLED_KEYS.has(code) || isCoopEnter) {
       e.preventDefault();
     }
@@ -135,6 +138,10 @@ export class InputManager {
     if (e.repeat) return;
 
     if (code === "Enter" && !isCoopEnter && document.activeElement?.tagName === "BUTTON") {
+      return;
+    }
+    if (code === "KeyM" && this.callbacks.flight) {
+      this.callbacks.onChart?.();
       return;
     }
     if (code === "KeyH") {
@@ -173,7 +180,8 @@ export class InputManager {
       if (code === "ShiftRight") this.edges.p2.dashPressed = true;
     } else {
       const target = this.resolveSoloTarget();
-      if (code === "Space" || code === "KeyE") this.edges[target].interactPressed = true;
+      if (code === "Space" || (code === "KeyE" && !this.callbacks.flight))
+        this.edges[target].interactPressed = true;
       if (code === "ShiftLeft" || code === "ShiftRight") this.edges[target].dashPressed = true;
     }
   }
@@ -228,6 +236,14 @@ export class InputManager {
     edge.prevPadDash = dashNow;
 
     return { mx, my, held: interactNow };
+  }
+
+  flightLift(): number {
+    const buttons = navigator.getGamepads?.()[0]?.buttons;
+    return (
+      Number(this.keys.has("KeyQ") || !!buttons?.[3]?.pressed) -
+      Number(this.keys.has("KeyE") || !!buttons?.[4]?.pressed)
+    );
   }
 
   sample(): Record<PlayerId, PlayerInputFrame> {

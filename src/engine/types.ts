@@ -159,6 +159,8 @@ export interface LevelDefinition {
   requiredStars: number;
   duration: number;
   goals: [number, number, number];
+  /** 3D floor plan and the x/z coordinates of its instruments. Theme remains the 2D fallback. */
+  lab?: { layout: "chemistry"; positions: Record<string, [number, number]> };
   theme: LevelVisualTheme;
   bounds: RoomBounds;
   obstacles: ObstacleRect[];
@@ -188,8 +190,12 @@ export interface CharacterDefinition {
 }
 
 export interface OverworldNode {
+  /** Runway approach heading in degrees clockwise from north. */
+  runwayHeading: number;
+  station: "dome" | "industrial" | "antenna" | "greenhouse";
+  site: string;
   id: string;
-  kind: "level" | "wardrobe" | "codex" | "locked-wing";
+  kind: "level" | "locked-wing";
   label: string;
   subtitle: string;
   x: number;
@@ -197,7 +203,6 @@ export interface OverworldNode {
   levelId?: string;
   disciplineId?: string;
   requiredStars?: number;
-  accentColor: string;
 }
 
 export interface PlayerState {
