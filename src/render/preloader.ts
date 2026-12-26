@@ -1,4 +1,4 @@
-import { CAMPUS_IMAGES, CHARACTER_SPRITES, ITEM_IMAGES, ROOM_IMAGES } from "../content/assets.ts";
+import { ITEM_IMAGES } from "../content/assets.ts";
 
 export class AssetCache {
   private images = new Map<string, HTMLImageElement>();
@@ -12,16 +12,8 @@ export class AssetCache {
     return img;
   }
 
-  getItemImage(key: string): HTMLImageElement | undefined {
-    const url = ITEM_IMAGES[key];
-    return url ? this.getImage(url) : undefined;
-  }
-
-  async preloadUrls(
-    urls: readonly string[],
-    onProgress?: (loaded: number, total: number) => void,
-  ): Promise<void> {
-    const unique = Array.from(new Set(urls.filter(Boolean)));
+  async preloadCore(onProgress?: (loaded: number, total: number) => void): Promise<void> {
+    const unique = Array.from(new Set(Object.values(ITEM_IMAGES).filter(Boolean)));
     const total = unique.length;
     if (total === 0) {
       onProgress?.(1, 1);
@@ -52,21 +44,5 @@ export class AssetCache {
           }),
       ),
     );
-  }
-
-  async preloadCore(onProgress?: (loaded: number, total: number) => void): Promise<void> {
-    const urls = [
-      ...Object.values(CAMPUS_IMAGES),
-      CHARACTER_SPRITES.catIdle,
-      CHARACTER_SPRITES.catLifting,
-      ...Object.values(ITEM_IMAGES),
-    ];
-    await this.preloadUrls(urls, onProgress);
-  }
-
-  async preloadRoom(roomArtKey: string): Promise<void> {
-    const url = ROOM_IMAGES[roomArtKey];
-    if (!url) return;
-    await this.preloadUrls([url]);
   }
 }

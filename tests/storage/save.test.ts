@@ -21,33 +21,30 @@ class MemoryStorage implements StorageLike {
   }
 }
 
-describe("web save storage & migration", () => {
-  it("migrates legacy cloudcat-v1 high score into chem-1-1", () => {
+describe("web save storage & persistence", () => {
+  it("initializes cleanly on empty storage with organic-01 as default bay", () => {
     const store = new MemoryStorage();
-    store.setItem("cloudcat-v1", "610");
-
     const save = loadSave(store);
-    expect(save.levels["chem-1-1"]?.bestScore).toBe(610);
-    expect(save.levels["chem-1-1"]?.stars).toBe(2);
-    expect(totalStars(save)).toBe(2);
+    expect(save.lastLevelId).toBe("organic-01");
+    expect(save.controlMode).toBe("solo");
+    expect(totalStars(save)).toBe(0);
   });
 
-  it("persists max score/stars, merges accident codex, and roundtrips save codes", () => {
+  it("persists max score/stars, merges discovered accidents, and roundtrips save codes", () => {
     const store = new MemoryStorage();
     let save = createDefaultSave();
-    save = recordLevelResult(save, "chem-1-1", 560, 2, 4, []);
-    save = recordLevelResult(save, "chem-1-1", 310, 1, 2, ["chem-wrong-mix-boom"]);
-    save = recordLevelResult(save, "chem-1-2", 950, 3, 6, ["chem-dry-burnout"]);
+    save = recordLevelResult(save, "organic-01", 620, 2, 4, ["organic-foam-boom"]);
+    save = recordLevelResult(save, "organic-01", 310, 1, 2, ["organic-amber-ignition"]);
 
     persistSave(save, store);
     expect(store.getItem(SAVE_STORAGE_KEY)).toBeTruthy();
 
     const loaded = loadSave(store);
-    expect(loaded.levels["chem-1-1"]?.bestScore).toBe(560);
-    expect(loaded.levels["chem-1-1"]?.stars).toBe(2);
-    expect(loaded.levels["chem-1-1"]?.plays).toBe(2);
-    expect(totalStars(loaded)).toBe(5);
-    expect(loaded.discoveredAccidents).toEqual(["chem-wrong-mix-boom", "chem-dry-burnout"]);
+    expect(loaded.levels["organic-01"]?.bestScore).toBe(620);
+    expect(loaded.levels["organic-01"]?.stars).toBe(2);
+    expect(loaded.levels["organic-01"]?.plays).toBe(2);
+    expect(totalStars(loaded)).toBe(2);
+    expect(loaded.discoveredAccidents).toEqual(["organic-foam-boom", "organic-amber-ignition"]);
 
     const code = exportSaveCode(loaded);
     const restored = importSaveCode(code);

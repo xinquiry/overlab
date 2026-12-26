@@ -109,12 +109,6 @@ export function validateLevel(
     }
   }
 
-  const rails = level.stations.filter((s) => s.stationType === "rail");
-  const receivers = level.stations.filter((s) => s.kind === "receiver");
-  if (rails.length !== receivers.length || rails.length > 1) {
-    push("error", "INVALID_RAIL", "A magnetic rail requires one inlet and one pickup point.");
-  }
-
   if (!hasDeliver) {
     push("error", "MISSING_DELIVER", "Level must have at least one deliver station.");
   }

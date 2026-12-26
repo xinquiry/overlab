@@ -6,114 +6,126 @@
       name="viewport"
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#13263c" />
-    <meta name="description" content="胡闹实验室 · 学科合作实验游戏" />
+    <meta name="theme-color" content="#cfd6dd" />
+    <meta name="description" content="OVERLAB 胡闹实验室 · 实时 3D 交互式实验室合作游戏" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
     <link rel="icon" type="image/png" href="/胡闹实验室-图标.png" />
-    <title>胡闹实验室</title>
+    <title>OVERLAB · 胡闹实验室</title>
   </head>
   <body>
-    <div id="sky"></div>
-    <div id="rotate">横屏游玩，实验台会更大哦</div>
+    <div id="rotate">请横屏游玩以获得完整 3D 实验台视野</div>
 
     <div id="loading">
       <div class="loading-card">
-        <h2>胡闹实验室</h2>
+        <span class="loading-kicker">LABREPLICA · INTERACTIVE 3D</span>
+        <h2>OVERLAB · 胡闹实验室</h2>
         <div class="loading-track"><i id="loading-fill"></i></div>
-        <p id="loading-text">正在准备实验室...</p>
+        <p id="loading-text">正在初始化 3D 实验室...</p>
       </div>
     </div>
 
-    <!-- Playable Campus Overworld Scene -->
-    <section id="overworld" hidden aria-label="群岛科研基地">
-      <div id="ow-campus">
-        <canvas id="ow-flight" aria-label="三维飞行视角，拖动环顾四周"></canvas>
-        <div id="ow-nodes"></div>
-      </div>
-      <header id="ow-topbar">
-        <div id="ow-logo">
-          <h1></h1>
-          <div class="ow-sub">OVERLAB　/　群岛科研任务</div>
-        </div>
-        <div id="ow-compass">
-          <div></div>
-          <output></output>
-        </div>
-        <div id="ow-controls">
-          <div id="ow-stars"></div>
-          <button id="ow-mode"></button>
-          <button id="ow-sound"></button>
-        </div>
-      </header>
-      <div id="ow-prompt" aria-live="polite"></div>
-      <div id="ow-chart" hidden>
-        <button id="ow-map" aria-label="展开航图">
-          <canvas width="768" height="768"></canvas>
-        </button>
-        <div id="ow-pins"></div>
-        <button id="ow-expand"><kbd>M</kbd> 展开航图</button>
-      </div>
-      <div id="ow-instruments">
-        <div id="ow-meters"></div>
-        <div id="ow-flying">
-          <kbd>W</kbd><kbd>S</kbd> 调速　<kbd>A</kbd><kbd>D</kbd> 转向　<kbd>Q</kbd
-          ><kbd>E</kbd> 升降
-        </div>
-        <div id="ow-help"><kbd>Shift</kbd> 加速　拖动环视　<kbd>Esc</kbd> 停留</div>
-      </div>
-      <footer id="ow-footer">
-        <nav id="ow-routes" aria-label="选择目的地"></nav>
-        <div id="ow-tools">
-          <button id="ow-wardrobe"></button>
-          <button id="ow-codex"></button>
-        </div>
-      </footer>
-      <div id="ow-shade" class="shade-layer" hidden>
-        <section class="panel" id="ow-panel" role="dialog" aria-modal="true"></section>
-      </div>
-    </section>
-
-    <!-- Playable Lab Stage Scene -->
-    <main id="game" hidden>
+    <main id="game" class="scifi-theme" hidden>
       <div id="floor">
-        <div id="room"></div>
-        <canvas id="room-bg" width="1600" height="1000" hidden></canvas>
-        <canvas id="lab-3d" hidden></canvas>
+        <canvas id="lab-3d"></canvas>
         <div id="dusk"></div>
-        <div id="target" hidden></div>
-        <div id="players">
-          <div id="island" hidden></div>
-        </div>
-        <div id="front"></div>
-        <canvas id="fx" width="1600" height="1000"></canvas>
         <div id="interactions"></div>
       </div>
-      <div id="logo">
-        <h1></h1>
-        <div id="stage"><strong>1-1</strong>午后实验课</div>
-      </div>
+
       <div id="tickets"></div>
+
       <div id="stats">
         <div class="stat" id="time"></div>
-        <button id="pause" class="round" aria-label="暂停"></button>
         <div class="stat" id="points"></div>
+        <button id="pause" class="round" aria-label="暂停"></button>
         <button id="sound" class="round" aria-label="声音"></button>
       </div>
+
       <div id="challenge" hidden aria-live="polite"></div>
       <div id="combo" hidden></div>
+
       <div id="dock">
         <div id="left-dock">
-          <button id="back-campus" class="secondary"></button>
-          <div id="keys"></div>
+          <button id="back-showcase" class="secondary"></button>
+          <button id="cam-toggle" class="secondary"></button>
         </div>
-        <button id="start" class="primary"></button>
         <div id="tip" hidden role="status"></div>
         <div id="right">
-          <span id="clickhint"></span>
           <button id="help" class="secondary"></button>
         </div>
       </div>
+
       <div id="shade" class="shade-layer" hidden>
         <section class="panel" id="panel" role="dialog" aria-modal="true"></section>
+      </div>
+
+      <div id="scifi-showcase" hidden>
+        <header class="sf-top">
+          <div class="sf-brand">
+            <div class="sf-wordmark">
+              <h2 class="sf-title">OVERLAB</h2>
+              <span class="sf-divider" aria-hidden="true"></span>
+              <span class="sf-title-cn">胡闹实验室</span>
+            </div>
+            <span class="sf-kicker">LABREPLICA · INTERACTIVE 3D LABORATORY</span>
+          </div>
+          <div class="sf-orbit-hint">拖动 360° 环视 · 滚轮缩放 · 实时 3D 渲染</div>
+          <div class="sf-top-actions">
+            <button id="sf-suit" class="sf-chip" title="切换洁净室防护服配色"></button>
+            <button id="sf-mode" class="sf-chip" title="切换游玩模式"></button>
+            <button id="sf-sound" class="sf-chip sf-icon" aria-label="声音"></button>
+          </div>
+        </header>
+
+        <section class="sf-bottom">
+          <div class="sf-hero-card">
+            <div class="sf-hero-meta">
+              <span class="sf-pill">BAY 01 · LIVE</span>
+              <span class="sf-pill sf-pill-dim">120S · 第三人称 / 自由 3D</span>
+            </div>
+            <h3 id="sf-stage-title">有机合成舱</h3>
+            <p id="sf-stage-desc">
+              液液萃取、加热酯化、减压旋蒸与光氧化还原催化。按
+              <kbd>F</kbd> 或右键隔台抛投，小心减压暴沸与热台起火。
+            </p>
+            <div class="sf-cta-row">
+              <button id="sf-launch" class="sf-primary"></button>
+              <div class="sf-keys">
+                <span><kbd>WASD</kbd> 移动</span>
+                <span><kbd>空格</kbd> 互动</span>
+                <span><kbd>F</kbd> 抛物</span>
+                <span><kbd>V</kbd> 视角</span>
+              </div>
+            </div>
+          </div>
+
+          <nav class="sf-bays" id="sf-bays" aria-label="选择实验舱">
+            <button class="sf-bay active" data-bay="organic-01">
+              <div class="sf-bay-head"><em>01</em><span class="sf-bay-status live">LIVE</span></div>
+              <strong>有机合成舱</strong>
+              <small>萃取 · 旋蒸 · 光催化 · 机械臂</small>
+            </button>
+            <button class="sf-bay preview" data-bay="inorganic-02">
+              <div class="sf-bay-head"><em>02</em><span class="sf-bay-status">SOON</span></div>
+              <strong>无机极温室</strong>
+              <small>高温烧结 · 液氮漂移 · 手套箱</small>
+            </button>
+            <button class="sf-bay preview" data-bay="bio-03">
+              <div class="sf-bay-head"><em>03</em><span class="sf-bay-status">SOON</span></div>
+              <strong>生物荧光间</strong>
+              <small>自动移液 · 电动 qPCR · 风淋门</small>
+            </button>
+            <button class="sf-bay preview" data-bay="robot-04">
+              <div class="sf-bay-head"><em>04</em><span class="sf-bay-status">SOON</span></div>
+              <strong>智控机械臂舱</strong>
+              <small>六轴协同 · 核磁 · 过载抢修</small>
+            </button>
+          </nav>
+        </section>
       </div>
     </main>
 

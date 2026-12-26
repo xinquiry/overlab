@@ -1,10 +1,13 @@
 import type { SoundEngine } from "../audio/soundEngine.ts";
 import { ITEM_IMAGES } from "../content/assets.ts";
+import { CHARACTERS, getCharacter } from "../content/characters/index.ts";
+import { boundedPosition } from "../engine/navigation.ts";
 import {
   assistStation,
   beginHoldSkill,
   canAssistStation,
   commandGoToStation,
+  commandThrowToStation,
   commandWalkToFloor,
   computeSkillValue,
   computeStars,
@@ -16,18 +19,18 @@ import {
   switchActivePlayer,
   toggleFocusOrder,
 } from "../engine/simulation.ts";
-import { boundedPosition, floorToStage, stageToFloor } from "../engine/navigation.ts";
 import type {
+  ControlMode,
   DisciplineDefinition,
   LevelDefinition,
   LevelStationSpec,
+  PlayerId,
   SimEvent,
   SkillConfig,
   StationState,
   WorldState,
 } from "../engine/types.ts";
 import type { InputManager } from "../input/inputManager.ts";
-import type { AssetCache } from "../render/preloader.ts";
 import { StageRenderer } from "../render/stageRenderer.ts";
 import { recordLevelResult, type SaveDataV1 } from "../storage/save.ts";
 import { formatTime, itemImg, svgIcon } from "../ui/markup.ts";
@@ -38,10 +41,12 @@ interface SpotDom {
   label: HTMLElement;
   baseHtml: string;
   lastFlag: string;
+  lastX: number;
+  lastY: number;
+  lastHidden: boolean;
 }
 
 export interface StageSceneHooks {
-  onExitToOverworld: () => void;
   onSaveUpdated: (next: SaveDataV1) => void;
   onLevelComplete: (result: {
     levelId: string;
@@ -60,6 +65,7 @@ export class StageScene {
   private readonly input: InputManager;
   private readonly renderer: StageRenderer;
   private readonly hooks: StageSceneHooks;
+  private readonly listenerController = new AbortController();
   private save: SaveDataV1;
 
   private world: WorldState;
@@ -67,34 +73,34 @@ export class StageScene {
   private spots = new Map<string, SpotDom>();
   private orderEls = new Map<number, { el: HTMLButtonElement; bar: HTMLElement }>();
   private pointerHoldId: number | null = null;
+  private pointerHoldPlayerId: PlayerId | null = null;
+  private selectedBayLive = true;
+  private syncShowcaseUi?: () => void;
+  private resetShowcaseBay?: () => void;
 
-  private readonly floorEl: HTMLElement;
   private readonly interactionsEl: HTMLElement;
   private readonly ticketsEl: HTMLElement;
-  private readonly timerEl: HTMLElement;
   private readonly timeStatEl: HTMLElement;
+  private readonly timerEl: HTMLElement;
   private readonly scoreEl: HTMLElement;
   private readonly rankEl: HTMLElement;
   private readonly pauseBtn: HTMLButtonElement;
   private readonly soundBtn: HTMLButtonElement;
   private readonly backBtn: HTMLButtonElement;
-  private readonly startBtn: HTMLButtonElement;
+  private readonly camToggleBtn: HTMLButtonElement;
   private readonly helpBtn: HTMLButtonElement;
   private readonly tipEl: HTMLElement;
-  private readonly clickHintEl: HTMLElement;
-  private readonly keysEl: HTMLElement;
   private readonly comboEl: HTMLElement;
   private readonly challengeEl: HTMLElement;
   private readonly shadeEl: HTMLElement;
   private readonly panelEl: HTMLElement;
-  private readonly stageBadgeEl: HTMLElement;
+  private readonly showcaseEl: HTMLElement;
 
   constructor(
     root: HTMLElement,
     level: LevelDefinition,
     discipline: DisciplineDefinition,
     save: SaveDataV1,
-    cache: AssetCache,
     sound: SoundEngine,
     input: InputManager,
     hooks: StageSceneHooks,
@@ -106,28 +112,30 @@ export class StageScene {
     this.sound = sound;
     this.input = input;
     this.hooks = hooks;
-    this.renderer = new StageRenderer(root, cache);
+    this.renderer = new StageRenderer(root);
 
-    this.floorEl = root.querySelector("#floor")!;
     this.interactionsEl = root.querySelector("#interactions")!;
     this.ticketsEl = root.querySelector("#tickets")!;
-    this.timerEl = root.querySelector("#timer")!;
     this.timeStatEl = root.querySelector("#time")!;
-    this.scoreEl = root.querySelector("#score")!;
-    this.rankEl = root.querySelector("#rank")!;
     this.pauseBtn = root.querySelector("#pause")!;
     this.soundBtn = root.querySelector("#sound")!;
-    this.backBtn = root.querySelector("#back-campus")!;
-    this.startBtn = root.querySelector("#start")!;
+    this.backBtn = root.querySelector("#back-showcase")!;
+    this.camToggleBtn = root.querySelector("#cam-toggle")!;
     this.helpBtn = root.querySelector("#help")!;
     this.tipEl = root.querySelector("#tip")!;
-    this.clickHintEl = root.querySelector("#clickhint")!;
-    this.keysEl = root.querySelector("#keys")!;
     this.comboEl = root.querySelector("#combo")!;
     this.challengeEl = root.querySelector("#challenge")!;
     this.shadeEl = root.querySelector("#shade")!;
     this.panelEl = root.querySelector("#panel")!;
-    this.stageBadgeEl = root.querySelector("#stage")!;
+    this.showcaseEl = root.querySelector("#scifi-showcase")!;
+
+    this.timeStatEl.innerHTML = `${svgIcon("clock")}<span id="timer">02:00</span>`;
+    const pointsEl = root.querySelector<HTMLElement>("#points")!;
+    pointsEl.innerHTML = `${svgIcon("star")}<span id="score">0</span><div id="rank"><i></i><i></i><i></i></div>`;
+    pointsEl.querySelector("svg")?.classList.add("sf-star-icon");
+    this.timerEl = this.timeStatEl.querySelector("#timer")!;
+    this.scoreEl = pointsEl.querySelector("#score")!;
+    this.rankEl = pointsEl.querySelector("#rank")!;
 
     this.world = createWorld(level, discipline, {
       controlMode: save.controlMode,
@@ -137,62 +145,234 @@ export class StageScene {
     this.mountStaticUi();
     this.buildStationButtons();
     this.resetRound();
-    this.bindInput();
+
+    if (
+      typeof location !== "undefined" &&
+      new URLSearchParams(location.search).get("autostart") === "1"
+    ) {
+      this.beginPlaying();
+    }
   }
 
   private mountStaticUi(): void {
-    this.root.querySelector<HTMLElement>("#logo")!.dataset.discipline =
-      this.discipline.id.toUpperCase();
-    this.stageBadgeEl.innerHTML = `<strong>${this.level.code}</strong>${this.level.title}`;
-    this.startBtn.innerHTML = `${svgIcon("play")}开始实验`;
+    const signal = this.listenerController.signal;
     this.helpBtn.innerHTML = `${svgIcon("book")}实验手册`;
-    this.backBtn.innerHTML = `${svgIcon("map")}返回群岛`;
-    this.clickHintEl.innerHTML = `${svgIcon("mouse")}点击工位自动前往`;
+    this.backBtn.innerHTML = `${svgIcon("redo")}3D 展厅`;
     this.pauseBtn.innerHTML = svgIcon("pause");
     this.updateSoundButton();
-    this.updateKeyHints();
 
-    this.startBtn.onclick = () => this.beginPlaying();
     this.pauseBtn.onclick = () => this.showPanel("pause");
     this.helpBtn.onclick = () => this.showPanel("help");
-    this.backBtn.onclick = () => this.hooks.onExitToOverworld();
+    this.backBtn.onclick = () => this.resetRound();
+    this.camToggleBtn.onclick = () => {
+      if (this.world.mode !== "running") return;
+      this.renderer.togglePlayCamera();
+      this.syncCamToggleLabel();
+      this.sound.play("pop");
+    };
+    this.syncCamToggleLabel();
+    this.mountShowcase();
+
     this.soundBtn.onclick = () => {
       const muted = this.sound.toggleMuted();
       this.save = { ...this.save, muted };
       this.hooks.onSaveUpdated(this.save);
       this.updateSoundButton();
+      this.syncShowcaseUi?.();
     };
     this.shadeEl.onclick = (e) => {
       if (e.target === this.shadeEl && this.modal !== "end") {
         this.closePanel();
       }
     };
-    this.floorEl.onclick = (e) => {
-      if (this.modal || this.world.mode !== "running") return;
-      if ((e.target as HTMLElement).closest("button")) return;
-      const rect = this.floorEl.getBoundingClientRect();
-      const stageX = ((e.clientX - rect.left) / rect.width) * 1600;
-      const stageY = ((e.clientY - rect.top) / rect.height) * 1000;
-      const rawFloor = stageToFloor(stageX, stageY);
-      const floorPos = boundedPosition(
-        rawFloor.x,
-        rawFloor.y,
-        this.level.bounds,
-        this.level.obstacles,
+
+    const labCanvas = this.root.querySelector<HTMLCanvasElement>("#lab-3d");
+    if (labCanvas) {
+      labCanvas.addEventListener(
+        "click",
+        (e) => {
+          if (this.modal || this.world.mode !== "running") return;
+          if (this.renderer.wasLastPointerDrag()) return;
+          const pick = this.renderer.pickAtClientPoint(e.clientX, e.clientY);
+          if (!pick) return;
+          if (pick.kind === "station") {
+            const events: SimEvent[] = [];
+            commandGoToStation(
+              this.world,
+              this.level,
+              this.discipline,
+              this.world.activePlayerId,
+              pick.stationId,
+              events,
+            );
+            this.handleEvents(events);
+          } else {
+            const floorPos = boundedPosition(
+              pick.x,
+              pick.y,
+              this.level.bounds,
+              this.level.obstacles,
+            );
+            commandWalkToFloor(this.world, this.level, this.world.activePlayerId, floorPos);
+          }
+        },
+        { signal },
       );
-      commandWalkToFloor(this.world, this.level, this.world.activePlayerId, floorPos);
-    };
+      labCanvas.addEventListener(
+        "contextmenu",
+        (e) => {
+          e.preventDefault();
+          if (this.modal || this.world.mode !== "running") return;
+          const pick = this.renderer.pickAtClientPoint(e.clientX, e.clientY);
+          if (pick?.kind === "station") {
+            const events: SimEvent[] = [];
+            commandThrowToStation(
+              this.world,
+              this.level,
+              this.discipline,
+              this.world.activePlayerId,
+              pick.stationId,
+              events,
+            );
+            this.handleEvents(events);
+          }
+        },
+        { signal },
+      );
+    }
   }
 
-  private updateKeyHints(): void {
-    if (this.save.controlMode === "coop-local") {
-      this.keysEl.innerHTML = "<kbd>P1</kbd>WASD+空格+LShift · <kbd>P2</kbd>方向键+回车+RShift";
-    } else if (this.save.controlMode === "solo-dual") {
-      this.keysEl.innerHTML =
-        "<kbd>WASD</kbd>移动<kbd>空格</kbd>互动<kbd>Shift</kbd>冲刺<kbd>Tab</kbd>切换研究员";
-    } else {
-      this.keysEl.innerHTML = "<kbd>WASD</kbd>移动<kbd>空格</kbd>互动<kbd>Shift</kbd>冲刺";
+  private mountShowcase(): void {
+    const modeLabels: Record<ControlMode, string> = {
+      solo: "单人模式",
+      "solo-dual": "单人双控",
+      "coop-local": "本地双人",
+    };
+    const modeOrder: ControlMode[] = ["solo", "solo-dual", "coop-local"];
+    const suitBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-suit")!;
+    const modeBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-mode")!;
+    const soundBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-sound")!;
+    const launchBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-launch")!;
+    const titleEl = this.showcaseEl.querySelector<HTMLElement>("#sf-stage-title")!;
+    const descEl = this.showcaseEl.querySelector<HTMLElement>("#sf-stage-desc")!;
+    const keysEl = this.showcaseEl.querySelector<HTMLElement>(".sf-keys")!;
+
+    const syncShowcaseButtons = () => {
+      const char = getCharacter(this.save.characters.p1);
+      suitBtn.innerHTML = `<i class="sf-swatch" style="background:${char.accentColor}"></i>${char.name}`;
+      modeBtn.innerHTML = `${svgIcon("users")}${modeLabels[this.save.controlMode]}`;
+      soundBtn.innerHTML = svgIcon(this.sound.isMuted() ? "mute" : "sound");
+      if (this.selectedBayLive) {
+        launchBtn.disabled = false;
+        launchBtn.innerHTML = `${svgIcon("play")}开始实验 <kbd>空格</kbd>`;
+      }
+      if (this.save.controlMode === "coop-local") {
+        keysEl.innerHTML =
+          "<span><kbd>P1</kbd> WASD+空格+F抛物</span>" +
+          "<span><kbd>P2</kbd> 方向键+回车+.抛物</span>" +
+          "<span><kbd>Shift</kbd> 冲刺</span>" +
+          "<span><kbd>V</kbd> 视角</span>";
+      } else if (this.save.controlMode === "solo-dual") {
+        keysEl.innerHTML =
+          "<span><kbd>WASD</kbd> 移动</span>" +
+          "<span><kbd>空格</kbd> 互动</span>" +
+          "<span><kbd>F</kbd> 抛物</span>" +
+          "<span><kbd>Tab</kbd> 切人</span>" +
+          "<span><kbd>Shift</kbd> 冲刺</span>" +
+          "<span><kbd>V</kbd> 视角</span>";
+      } else {
+        keysEl.innerHTML =
+          "<span><kbd>WASD</kbd> 移动</span>" +
+          "<span><kbd>空格</kbd> 互动</span>" +
+          "<span><kbd>F</kbd> 抛物</span>" +
+          "<span><kbd>Shift</kbd> 冲刺</span>" +
+          "<span><kbd>V</kbd> 视角</span>";
+      }
+    };
+    this.syncShowcaseUi = syncShowcaseButtons;
+    syncShowcaseButtons();
+
+    suitBtn.onclick = () => {
+      const idx = CHARACTERS.findIndex((c) => c.id === this.save.characters.p1);
+      const next = CHARACTERS[(idx + 1) % CHARACTERS.length]!;
+      const p2Next = CHARACTERS[(idx + 2) % CHARACTERS.length]!;
+      this.save = {
+        ...this.save,
+        characters: { p1: next.id, p2: p2Next.id },
+      };
+      this.hooks.onSaveUpdated(this.save);
+      this.sound.play("pop");
+      syncShowcaseButtons();
+      this.resetRound();
+    };
+
+    modeBtn.onclick = () => {
+      const idx = modeOrder.indexOf(this.save.controlMode);
+      const nextMode = modeOrder[(idx + 1) % modeOrder.length]!;
+      this.save = { ...this.save, controlMode: nextMode };
+      this.hooks.onSaveUpdated(this.save);
+      this.sound.play("pop");
+      syncShowcaseButtons();
+      this.resetRound();
+    };
+
+    soundBtn.onclick = () => {
+      const muted = this.sound.toggleMuted();
+      this.save = { ...this.save, muted };
+      this.hooks.onSaveUpdated(this.save);
+      this.updateSoundButton();
+      syncShowcaseButtons();
+    };
+
+    launchBtn.onclick = () => {
+      if (this.selectedBayLive) this.beginPlaying();
+    };
+
+    const bayPreviews: Record<string, { title: string; desc: string; live: boolean }> = {
+      "organic-01": {
+        title: "有机合成舱",
+        desc: "液液萃取、加热酯化、减压旋蒸与光氧化还原催化。按 F 或右键隔台抛投，小心减压暴沸与热台起火。",
+        live: true,
+      },
+      "inorganic-02": {
+        title: "无机极温室",
+        desc: "高温烧结炉 × 液氮杜瓦瓶 × 双口手套箱：炽热晶体急冷、液氮冰面漂移，即将推出。",
+        live: false,
+      },
+      "bio-03": {
+        title: "生物荧光间",
+        desc: "三工位自动移液机器人 × 电动抽屉 qPCR × 洁净风淋门：活体样本保鲜接力，即将推出。",
+        live: false,
+      },
+      "robot-04": {
+        title: "智控机械臂舱",
+        desc: "中央六轴机械臂协同传料 × 台式核磁 NMR × 电力过载抢修：终极工作站，即将推出。",
+        live: false,
+      },
+    };
+    const bayBtns = Array.from(this.showcaseEl.querySelectorAll<HTMLButtonElement>(".sf-bay"));
+    const selectBay = (id: string, playSound: boolean) => {
+      const info = bayPreviews[id] ?? bayPreviews["organic-01"]!;
+      this.selectedBayLive = info.live;
+      bayBtns.forEach((b) => b.classList.toggle("active", (b.dataset.bay ?? "") === id));
+      titleEl.textContent = info.title;
+      descEl.textContent = info.desc;
+      launchBtn.disabled = !info.live;
+      launchBtn.innerHTML = info.live
+        ? `${svgIcon("play")}开始实验 <kbd>空格</kbd>`
+        : `即将推出 · 先玩 01 舱`;
+      if (playSound) this.sound.play("pop");
+    };
+    this.resetShowcaseBay = () => selectBay("organic-01", false);
+    for (const btn of bayBtns) {
+      btn.onclick = () => selectBay(btn.dataset.bay ?? "organic-01", true);
     }
+  }
+
+  private syncCamToggleLabel(): void {
+    const mode = this.renderer.getViewMode();
+    this.camToggleBtn.textContent =
+      mode === "third-person" ? "视角：第三人称 [V]" : "视角：自由 3D [V]";
   }
 
   private updateSoundButton(): void {
@@ -207,14 +387,14 @@ export class StageScene {
     this.spots.clear();
 
     for (const spec of this.level.stations) {
-      const [x, y, w, h] = spec.hitbox;
       const el = document.createElement("button");
       el.id = `spot-${spec.id}`;
       el.dataset.stationId = spec.id;
       el.className = `spot${spec.sign ? " tools" : ""}`;
-      el.style.cssText = `left:${x - w / 2}px;top:${y}px;width:${w}px;height:${h}px;--dot:${spec.tint ?? "transparent"}`;
+      el.style.cssText = `left:0;top:0;--dot:${spec.tint ?? "transparent"}`;
+      el.hidden = true;
       const baseHtml = `${spec.sign ? svgIcon(spec.sign) : ""}${spec.label}`;
-      el.innerHTML = `<span class="pin">${svgIcon("pin")}</span><span class="label">${baseHtml}</span>`;
+      el.innerHTML = `<span class="label">${baseHtml}</span>`;
       el.title = spec.label;
 
       let caughtPointer: number | null = null;
@@ -222,8 +402,8 @@ export class StageScene {
         el.addEventListener("pointerdown", (e) => {
           if (!e.isPrimary || e.button !== 0 || this.modal) return;
           caughtPointer = null;
-          const player = this.world.players.find((p) => p.id === this.world.activePlayerId);
-          if (!player || !canAssistStation(this.world, player, spec.id)) return;
+          const player = this.world.players.find((p) => canAssistStation(this.world, p, spec.id));
+          if (!player) return;
           const skill = spec.stationType
             ? this.discipline.stationSkills[spec.stationType]
             : undefined;
@@ -231,6 +411,7 @@ export class StageScene {
           if (skill?.kind === "hold") {
             if (!beginHoldSkill(this.world, this.discipline, player, spec.id, events)) return;
             this.pointerHoldId = e.pointerId;
+            this.pointerHoldPlayerId = player.id;
             el.setPointerCapture(e.pointerId);
           } else {
             player.bump = 0.2;
@@ -245,8 +426,10 @@ export class StageScene {
         });
         el.addEventListener("pointerup", (e) => {
           if (this.pointerHoldId !== e.pointerId) return;
+          const heldId = this.pointerHoldPlayerId;
           this.pointerHoldId = null;
-          const player = this.world.players.find((p) => p.id === this.world.activePlayerId);
+          this.pointerHoldPlayerId = null;
+          const player = this.world.players.find((p) => p.id === heldId);
           if (!player) return;
           const events: SimEvent[] = [];
           releaseHoldSkill(this.world, this.level, this.discipline, player, events);
@@ -254,13 +437,30 @@ export class StageScene {
         });
         el.addEventListener("pointercancel", (e) => {
           if (this.pointerHoldId === e.pointerId) {
+            const heldId = this.pointerHoldPlayerId;
             this.pointerHoldId = null;
-            const player = this.world.players.find((p) => p.id === this.world.activePlayerId);
+            this.pointerHoldPlayerId = null;
+            const player = this.world.players.find((p) => p.id === heldId);
             if (player) player.holdingHeatStation = null;
           }
           caughtPointer = null;
         });
       }
+
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        if (this.modal || this.world.mode !== "running") return;
+        const events: SimEvent[] = [];
+        commandThrowToStation(
+          this.world,
+          this.level,
+          this.discipline,
+          this.world.activePlayerId,
+          spec.id,
+          events,
+        );
+        this.handleEvents(events);
+      });
 
       el.onclick = (e) => {
         if (caughtPointer !== null && e.detail !== 0) {
@@ -286,9 +486,12 @@ export class StageScene {
       this.spots.set(spec.id, {
         spec,
         el,
-        label: el.lastElementChild as HTMLElement,
+        label: el.firstElementChild as HTMLElement,
         baseHtml,
         lastFlag: "",
+        lastX: Number.NaN,
+        lastY: Number.NaN,
+        lastHidden: true,
       });
     }
   }
@@ -302,6 +505,12 @@ export class StageScene {
       onHelp: () => {
         if (!this.modal) this.showPanel("help");
       },
+      onToggleCamera: () => {
+        if (this.modal || this.world.mode !== "running") return;
+        this.renderer.togglePlayCamera();
+        this.syncCamToggleLabel();
+        this.sound.play("pop");
+      },
       onSwitchPlayer: () => {
         if (this.modal || this.world.mode !== "running") return;
         const events: SimEvent[] = [];
@@ -310,7 +519,7 @@ export class StageScene {
         this.handleEvents(events);
       },
       onAnyStartKey: () => {
-        if (!this.modal && this.world.mode === "ready") {
+        if (!this.modal && this.world.mode === "ready" && this.selectedBayLive) {
           this.beginPlaying();
           return true;
         }
@@ -320,7 +529,8 @@ export class StageScene {
     this.input.setEnabled(!this.modal);
   }
 
-  dispose() {
+  dispose(): void {
+    this.listenerController.abort();
     this.renderer.dispose();
   }
 
@@ -331,28 +541,47 @@ export class StageScene {
       controlMode: this.save.controlMode,
       characters: this.save.characters,
     });
-    this.input.setActivePlayer(this.world.activePlayerId);
-    this.renderer.configureLevel(this.level, this.world);
+    this.bindInput();
+    this.resetShowcaseBay?.();
+
+    const hasWebGL = this.renderer.configureLevel(this.level, this.world);
+    if (!hasWebGL && !this.root.querySelector(".webgl-fallback")) {
+      const notice = document.createElement("div");
+      notice.className = "webgl-fallback";
+      notice.textContent = "当前浏览器未开启 WebGL2，无法渲染 3D 实验室画面。";
+      this.root.prepend(notice);
+    }
+    this.renderer.setCameraMode("showcase");
+    this.syncCamToggleLabel();
     this.sound.resetMusic();
 
     this.orderEls.clear();
     this.ticketsEl.replaceChildren();
     this.challengeEl.hidden = true;
     this.tipEl.hidden = true;
-    this.clickHintEl.hidden = false;
-    this.startBtn.hidden = false;
+    this.showcaseEl.hidden = false;
+    this.root.classList.add("showcase-open");
     this.pauseBtn.disabled = true;
-    this.pauseBtn.style.opacity = "0.65";
+    this.pauseBtn.style.opacity = "0.55";
     this.syncOrders();
     this.syncHud();
     this.syncStations();
-    this.renderer.render(this.world, this.level, this.discipline, 0);
+    this.renderer.render(this.world, 0);
   }
 
   private beginPlaying(): void {
     if (this.world.mode !== "ready") return;
+    this.renderer.reset(this.world);
     const events: SimEvent[] = [];
     startWorld(this.world, events);
+    const camParam =
+      typeof location !== "undefined" ? new URLSearchParams(location.search).get("cam") : null;
+    const defaultCam = this.save.controlMode === "coop-local" ? "orbit" : "third-person";
+    const resolvedCam = camParam === "orbit" || camParam === "third-person" ? camParam : defaultCam;
+    this.renderer.setCameraMode(resolvedCam);
+    this.syncCamToggleLabel();
+    this.showcaseEl.hidden = true;
+    this.root.classList.remove("showcase-open");
     this.sound.resetMusic();
     this.handleEvents(events);
     this.syncStartVisibility();
@@ -361,9 +590,7 @@ export class StageScene {
   private syncStartVisibility(): void {
     if (this.world.mode === "running") {
       this.root.classList.add("playing");
-      this.startBtn.hidden = true;
       this.tipEl.hidden = false;
-      this.clickHintEl.hidden = true;
       this.pauseBtn.disabled = false;
       this.pauseBtn.style.opacity = "1";
     }
@@ -376,14 +603,26 @@ export class StageScene {
     }
   }
 
-  update(dt: number, elapsedFrame: number): void {
+  update(dt: number): void {
     if (this.modal) return;
 
     if (this.world.mode === "running") {
       const inputs = this.input.sample();
-      // Step simulation in fixed 1/60s increments; consume one-shot presses on first substep only
+      const yaw = this.renderer.getCameraYaw();
+      const cos = Math.cos(yaw);
+      const sin = Math.sin(yaw);
+      for (const id of ["p1", "p2"] as const) {
+        const inp = inputs[id];
+        if (Math.abs(inp.moveX) > 0.001 || Math.abs(inp.moveY) > 0.001) {
+          const wx = inp.moveX * cos + inp.moveY * sin;
+          const wy = -inp.moveX * sin + inp.moveY * cos;
+          inp.moveX = wx;
+          inp.moveY = wy;
+        }
+      }
+
       let firstSubstep = true;
-      for (let left = elapsedFrame; left > 0 && !this.modal; left -= 1 / 60) {
+      for (let left = dt; left > 0 && !this.modal; left -= 1 / 60) {
         const stepDt = Math.min(1 / 60, left);
         const frameInputs = firstSubstep
           ? inputs
@@ -393,12 +632,14 @@ export class StageScene {
                 interactPressed: false,
                 interactReleased: false,
                 dashPressed: false,
+                throwPressed: false,
               },
               p2: {
                 ...inputs.p2,
                 interactPressed: false,
                 interactReleased: false,
                 dashPressed: false,
+                throwPressed: false,
               },
             };
         firstSubstep = false;
@@ -406,20 +647,21 @@ export class StageScene {
         this.handleEvents(events);
       }
 
-      if (!this.modal) {
-        this.syncOrders();
-        this.syncStations();
-        this.syncHud();
-        const anyFire = Object.values(this.world.stations).some((s) => s.onFire);
-        this.sound.tickMusic(this.world.remaining, anyFire);
-      }
+      const hasFire = Object.values(this.world.stations).some((s) => s.onFire);
+      this.sound.tickMusic(this.world.remaining, hasFire);
     }
 
-    this.renderer.render(this.world, this.level, this.discipline, dt);
+    this.renderer.render(this.world, dt);
+    this.syncOrders();
+    this.syncStations();
+    this.syncHud();
+    if (this.world.finale.active) this.drawChallenge();
   }
 
   private handleEvents(events: readonly SimEvent[]): void {
-    this.renderer.consumeEvents(events, this.world, this.level);
+    if (events.length === 0) return;
+    this.renderer.consumeEvents(events, this.level);
+
     for (const ev of events) {
       if (ev.type === "sound") {
         this.sound.play(ev.sfx);
@@ -427,29 +669,26 @@ export class StageScene {
         this.root.classList.add("sunset");
         this.challengeEl.hidden = false;
         this.drawChallenge();
+      } else if (ev.type === "starEarned") {
+        this.sound.play("bell");
       } else if (ev.type === "roundEnd") {
-        const result = {
+        this.save = recordLevelResult(
+          this.save,
+          this.level.id,
+          ev.score,
+          ev.stars,
+          this.world.bestStreak,
+          this.world.discoveredAccidents,
+        );
+        this.hooks.onLevelComplete({
           levelId: this.level.id,
           score: ev.score,
           stars: ev.stars,
           bestStreak: this.world.bestStreak,
           accidents: [...this.world.discoveredAccidents],
-        };
-        this.save = recordLevelResult(
-          this.save,
-          result.levelId,
-          result.score,
-          result.stars,
-          result.bestStreak,
-          result.accidents,
-        );
-        this.hooks.onLevelComplete(result);
-        this.syncHud();
+        });
         this.showPanel("end");
       }
-    }
-    if (this.world.finale.active) {
-      this.drawChallenge();
     }
   }
 
@@ -458,7 +697,7 @@ export class StageScene {
     const total = this.world.finale.products.length;
     this.challengeEl.classList.toggle("won", n === total);
     this.challengeEl.innerHTML =
-      `<div><strong>${n === total ? "全套完成！" : `下课挑战　${n}/${total}`}</strong><small>${
+      `<div><strong>${n === total ? "全套收官达成！" : `终盘收官　${n}/${total}`}</strong><small>${
         n === total ? "已奖励 " : "每种各交一单　+"
       }${this.world.finale.bonus} 分</small></div>` +
       this.world.finale.products
@@ -485,7 +724,7 @@ export class StageScene {
         const el = document.createElement("button");
         el.className = "ticket";
         el.setAttribute("aria-pressed", "false");
-        el.style.setProperty("--tint", recipe?.color ?? "#fff");
+        el.style.setProperty("--tint", recipe?.color ?? "#157a6c");
         const name = this.discipline.items[order.product]?.name ?? order.product;
         el.title = `${recipe?.how ?? ""} · 点击追踪`;
         el.innerHTML = `<div class="head">${itemImg(order.product)}<span>${name}</span><strong>+${
@@ -506,8 +745,8 @@ export class StageScene {
       }
 
       const ratio = Math.max(order.left / order.life, 0);
-      entry.bar.style.transform = `scaleX(${ratio})`;
-      entry.bar.style.background = ratio < 0.22 ? "#ff5744" : ratio < 0.48 ? "#ffb425" : "";
+      entry.bar.style.transform = `scaleX(${ratio.toFixed(3)})`;
+      entry.bar.style.background = ratio < 0.22 ? "#c4382f" : ratio < 0.48 ? "#c27e1c" : "";
       const picked = order.id === this.world.focusOrderId;
       entry.el.classList.toggle("picked", picked);
       entry.el.setAttribute("aria-pressed", String(picked));
@@ -546,13 +785,9 @@ export class StageScene {
   }
 
   private syncStations(): void {
-    const activePlayer =
-      this.world.players.find((p) => p.id === this.world.activePlayerId) ?? this.world.players[0];
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
 
-    const load = this.world.breakerId
-      ? Object.values(this.world.stations).filter((st) => st.left > 0 && !st.queued).length
-      : 0;
-    this.root.classList.toggle("power-cut", this.world.powerTripped);
     for (const spot of this.spots.values()) {
       const { spec, el, label } = spot;
       const st = this.world.stations[spec.id];
@@ -576,42 +811,34 @@ export class StageScene {
         st.kind === "processor" && st.input.length > 0 && st.left <= 0 && !st.ready,
       );
       el.classList.toggle("ready", st.ready || Boolean(st.stash));
-      let status = "";
-      if (st.kind === "breaker")
-        status = this.world.powerTripped ? "跳闸 · 点击合闸" : `总电闸 · ${load}/2`;
-      else if (st.left > 0 && this.world.powerTripped) status = "断电";
-      else if (st.queued) status = "排队中";
-      else if (st.pickupSeconds !== undefined) status = `取件 · 剩 ${Math.ceil(st.pickupSeconds)}s`;
-      else if (st.freshness !== undefined) status = `冷藏 · 余 ${Math.ceil(st.freshness)}s`;
-      if (status) {
-        if (spot.lastFlag !== status) {
-          label.textContent = status;
-          spot.lastFlag = status;
-        }
-        label.classList.remove("green");
-        el.classList.toggle("burn-warning", !!st.pickupSeconds && st.pickupSeconds <= 3);
-        continue;
-      }
 
-      if (activePlayer) {
-        const playerStage = floorToStage(activePlayer);
-        const nearX = Math.abs(playerStage.x - spec.hitbox[0]);
-        const [x, y, , height] = spec.hitbox;
-        const overlaps =
-          this.root.classList.contains("lab-3d") &&
-          this.world.players.some((p) => {
-            const feet = floorToStage(p);
-            return (
-              Math.abs(feet.x - x) < 105 && feet.y > y + height - 43 && feet.y < y + height + 178
-            );
-          });
-        el.classList.toggle(
-          "away",
-          this.world.mode === "running" &&
-            (overlaps ||
-              (spec.hitbox[1] < 120 && nearX < 130 && activePlayer.y < -1.1) ||
-              (spec.centralDockRangeX !== undefined && nearX < 146 && activePlayer.y > 1)),
-        );
+      const pos = this.level.lab?.positions[spec.id];
+      const height = spec.kind === "processor" ? 2.15 : spec.kind === "extinguisher" ? 2.05 : 1.75;
+      const projected = pos ? this.renderer.projectWorldToScreen(pos[0], height, pos[1]) : null;
+      const inSafeFrame =
+        projected !== null &&
+        projected.visible &&
+        projected.x >= 56 &&
+        projected.x <= vw - 56 &&
+        projected.y >= 92 &&
+        projected.y <= vh - 72;
+
+      if (projected && inSafeFrame && this.world.mode === "running") {
+        const minTop = projected.x < 640 ? 140 : 96;
+        const sx = Math.round(projected.x);
+        const sy = Math.round(Math.max(projected.y, minTop));
+        if (spot.lastHidden) {
+          el.hidden = false;
+          spot.lastHidden = false;
+        }
+        if (sx !== spot.lastX || sy !== spot.lastY) {
+          el.style.transform = `translate3d(${sx}px,${sy}px,0) translate(-50%,-100%)`;
+          spot.lastX = sx;
+          spot.lastY = sy;
+        }
+      } else if (!spot.lastHidden) {
+        el.hidden = true;
+        spot.lastHidden = true;
       }
 
       const safetySeconds =
@@ -619,6 +846,7 @@ export class StageScene {
           ? Math.ceil(this.level.burnoutSeconds - st.burnTimer)
           : 0;
       el.classList.toggle("burn-warning", safetySeconds > 0 && safetySeconds <= 5);
+
       const flag = st.onFire
         ? "fire"
         : showSkill
@@ -643,7 +871,7 @@ export class StageScene {
         } else if (st.left > 0) {
           label.innerHTML = '<span class="meter"><i></i></span><span></span>';
         } else if (st.ready) {
-          label.innerHTML = `${itemImg(st.out, "mini")}${safetySeconds ? `干烧前 ${safetySeconds}s · 取走` : "完成 · 取走"}`;
+          label.innerHTML = `${itemImg(st.out, "mini")}${safetySeconds ? `过热前 ${safetySeconds}s · 取走` : "完成 · 取走"}`;
         } else if (st.kind === "processor" && st.input.length > 0) {
           const first = st.input[0] ?? "";
           const rec = Object.values(this.discipline.recipes).find(
@@ -664,7 +892,10 @@ export class StageScene {
         this.updateSkillDom(st, skill, label);
       } else if (st.left > 0 && st.duration > 0) {
         const fill = label.querySelector("i");
-        if (fill) fill.style.width = `${(1 - st.left / st.duration) * 100}%`;
+        if (fill) {
+          const pct = Math.max(0, Math.min(1, 1 - st.left / st.duration));
+          fill.style.transform = `scaleX(${pct.toFixed(3)})`;
+        }
         const txt = `${Math.ceil(st.left)}s`;
         if (label.lastElementChild && label.lastElementChild.textContent !== txt) {
           label.lastElementChild.textContent = txt;
@@ -683,16 +914,14 @@ export class StageScene {
 
     for (let j = 0; j < 3; j++) {
       const bar = this.rankEl.children[j];
-      if (bar)
+      if (bar) {
         bar.classList.toggle("earned", this.world.score >= (this.level.goals[j] ?? Infinity));
+      }
     }
 
-    const activePlayer =
-      this.world.players.find((p) => p.id === this.world.activePlayerId) ?? this.world.players[0];
-    this.keysEl.classList.toggle("burst", (activePlayer?.dashCd ?? 0) > 0);
     this.comboEl.hidden = this.world.streak < 2;
     if (this.world.streak >= 2) {
-      const txt = `${this.world.streak} 连单！`;
+      const txt = `${this.world.streak} 连单`;
       if (this.comboEl.textContent !== txt) this.comboEl.textContent = txt;
     }
 
@@ -716,6 +945,7 @@ export class StageScene {
     this.modal = type;
     this.input.setEnabled(false);
     this.pointerHoldId = null;
+    this.pointerHoldPlayerId = null;
     for (const p of this.world.players) p.holdingHeatStation = null;
 
     this.panelEl.classList.toggle("manual", type === "help");
@@ -726,52 +956,84 @@ export class StageScene {
     let html = "";
 
     if (type === "help") {
+      const discovered = new Set([
+        ...this.save.discoveredAccidents,
+        ...this.world.discoveredAccidents,
+      ]);
+      const safetyList = this.discipline.hazards
+        .map((h) => {
+          const seen = discovered.has(h.id);
+          return `<span class="sf-hazard-pill${seen ? " seen" : ""}" title="${h.scienceNote}">${h.name}</span>`;
+        })
+        .join("");
+
       html =
-        `${closeBtn}<h2>${this.level.code} 实验手册</h2>` +
-        `<p>${Math.round(this.level.duration / 60)} 分钟内按订单制作样品送到提交传送带。点击工位自动互动，点击订单优先追踪。</p>` +
+        `${closeBtn}<div class="sf-verdict-eyebrow">LAB MANUAL · BAY ${this.level.code}</div>` +
+        `<h2>${this.level.title}操作手册</h2>` +
+        `<p>在 2 分钟内按订单合成样品并送至机械臂交付台。支持点击工位自动前往、按 <kbd>F</kbd> 或右键隔台抛投、<kbd>Shift</kbd> 冲刺、按 <kbd>V</kbd> 切换第三人称/自由 3D 视角。</p>` +
+        `<div class="sf-manual-list">` +
         this.level.products
           .map((p) => {
             const r = this.discipline.recipes[p];
             const name = this.discipline.items[p]?.name ?? p;
-            return `<div class="entry" style="background:${r?.color ?? "#fff"}">${itemImg(p)}<div><h3>${name}</h3><p>${
+            return `<div class="entry" style="--tint:${r?.color ?? "#199a84"}">${itemImg(p)}<div><h3>${name}</h3><p>${
               r?.how ?? ""
             }</p><small>${r?.why ?? ""}</small></div><b>+${r?.value ?? 60}</b></div>`;
           })
           .join("") +
-        `<p class="lesson">${
-          this.level.lab?.layout === "workshop"
-            ? this.level.subtitle
-            : this.level.hazardsEnabled
-              ? "⚠️ 本关启用实验室危害：放错试剂会引发爆沸起火，控温过头或结晶干烧也会着火！请第一时间拿起红色灭火器扑救。"
-              : "投料后可离开备料，也可留在机器旁按空格或鼠标加速。过滤架看准绿区点一下，混合器连点三下，蒸发台按住进绿区松开。"
-        }</p><p>${goalText}</p><button class="primary" id="return">${svgIcon("check")}明白了</button>`;
+        `</div>` +
+        `<div class="sf-safety-box"><strong>实验室安全规范与应急处理（悬停查看原理）</strong><p>易燃无水醇液误入热浴/强光腔会引发闪燃起火；未纯化粗液进釜或旋蒸抽真空过急会暴沸冲料；旋蒸结晶与琥珀酯在热源上久置会干烧起火。<strong>起火时取 CO₂ 灭火器扑灭</strong>；<strong>地面残液切勿用高压 CO₂ 吹散，请空手靠近按空格用吸附棉擦净</strong>。</p><div class="sf-hazard-pills">${safetyList}</div></div>` +
+        `<p class="sf-goal-line">${goalText}</p>` +
+        `<div class="panel-actions"><button class="primary" id="return">${svgIcon("check")}知道了</button></div>`;
     } else if (type === "pause") {
       html =
-        `${closeBtn}<h2>实验暂停</h2><h3>${this.level.code} ${this.level.title}　${this.world.score} 分</h3>` +
-        `<p>${goalText}</p>` +
+        `${closeBtn}<div class="sf-verdict-eyebrow">SESSION PAUSED · BAY ${this.level.code}</div>` +
+        `<h2>实验暂停</h2>` +
+        `<p>${this.level.title} · 当前得分 <b>${this.world.score}</b> PTS · 剩余 ${formatTime(this.world.remaining)}</p>` +
+        `<p class="sf-goal-line">${goalText}</p>` +
         `<div class="panel-actions">` +
         `<button class="primary" id="return">${svgIcon("play")}继续实验</button>` +
         `<button class="secondary" id="replay">${svgIcon("redo")}重新开始</button>` +
-        `<button class="secondary" id="to-campus">${svgIcon("map")}返回群岛</button>` +
+        `<button class="secondary" id="to-showcase">返回 3D 展厅</button>` +
         `</div>`;
     } else {
       const stars = computeStars(this.world.score, this.level.goals);
       const best = Math.max(this.save.levels[this.level.id]?.bestScore ?? 0, this.world.score);
+      const badgeTitle =
+        this.world.throwsLanded >= 4
+          ? "精准烧杯投手"
+          : this.world.hazardsTriggered >= 3
+            ? "高危爆燃专家"
+            : stars === 3 && this.world.hazardsTriggered === 0
+              ? "零事故合成大师"
+              : this.world.bestStreak >= 5
+                ? "连单节奏大师"
+                : this.world.boosts >= 5
+                  ? "精密仪控专家"
+                  : "机械臂最佳拍档";
+
+      const verdictStars = `<div class="sf-verdict-stars">${this.level.goals
+        .map((g) => `<span class="${this.world.score >= g ? "on" : ""}">${svgIcon("star")}</span>`)
+        .join("")}</div>`;
+
       html =
-        `<h2>${["再试一次！", "任务达成！", "出色的研究员！", "三星实验大师！"][stars]}</h2>` +
-        `<div class="stars">${this.level.goals.map((g) => itemImg(this.world.score >= g ? "star" : "gray")).join("")}</div>` +
-        `<div id="scoreEnd">${this.world.score} 分</div>` +
+        `<div class="sf-verdict-eyebrow">SESSION REPORT · BAY ${this.level.code}</div>` +
+        `<div class="sf-verdict-badge">${badgeTitle}</div>` +
+        `<h2>${["再试一次", "任务达成", "出色的研究员", "三星实验大师"][stars]}</h2>` +
+        verdictStars +
+        `<div id="scoreEnd">${this.world.score}<span>PTS</span></div>` +
         `<p>本关最高 ${best} 分　·　${
           stars === 3
-            ? "已集齐全部星星"
-            : `距离下一颗星还差 ${(this.level.goals[stars] ?? 0) - this.world.score} 分`
+            ? "已集齐全部星级"
+            : `距下一星还差 ${(this.level.goals[stars] ?? 0) - this.world.score} 分`
         }</p>` +
-        `<div class="resultrow"><div>完成订单<b>${this.world.completed}</b></div><div>最长连单<b>${this.world.bestStreak}</b></div><div>触发事故<b>${this.world.hazardsTriggered}</b></div></div>` +
-        `<p class="summary">手动加速 ${this.world.boosts} 次　·　下课挑战 ${this.world.finale.delivered.length}/${this.world.finale.products.length}</p>` +
+        `<div class="resultrow"><div>完成订单<b>${this.world.completed}</b></div><div>精准抛物<b>${this.world.throwsLanded}</b></div><div>事故 / 扑救<b>${this.world.hazardsTriggered} / ${this.world.hazardsCleared}</b></div></div>` +
+        `<p class="summary">手动加速 ${this.world.boosts} 次　·　最长连单 ${this.world.bestStreak}　·　终盘收官 ${this.world.finale.delivered.length}/${this.world.finale.products.length}</p>` +
         `<div class="panel-actions">` +
         `<button class="primary" id="replay">${svgIcon("redo")}再来一局</button>` +
-        `<button class="secondary" id="to-campus">${svgIcon("map")}返回群岛</button>` +
-        `</div>`;
+        `<button class="secondary" id="to-showcase">返回 3D 展厅</button>` +
+        `</div>` +
+        `<div class="sf-verdict-credit">3D Instruments by LabReplica · ScienceOL</div>`;
     }
 
     this.panelEl.innerHTML = html;
@@ -785,9 +1047,8 @@ export class StageScene {
       this.resetRound();
       this.beginPlaying();
     });
-    this.panelEl.querySelector<HTMLButtonElement>("#to-campus")?.addEventListener("click", () => {
-      this.closePanel();
-      this.hooks.onExitToOverworld();
+    this.panelEl.querySelector<HTMLButtonElement>("#to-showcase")?.addEventListener("click", () => {
+      this.resetRound();
     });
   }
 

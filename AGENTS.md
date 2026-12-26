@@ -32,11 +32,11 @@ release. Add a tool name to select part of the graph. For example, run
 
 ## Project Architecture
 
-Overlab (胡闹实验室) is a TypeScript static web game built with Vite+ and deployed to GitHub Pages (`dist/`).
+Overlab (胡闹实验室) is a TypeScript + Three.js static 3D web game built with Vite+ and deployed to GitHub Pages (`dist/`).
 
 - `src/engine/`: Pure game simulation (navigation, recipes, hazards, state updates, level validator). Keep it DOM-free so tests can run headless simulations.
-- `src/content/`: Declarative game data (`disciplines/`, `levels/`, `characters/`, `overworld.ts`, `assets.ts`). One file per level/discipline to keep parallel edits conflict-free. Store images as real files in `src/assets/` rather than Base64 strings.
-- `src/render/`, `src/scenes/`, `src/input/`, `src/audio/`, `src/ui/`, `src/storage/`: Presentation, campus overworld, local co-op / gamepad input, WebAudio, and versioned `localStorage` persistence.
+- `src/content/`: Declarative game data (`disciplines/`, `levels/`, `characters/`, `assets.ts`). One file per level/discipline to keep parallel edits conflict-free. Store icons as real files in `src/assets/` and 3D assets as GLBs in `public/models/` rather than Base64 strings.
+- `src/render/`, `src/scenes/`, `src/input/`, `src/audio/`, `src/ui/`, `src/storage/`: Native-resolution 3D laboratory rendering (LabReplica GLBs, cleanroom specialist rigs, pooled VFX), interactive third-person & free-orbit cameras, solo / solo-dual / local 2P co-op & gamepad input, WebAudio, and versioned `localStorage` persistence.
 - `docs/gameplay-design.md`: Living gameplay, discipline, level, hazard, and character design doc.
 - `prototype/legacy.html`: Preserved original single-file prototype for regression reference (ignored by lint/format).
 

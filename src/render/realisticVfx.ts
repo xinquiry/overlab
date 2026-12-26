@@ -1,0 +1,1146 @@
+import * as T from "three";
+import { counterHeight } from "./labRoom.ts";
+
+interface PuffSprite {
+  sprite: T.Sprite;
+  mat: T.SpriteMaterial;
+  vx: number;
+  vy: number;
+  vz: number;
+  drag: number;
+  gravity: number;
+  age: number;
+  maxAge: number;
+  startScale: number;
+  endScale: number;
+  startOpacity: number;
+  spin: number;
+  flame: boolean;
+  phase: number;
+  colorStart: T.Color;
+  colorEnd: T.Color;
+}
+
+interface DebrisPiece {
+  mesh: T.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  age: number;
+  maxAge: number;
+  restitution: number;
+}
+
+interface ShockwaveRing {
+  mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>;
+  mat: T.MeshBasicMaterial;
+  age: number;
+  duration: number;
+  maxRadius: number;
+}
+
+interface ScorchDecal {
+  mesh: T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>;
+  mat: T.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+}
+
+const blastWhite = new T.Color(6, 4, 2);
+const blastHot = new T.Color(5, 2.25, 0.45);
+const blastCool = new T.Color(1.7, 0.49, 0.085);
+const blastFade = new T.Color(0.15, 0.026, 0.009);
+const flameBase = new T.Color(1.52, 0.89, 0.056);
+const flameTip = new T.Color(1.06, 0.145, 0.004);
+const sparkBase = new T.Color(3.4, 1.8, 0.5);
+const sparkTip = new T.Color(1.5, 0.3, 0.05);
+// Shared topology for an uneven wet film, its rounded edge and scattered
+// satellite drops. All lobes of one spill draw in a single pass.
+function filmGeometry() {
+  const points: number[] = [],
+    faces: number[] = [];
+  for (let lobe = 0; lobe < 18; lobe++) {
+    const a = 1 + 2.4 * lobe;
+    const dx = lobe ? Math.cos(a) * (0.89 + 0.082 * Math.sin(a * 7)) : 0;
+    const dz = lobe ? Math.sin(a) * (0.91 + 0.115 * Math.sin(a * 3)) : 0;
+    const n = lobe ? 12 : 112;
+    const offset = points.length / 3;
+    for (const [row, f] of [0, 0.45, 0.87, 0.977, 1].entries()) {
+      for (let k = 0; k < n; k++) {
+        const t = (k / n) * Math.PI * 2;
+        const size = lobe
+          ? 0.036 + 0.022 * Math.sin(a)
+          : 0.76 +
+            0.121 * Math.sin(t * 3 + 1) +
+            0.061 * Math.sin(t * 7 - a) +
+            0.039 * Math.cos(t * 13 + a) +
+            0.02 * Math.sin(t * 21);
+        const h = row === 4 ? 0 : row === 3 ? 0.004 : 0.007 + 0.0016 * Math.sin(t * 6 + a) * f;
+        points.push(dx + f * size * Math.cos(t), h, dz + f * size * Math.sin(t));
+        if (row) {
+          const i = offset + row * n + k,
+            j = offset + row * n + ((k + 1) % n);
+          faces.push(i - n, j, i, i - n, j - n, j);
+        }
+      }
+    }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+  geometry.setIndex(faces);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function wetFilm(geometry: T.BufferGeometry) {
+  const mat = new T.MeshPhysicalMaterial({
+    roughness: 0.065,
+    ior: 1.34,
+    clearcoat: 1,
+    clearcoatRoughness: 0.026,
+    envMapIntensity: 1.7,
+    transparent: true,
+    opacity: 0.6,
+    depthWrite: false,
+  });
+  const film = new T.Mesh(geometry, mat);
+  film.receiveShadow = true;
+  film.renderOrder = 1;
+  return film;
+}
+
+function makeSoftCloudTexture(
+  kind: "smoke" | "fire" | "spark" | "scorch" | "tongue",
+): T.CanvasTexture {
+  const size = kind === "fire" || kind === "smoke" || kind === "tongue" ? 256 : 128;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const ctx = c.getContext("2d")!;
+  const half = size / 2;
+
+  if (kind === "spark") {
+    const g = ctx.createRadialGradient(half, half, 1, half, half, half);
+    g.addColorStop(0, "rgba(255,255,245,1)");
+    g.addColorStop(0.22, "rgba(255,220,130,0.95)");
+    g.addColorStop(0.6, "rgba(255,120,25,0.4)");
+    g.addColorStop(1, "rgba(255,60,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  } else if (kind === "scorch") {
+    const g = ctx.createRadialGradient(half, half, 4, half, half, half);
+    g.addColorStop(0, "rgba(12,11,10,0.88)");
+    g.addColorStop(0.42, "rgba(22,20,18,0.68)");
+    g.addColorStop(0.75, "rgba(35,32,28,0.22)");
+    g.addColorStop(1, "rgba(35,32,28,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    // Irregular soot tendrils
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + Math.sin(i * 3.1) * 0.2;
+      const dist = 14 + (i % 5) * 8;
+      const r = 10 + (i % 4) * 5;
+      const sg = ctx.createRadialGradient(
+        half + Math.cos(a) * dist,
+        half + Math.sin(a) * dist,
+        1,
+        half + Math.cos(a) * dist,
+        half + Math.sin(a) * dist,
+        r,
+      );
+      sg.addColorStop(0, "rgba(15,13,12,0.34)");
+      sg.addColorStop(1, "rgba(15,13,12,0)");
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(half + Math.cos(a) * dist, half + Math.sin(a) * dist, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Domain-warped value noise with a directional lighting gradient. The
+    // low frequencies shape rolls of smoke, finer octaves erode their edges.
+    const data = ctx.createImageData(size, size);
+    let seed = 937;
+    const table = Float32Array.from(
+      { length: 4096 },
+      () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+    );
+    const hash = (x: number, y: number) => table[(x + 64 * y) & 4095]!;
+    function noise(x: number, y: number) {
+      const i = Math.floor(x),
+        j = Math.floor(y);
+      const a = T.MathUtils.smoothstep(x - i, 0, 1),
+        b = T.MathUtils.smoothstep(y - j, 0, 1);
+      return T.MathUtils.lerp(
+        T.MathUtils.lerp(hash(i, j), hash(i + 1, j), a),
+        T.MathUtils.lerp(hash(i, j + 1), hash(i + 1, j + 1), a),
+        b,
+      );
+    }
+    const fire = kind === "fire";
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const u = x / half - 1,
+          v = y / half - 1;
+        const a = u + noise(u * 3, v * 2) * 0.48,
+          b = v + noise(8 + u * 2, v * 3) * 0.42;
+        let n = 0;
+        for (let f = 2; f <= 64; f *= 2) n += ((noise(a * f, b * f) - 0.5) * 2) / f;
+        // An asymmetric, tapered envelope keeps the bright heart low.
+        // The same turbulence breaks up the edges of the rising tongues.
+        if (kind === "tongue") {
+          const curl = u + 0.19 * Math.sin(v * 5 + 0.8) + 0.32 * n;
+          const width = 0.46 + 0.37 * v;
+          const heat = 1 - Math.hypot(curl / width, v - 0.15) + 0.43 * n;
+          const k = 4 * (x + size * y);
+          data.data[k] = 255;
+          data.data[k + 1] = 75 + 176 * T.MathUtils.smoothstep(heat, 0, 0.73);
+          data.data[k + 2] = 12 + 110 * T.MathUtils.smoothstep(heat, 0.36, 0.96);
+          data.data[k + 3] =
+            255 *
+            T.MathUtils.smoothstep(heat, -0.24, 0.12) *
+            T.MathUtils.smoothstep(1 - Math.max(Math.abs(u), Math.abs(v)), 0, 0.22);
+          continue;
+        }
+        const density = 1 - Math.hypot(u, v) + n * 0.45;
+        const feather = T.MathUtils.smoothstep(1 - Math.hypot(u, v), 0, 0.27);
+        const opacity = feather * T.MathUtils.smoothstep(density, 0.035, fire ? 0.36 : 0.56);
+        const k = 4 * (x + size * y);
+        const light = 197 + 72 * n - 44 * v - 22 * u;
+        data.data[k] = fire ? 255 : light;
+        data.data[k + 1] = fire ? 78 + density * 194 : light;
+        data.data[k + 2] = fire ? 12 + density ** 2 * 174 : light;
+        data.data[k + 3] = opacity * 255;
+      }
+    ctx.putImageData(data, 0, 0);
+  }
+
+  const tex = new T.CanvasTexture(c);
+  tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Photorealistic 3D VFX manager:
+ * - Layered fireballs, dark billowing smoke columns, shockwave rings, dynamic flash lights
+ * - Tumbling borosilicate glass shards & incandescent embers bouncing off the floor
+ * - Soft steam wisps, pressurized CO2 extinguisher vapor, and persistent charred scorch decals
+ */
+export class RealisticVfxSystem {
+  private readonly smokeTex = makeSoftCloudTexture("smoke");
+  private readonly tongueTex = makeSoftCloudTexture("tongue");
+  private readonly fireTex = makeSoftCloudTexture("fire");
+  private readonly sparkTex = makeSoftCloudTexture("spark");
+  private readonly scorchTex = makeSoftCloudTexture("scorch");
+
+  private readonly shardGeo = new T.TetrahedronGeometry(0.055, 0);
+  private readonly sparkStreakGeo = new T.BoxGeometry(0.024, 0.024, 0.24);
+  private readonly glassShardMat = new T.MeshPhysicalMaterial({
+    color: "#e6f2f6",
+    roughness: 0.06,
+    metalness: 0.05,
+    clearcoat: 1.0,
+    transparent: true,
+    opacity: 0.62,
+  });
+  private readonly emberMat = new T.MeshBasicMaterial({
+    color: new T.Color(3.2, 1.85, 0.55),
+    blending: T.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+  private readonly shockGeo = new T.RingGeometry(0.73, 1, 96, 8);
+  private readonly scorchGeo = new T.PlaneGeometry(1, 1);
+
+  private readonly foamGeo = new T.SphereGeometry(1, 10, 7);
+  private readonly foamMat = new T.MeshPhysicalMaterial({
+    color: "#ffffff",
+    roughness: 0.17,
+    clearcoat: 0.96,
+    transparent: true,
+    opacity: 0.71,
+  });
+  private readonly foam: { mesh: T.InstancedMesh; age: number }[] = [];
+  private readonly foamTint = new T.Color();
+  private readonly matrix = new T.Matrix4();
+  private readonly jetDir = new T.Vector3();
+  private readonly jetPoint = new T.Vector3();
+  private readonly filmGeo = filmGeometry();
+  private readonly films = Array.from({ length: 48 }, () => wetFilm(this.filmGeo));
+  private readonly spareFilms = [...this.films];
+  private readonly spareFoam: T.InstancedMesh[] = Array.from({ length: 4 }, () => {
+    const mesh = new T.InstancedMesh(this.foamGeo, this.foamMat, 280);
+    // Allocate instanceColor before compile so even the first spill uses
+    // the warmed shader and buffer layout.
+    mesh.setColorAt(0, this.foamMat.color);
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    return mesh;
+  });
+  private readonly spareShards: T.Mesh[] = Array.from(
+    { length: 96 },
+    () => new T.Mesh(this.shardGeo, this.glassShardMat),
+  );
+  private readonly spareSparks: T.Mesh[] = Array.from(
+    { length: 96 },
+    () => new T.Mesh(this.sparkStreakGeo, this.emberMat),
+  );
+  private readonly spareSprites = Array.from({ length: 384 }, (_, i) => ({
+    sprite: new T.Sprite(
+      new T.SpriteMaterial({
+        map: [this.fireTex, this.sparkTex, this.smokeTex][i % 3]!,
+        transparent: true,
+        depthWrite: false,
+      }),
+    ),
+    colorStart: new T.Color(),
+    colorEnd: new T.Color(),
+  }));
+  private readonly spareScorches: ScorchDecal["mesh"][] = Array.from(
+    { length: 12 },
+    () =>
+      new T.Mesh(
+        this.scorchGeo,
+        new T.MeshBasicMaterial({
+          map: this.scorchTex,
+          transparent: true,
+          opacity: 0.78,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+        }),
+      ),
+  );
+  private readonly spareWaves: ShockwaveRing["mesh"][] = Array.from(
+    { length: 4 },
+    () =>
+      new T.Mesh(
+        this.shockGeo,
+        new T.MeshBasicMaterial({
+          color: "#fff0d4",
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.65,
+          side: T.DoubleSide,
+          depthWrite: false,
+        }),
+      ),
+  );
+  private readonly standby = new T.Group();
+  private readonly puffs: PuffSprite[] = [];
+  private readonly debris: DebrisPiece[] = [];
+  private readonly pooledFlashes: T.PointLight[] = [];
+  private flashIdx = 0;
+  private readonly shockwaves: ShockwaveRing[] = [];
+  private readonly scorches: ScorchDecal[] = [];
+
+  private fireSpawnAccum = new Map<string, number>();
+
+  constructor(private readonly scene: T.Scene) {
+    this.foamMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        "#include <opaque_fragment>",
+        `
+        float film=pow(1.0-abs(dot(normal,normalize(vViewPosition))),2.0);
+        outgoingLight+=vec3(0.48,0.54,0.62)*film;
+        diffuseColor.a+=film*0.27;
+        #include <opaque_fragment>
+      `,
+      );
+    };
+    // Hidden batches are still included in renderer.compile. Moving a pooled
+    // object into the live scene detaches it from this group automatically.
+    this.standby.visible = false;
+    this.standby.matrixWorldAutoUpdate = false;
+    this.scene.add(this.standby);
+    this.standby.add(
+      ...this.films,
+      ...this.spareFoam,
+      ...this.spareScorches,
+      ...this.spareWaves,
+      this.spareShards[0]!,
+      this.spareSparks[0]!,
+      ...this.spareSprites.map((p) => p.sprite),
+    );
+    const pos = this.shockGeo.getAttribute("position");
+    const rgba = new T.BufferAttribute(new Float32Array(4 * pos.count), 4);
+    for (let i = 0; i < pos.count; i++) {
+      const r = Math.hypot(pos.getX(i), pos.getY(i));
+      rgba.setXYZW(
+        i,
+        1,
+        1,
+        1,
+        Math.exp(-((r - 0.94) ** 2) / 0.0016) + 0.15 * Math.sin((Math.PI * (r - 0.73)) / 0.27),
+      );
+    }
+    this.shockGeo.setAttribute("color", rgba);
+    // Pre-allocate pooled flash lights to avoid WebGL shader recompilation hitches on explosion!
+    for (let i = 0; i < 2; i++) {
+      const l = new T.PointLight("#ffbe6b", 0, 14, 1.8);
+      this.scene.add(l);
+      this.pooledFlashes.push(l);
+    }
+  }
+
+  warmup(renderer: T.WebGLRenderer) {
+    for (const texture of [
+      this.fireTex,
+      this.tongueTex,
+      this.smokeTex,
+      this.sparkTex,
+      this.scorchTex,
+    ])
+      renderer.initTexture(texture);
+  }
+  acquireFilm() {
+    const mesh = this.spareFilms.pop();
+    if (mesh) this.scene.add(mesh);
+    return mesh;
+  }
+  releaseFilm(mesh: ReturnType<typeof wetFilm>) {
+    mesh.removeFromParent();
+    this.spareFilms.push(mesh);
+  }
+
+  private addPuff(opts: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    drag?: number;
+    gravity?: number;
+    maxAge: number;
+    startScale: number;
+    endScale: number;
+    startOpacity: number;
+    colorStart: string | T.Color;
+    colorEnd?: string | T.Color;
+    kind: "smoke" | "fire" | "spark";
+    additive?: boolean;
+  }): void {
+    const tex =
+      opts.kind === "fire"
+        ? opts.endScale < 1
+          ? this.tongueTex
+          : this.fireTex
+        : opts.kind === "spark"
+          ? this.sparkTex
+          : this.smokeTex;
+    const spare = this.spareSprites.pop();
+    if (!spare) return;
+    const { sprite, colorStart: cStart, colorEnd: cEnd } = spare;
+    cStart.set(opts.colorStart);
+    cEnd.set(opts.colorEnd ?? cStart);
+    const mat = sprite.material;
+    mat.map = tex;
+    mat.color.copy(cStart);
+    mat.opacity = opts.startOpacity;
+    mat.blending = opts.additive ? T.AdditiveBlending : T.NormalBlending;
+    mat.rotation = Math.random() * Math.PI * 2;
+    sprite.position.set(opts.x, opts.y, opts.z);
+    sprite.scale.setScalar(opts.startScale);
+    sprite.renderOrder = opts.additive ? 5 : opts.kind === "fire" ? 4 : 3;
+    this.scene.add(sprite);
+
+    this.puffs.push({
+      sprite,
+      mat,
+      vx: opts.vx,
+      vy: opts.vy,
+      vz: opts.vz,
+      drag: opts.drag ?? 1.8,
+      gravity: opts.gravity ?? 0.4,
+      age: 0,
+      maxAge: opts.maxAge,
+      startScale: opts.startScale,
+      endScale: opts.endScale,
+      startOpacity: opts.startOpacity,
+      spin: (Math.random() - 0.5) * 2.25,
+      flame: opts.kind === "fire",
+      phase: Math.random() * 6.28,
+      colorStart: cStart,
+      colorEnd: cEnd,
+    });
+  }
+
+  private addFlash(x: number, y: number, z: number, color: string, peakIntensity: number): void {
+    const light = this.pooledFlashes[this.flashIdx % this.pooledFlashes.length]!;
+    this.flashIdx++;
+    light.color.set(color);
+    light.position.set(x, y, z);
+    light.intensity = peakIntensity;
+  }
+
+  private addScorch(x: number, y: number, z: number, size: number): void {
+    const mesh = this.spareScorches.pop() ?? this.scorches.shift()!.mesh;
+    const mat = mesh.material;
+    mat.opacity = 0.78;
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.rotation.z = Math.random() * Math.PI * 2;
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(size);
+    this.scene.add(mesh);
+    this.scorches.push({ mesh, mat, age: 0, maxAge: 120 });
+  }
+
+  /** GTA-style layered chemical explosion: blinding flash + shockwave + fireball + thick dark smoke + hot sparks & glass debris. */
+  triggerExplosion(x: number, y: number, z: number): void {
+    // 1. Instantaneous pooled flash light bouncing off all lab steel & glass
+    this.addFlash(x, y + 0.5, z, "#ffe2ad", 116);
+
+    // 2. Rapidly expanding translucent blast shockwave ring
+    const sw = this.spareWaves.pop() ?? this.shockwaves.shift()!.mesh;
+    const swMat = sw.material;
+    swMat.opacity = 0.65;
+    sw.rotation.x = -Math.PI / 2;
+    sw.position.set(x, y + 0.12, z);
+    sw.scale.setScalar(0.18);
+    this.scene.add(sw);
+    this.shockwaves.push({ mesh: sw, mat: swMat, age: 0, duration: 0.32, maxRadius: 3.4 });
+
+    this.addPuff({
+      x,
+      y: y + 0.44,
+      z,
+      vx: 0,
+      vy: 0.3,
+      vz: 0,
+      maxAge: 0.17,
+      startScale: 1.6,
+      endScale: 4.8,
+      startOpacity: 1,
+      colorStart: blastWhite,
+      kind: "spark",
+      additive: true,
+    });
+    // Layer a bright core over opaque, cooling outer rolls.
+    for (let i = 0; i < 23; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.25 + Math.random() * 3.5;
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.25,
+        y: y + 0.12 + Math.random() * 0.22,
+        z: z + (Math.random() - 0.5) * 0.25,
+        vx: Math.cos(a) * spd,
+        vy: 1.6 + Math.random() * 3.0,
+        vz: Math.sin(a) * spd,
+        drag: 3.6,
+        gravity: 1.2,
+        maxAge: 0.47 + Math.random() * 0.41,
+        startScale: 0.45,
+        endScale: 1.75 + Math.random() * 0.5,
+        startOpacity: 0.95,
+        colorStart: i % 3 === 0 ? blastHot : blastCool,
+        colorEnd: blastFade,
+        kind: "fire",
+        additive: i % 3 === 0,
+      });
+    }
+
+    // 4. Thick dark billowing smoke plume curling upward & lingering
+    for (let i = 0; i < 20; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 0.5 + Math.random() * 2.1;
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.4,
+        y: y + 0.25 + Math.random() * 0.35,
+        z: z + (Math.random() - 0.5) * 0.4,
+        vx: Math.cos(a) * spd,
+        vy: 1.2 + Math.random() * 2.2,
+        vz: Math.sin(a) * spd,
+        drag: 1.9,
+        gravity: 0.55,
+        maxAge: 1.6 + Math.random() * 1.1,
+        startScale: 0.55,
+        endScale: 2.4 + Math.random() * 0.9,
+        startOpacity: 0.97,
+        colorStart: "#221d1a",
+        colorEnd: "#444343",
+        kind: "smoke",
+        additive: false,
+      });
+    }
+
+    // 5. Velocity-streaked hot sparks + tumbling borosilicate glass shards
+    for (let i = 0; i < 52; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 2.8 + Math.random() * 5.8;
+      const isGlass = i % 3 === 0;
+      const mesh = (isGlass ? this.spareShards : this.spareSparks).pop();
+      if (!mesh) continue;
+      mesh.position.set(x, y + 0.3, z);
+      if (isGlass) {
+        mesh.scale.set(
+          0.8 + Math.random() * 1.3,
+          0.095 + Math.random() * 0.18,
+          0.9 + Math.random() * 1.2,
+        );
+      } else {
+        mesh.scale.setScalar(0.8 + Math.random() * 0.6);
+      }
+      this.scene.add(mesh);
+      this.debris.push({
+        mesh,
+        vx: Math.cos(a) * spd,
+        vy: 0.7 + Math.random() * 5.2,
+        vz: Math.sin(a) * spd,
+        rx: isGlass ? (Math.random() - 0.5) * 18 : 0,
+        ry: isGlass ? (Math.random() - 0.5) * 18 : 0,
+        rz: isGlass ? (Math.random() - 0.5) * 18 : 0,
+        age: 0,
+        maxAge: isGlass ? 1.8 + Math.random() * 0.8 : 1.12 + Math.random() * 0.52,
+        restitution: isGlass ? 0.38 : 0.52,
+      });
+    }
+
+    // 6. Leave realistic charred soot marks on bench & floor
+    this.addScorch(x, counterHeight + 0.037, z, 1.37);
+    this.addScorch(x + 0.12, 0.005, z + 0.82, 1.92);
+  }
+
+  triggerChemicalBoilover(x: number, y: number, z: number, tint = "#247a8c"): void {
+    this.addFlash(x, y + 0.4, z, tint, 7);
+
+    const mesh = this.spareFoam.pop() ?? this.foam.shift()!.mesh;
+    mesh.position.set(x, y, z);
+    this.foamTint.set(tint);
+    for (let i = 0; i < mesh.count; i++) mesh.setColorAt(i, this.foamTint);
+    mesh.instanceColor!.needsUpdate = true;
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    this.foam.push({ mesh, age: 0 });
+    // Dense billowing frothy foam & vapor plumes
+    for (let i = 0; i < 24; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 0.6 + Math.random() * 2.2;
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.25,
+        y: y + 0.2 + Math.random() * 0.2,
+        z: z + (Math.random() - 0.5) * 0.25,
+        vx: Math.cos(a) * spd,
+        vy: 1.8 + Math.random() * 2.8,
+        vz: Math.sin(a) * spd,
+        drag: 2.4,
+        gravity: -2.2,
+        maxAge: 1.45 + Math.random() * 0.8,
+        startScale: 0.32,
+        endScale: 1.25 + Math.random() * 0.55,
+        startOpacity: 0.82,
+        colorStart: tint,
+        kind: "smoke",
+        additive: false,
+      });
+    }
+
+    // The slower fume layer keeps the same hue as it thins.
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.3,
+        y: y + 0.35,
+        z: z + (Math.random() - 0.5) * 0.3,
+        vx: Math.cos(a) * 0.7,
+        vy: 0.63 + Math.random() * 1.4,
+        vz: Math.sin(a) * 0.7,
+        drag: 1.4,
+        gravity: 0.4,
+        maxAge: 1.8 + Math.random() * 0.8,
+        startScale: 0.45,
+        endScale: 1.9,
+        startOpacity: 0.52,
+        colorStart: tint,
+        kind: "smoke",
+        additive: false,
+      });
+    }
+
+    this.triggerGlassShatter(x, y + 0.15, z, 12);
+  }
+
+  emitJet(id: string, nozzle: T.Vector3, target: T.Vector3, dt: number) {
+    const key = "jet" + id;
+    const n = (this.fireSpawnAccum.get(key) ?? 0) + dt * 144;
+    this.fireSpawnAccum.set(key, n % 1);
+    const dir = this.jetDir.subVectors(target, nozzle);
+    const distance = dir.length();
+    dir.normalize();
+    for (let i = 0; i < Math.floor(n); i++) {
+      const speed = 6.5 + Math.random() * 2.4;
+      const offset = (i / Math.max(1, n)) * Math.min(dt * speed, distance);
+      const pos = this.jetPoint
+        .copy(nozzle)
+        .addScaledVector(dir, offset - Math.min(dt, 0.025) * speed);
+      this.addPuff({
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        vx: dir.x * speed + Math.random() - 0.5,
+        vy: dir.y * speed + Math.random() - 0.5,
+        vz: dir.z * speed + Math.random() - 0.5,
+        drag: 0.45,
+        gravity: -0.45,
+        maxAge: 0.095 + distance / speed,
+        startScale: 0.145,
+        endScale: 0.26 + distance * 0.24,
+        startOpacity: 0.94,
+        colorStart: "#ffffff",
+        colorEnd: "#c6d9df",
+        kind: "smoke",
+      });
+    }
+  }
+
+  /** Realistic pressurized CO2 extinguisher cloud. */
+  triggerExtinguisherCloud(x: number, y: number, z: number): void {
+    const floor = y < 0.2;
+    for (let i = 0; i < 20; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.0 + Math.random() * 2.5;
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.22,
+        y: y + (floor ? 0.035 : 0.18) + Math.random() * 0.17,
+        z: z + (Math.random() - 0.5) * 0.22,
+        vx: Math.cos(a) * spd,
+        vy: (floor ? 0.45 : 1) * (0.6 + Math.random() * 1.5),
+        vz: Math.sin(a) * spd,
+        drag: 2.5,
+        gravity: -0.35,
+        maxAge: 1.1 + Math.random() * 0.65,
+        startScale: 0.35,
+        endScale: floor ? 1.32 : 1.85,
+        startOpacity: 0.76,
+        colorStart: "#f5f9fc",
+        colorEnd: "#dce6ee",
+        kind: "smoke",
+        additive: false,
+      });
+    }
+  }
+
+  /** Shattering borosilicate glass shards bouncing across the laboratory floor. */
+  triggerGlassShatter(x: number, y: number, z: number, count = 16): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * 3.4;
+      const mesh = this.spareShards.pop();
+      if (!mesh) break;
+      mesh.position.set(x, y, z);
+      mesh.scale.set(
+        0.6 + Math.random() * 1.1,
+        0.28 + Math.random() * 0.4,
+        0.7 + Math.random() * 1.0,
+      );
+      this.scene.add(mesh);
+      this.debris.push({
+        mesh,
+        vx: Math.cos(a) * spd,
+        vy: 1.4 + Math.random() * 2.8,
+        vz: Math.sin(a) * spd,
+        rx: (Math.random() - 0.5) * 20,
+        ry: (Math.random() - 0.5) * 20,
+        rz: (Math.random() - 0.5) * 20,
+        age: 0,
+        maxAge: 1.4 + Math.random() * 0.7,
+        restitution: 0.34,
+      });
+    }
+  }
+
+  /** Gentle realistic steam wisps rising from heated water bath or hotplate. */
+  emitSteam(id: string, x: number, y: number, z: number, dt: number, intensity = 1): void {
+    const key = `steam:${id}`;
+    const next = (this.fireSpawnAccum.get(key) ?? 0) + dt * (5.5 * intensity);
+    const count = Math.floor(next);
+    this.fireSpawnAccum.set(key, next - count);
+    for (let i = 0; i < count; i++) {
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.22,
+        y: y + Math.random() * 0.08,
+        z: z + (Math.random() - 0.5) * 0.22,
+        vx: (Math.random() - 0.5) * 0.22,
+        vy: 0.55 + Math.random() * 0.45 * intensity,
+        vz: (Math.random() - 0.5) * 0.22,
+        drag: 0.9,
+        gravity: 0.2,
+        maxAge: 0.95 + Math.random() * 0.45,
+        startScale: 0.16,
+        endScale: 0.68 + Math.random() * 0.25,
+        startOpacity: 0.26 * Math.min(1.5, intensity),
+        colorStart: "#f4f6f8",
+        colorEnd: "#ffffff",
+        kind: "smoke",
+        additive: false,
+      });
+    }
+  }
+
+  triggerIgnition(x: number, y: number, z: number) {
+    this.addFlash(x, y + 0.44, z, "#ffac4b", 58);
+    this.addScorch(x, counterHeight + 0.037, z, 1.37);
+    this.addPuff({
+      x,
+      y: y + 0.3,
+      z,
+      vx: 0,
+      vy: 0.8,
+      vz: 0,
+      maxAge: 0.21,
+      startScale: 1.1,
+      endScale: 2.35,
+      startOpacity: 0.9,
+      colorStart: blastHot,
+      kind: "spark",
+      additive: true,
+    });
+    this.burn(x, y, z, 16, true);
+  }
+
+  /** Keep the flame silhouette saturated against white cabinets in daylight. */
+  emitFire(id: string, x: number, y: number, z: number, dt: number): void {
+    // Also support entering the room with an already burning station.
+    const surface = counterHeight + 0.037;
+    let charred = false;
+    for (const decal of this.scorches) {
+      const pos = decal.mesh.position;
+      if (pos.x === x && pos.z === z && pos.y === surface) {
+        charred = true;
+        decal.age = 0;
+        decal.mat.opacity = 0.78;
+        break;
+      }
+    }
+    if (!charred) this.addScorch(x, surface, z, 1.37);
+    const key = `fire:${id}`;
+    const next = (this.fireSpawnAccum.get(key) ?? 0) + dt * 46;
+    const count = Math.floor(next);
+    this.fireSpawnAccum.set(key, next - count);
+    this.burn(x, y, z, count, false);
+  }
+
+  private burn(x: number, y: number, z: number, count: number, burst: boolean) {
+    for (let i = 0; i < count; i++) {
+      const spread = burst ? 1.95 : 0.72;
+      const core = Math.random() < 0.21;
+      // Flame tongue
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.76,
+        y: y + 0.08,
+        z: z + (Math.random() - 0.5) * 0.76,
+        vx: (Math.random() - 0.5) * spread,
+        vy: 1.6 + Math.random() * 1.65,
+        vz: (Math.random() - 0.5) * spread,
+        drag: 1.6,
+        gravity: 0.6,
+        maxAge: 0.39 + Math.random() * 0.25,
+        startScale: 0.55,
+        endScale: 0.92,
+        startOpacity: core ? 0.32 : 1,
+        colorStart: core ? blastHot : flameBase,
+        colorEnd: flameTip,
+        kind: "fire",
+        additive: core,
+      });
+
+      // Dark smoke above the flames
+      if (burst ? i % 2 === 0 : Math.random() < 0.36) {
+        this.addPuff({
+          x: x + (Math.random() - 0.5) * 0.34,
+          y: y + 0.79,
+          z: z + (Math.random() - 0.5) * 0.34,
+          vx: (Math.random() - 0.5) * 0.5,
+          vy: 1.15 + Math.random() * 0.9,
+          vz: (Math.random() - 0.5) * 0.5,
+          drag: 1.1,
+          gravity: 0.3,
+          maxAge: 1.15 + Math.random() * 0.65,
+          startScale: 0.54,
+          endScale: 1.48,
+          startOpacity: 0.92,
+          colorStart: "#292726",
+          colorEnd: "#4d5054",
+          kind: "smoke",
+          additive: false,
+        });
+      }
+
+      // Drifting glowing ember
+      if (Math.random() < 0.35) {
+        this.addPuff({
+          x: x + (Math.random() - 0.5) * 0.3,
+          y: y + 0.25,
+          z: z + (Math.random() - 0.5) * 0.3,
+          vx: (Math.random() - 0.5) * 2.2,
+          vy: 2.2 + Math.random() * 1.8,
+          vz: (Math.random() - 0.5) * 2.2,
+          drag: 1.2,
+          gravity: -1.5,
+          maxAge: 0.75 + Math.random() * 0.5,
+          startScale: 0.115,
+          endScale: 0.02,
+          startOpacity: 1.0,
+          colorStart: sparkBase,
+          colorEnd: sparkTip,
+          kind: "spark",
+          additive: true,
+        });
+      }
+    }
+  }
+
+  /** Subtle realistic warm spark confirmation when throwing/delivering cleanly. */
+  triggerPrecisionSpark(x: number, y: number, z: number, color = "#ffd98a"): void {
+    for (let i = 0; i < 10; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 0.8 + Math.random() * 1.8;
+      this.addPuff({
+        x,
+        y,
+        z,
+        vx: Math.cos(a) * spd,
+        vy: 1.2 + Math.random() * 1.5,
+        vz: Math.sin(a) * spd,
+        drag: 2.8,
+        gravity: -3.2,
+        maxAge: 0.45 + Math.random() * 0.2,
+        startScale: 0.14,
+        endScale: 0.03,
+        startOpacity: 0.9,
+        colorStart: color,
+        colorEnd: "#ffffff",
+        kind: "spark",
+        additive: true,
+      });
+    }
+  }
+
+  update(dt: number): void {
+    for (const f of this.foam) {
+      f.age += dt;
+      const matrix = this.matrix;
+      for (let i = 0; i < f.mesh.count; i++) {
+        const t = Math.max(0, f.age - (i % 17) * 0.035);
+        const a = i * 2.4;
+        const d = (0.21 + 0.085 * (i % 9)) * t;
+        const h = Math.max(
+          counterHeight + 0.054 - f.mesh.position.y,
+          t * (1.72 + 0.28 * (i % 7) - 4.9 * t),
+        );
+        const size =
+          (0.012 + 0.055 * ((i % 13) / 12) ** 2) *
+          T.MathUtils.smoothstep(t, 0, 0.09) *
+          (1 - T.MathUtils.smoothstep(t, 0.59, 1.02));
+        matrix.makeScale(size, size * 0.91, size).setPosition(d * Math.sin(a), h, d * Math.cos(a));
+        f.mesh.setMatrixAt(i, matrix);
+      }
+      f.mesh.instanceMatrix.needsUpdate = true;
+    }
+    while (this.foam.length && this.foam[0]!.age > 1.7) {
+      const f = this.foam.shift()!;
+      f.mesh.removeFromParent();
+      this.spareFoam.push(f.mesh);
+    }
+    // Update billowing sprites
+    for (let i = this.puffs.length - 1; i >= 0; i--) {
+      const p = this.puffs[i]!;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.sprite.removeFromParent();
+        this.spareSprites.push(p);
+        this.puffs.splice(i, 1);
+        continue;
+      }
+      const u = p.age / p.maxAge;
+      const damp = Math.exp(-p.drag * dt);
+      p.vx *= damp;
+      p.vz *= damp;
+      p.vy += p.gravity * dt;
+      const curl = p.phase + p.age * (p.flame ? 12 : 4);
+      const eddy = p.flame ? 0.39 : 0.19;
+      p.sprite.position.x += (p.vx + eddy * Math.sin(curl)) * dt;
+      p.sprite.position.y = Math.max(0.05, p.sprite.position.y + p.vy * dt);
+      p.sprite.position.z += (p.vz + eddy * Math.cos(curl)) * dt;
+      p.mat.rotation += p.spin * dt;
+
+      const scale = p.startScale + (p.endScale - p.startScale) * (1 - Math.pow(1 - u, 2));
+      if (p.sprite.position.y > 3.59) {
+        p.sprite.position.y = 3.59;
+        p.vy = 0;
+        p.vx += Math.sin(p.phase) * dt * 0.56;
+        p.vz += Math.cos(p.phase) * dt * 0.56;
+      }
+      if (p.flame && p.endScale < 1) {
+        p.sprite.scale.set(scale * (1 - 0.66 * u), scale * (1.48 + 0.5 * u), 1);
+        p.mat.rotation = 0.28 * Math.sin(curl);
+      } else p.sprite.scale.setScalar(scale);
+      p.mat.color.copy(p.colorStart).lerp(p.colorEnd, u);
+      // Smooth fade-in then fade-out envelope
+      const fadeIn = p.maxAge < 0.42 ? 1 : Math.min(1, u * (p.flame ? 18 : 8));
+      const fadeOut = 1 - T.MathUtils.smoothstep(u, p.flame ? 0.1 : 0.27, 1);
+      p.mat.opacity = p.startOpacity * fadeIn * fadeOut;
+    }
+
+    // Update bouncing glass shards & hot embers
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i]!;
+      d.age += dt;
+      if (d.age >= d.maxAge) {
+        d.mesh.removeFromParent();
+        if (d.mesh.geometry === this.shardGeo) this.spareShards.push(d.mesh);
+        else this.spareSparks.push(d.mesh);
+        this.debris.splice(i, 1);
+        continue;
+      }
+      d.vy -= 11.5 * dt;
+      d.mesh.position.x += d.vx * dt;
+      d.mesh.position.y += d.vy * dt;
+      d.mesh.position.z += d.vz * dt;
+      if (d.mesh.position.y > 3.84) {
+        d.mesh.position.y = 3.84;
+        d.vy *= -0.29;
+      }
+      if (d.mesh.position.y < 0.04) {
+        d.mesh.position.y = 0.04;
+        d.vy = Math.abs(d.vy) * d.restitution;
+        d.vx *= 0.65;
+        d.vz *= 0.65;
+        d.rx *= 0.5;
+        d.ry *= 0.5;
+        d.rz *= 0.5;
+      }
+      if (d.rx === 0 && d.ry === 0 && d.rz === 0) {
+        const speed = Math.hypot(d.vx, d.vy, d.vz);
+        const width = 0.44 * (1 - d.age / d.maxAge);
+        d.mesh.scale.set(width, width, 0.172 * speed * width);
+        // Velocity-align glowing spark streaks
+        d.mesh.lookAt(d.mesh.position.x + d.vx, d.mesh.position.y + d.vy, d.mesh.position.z + d.vz);
+      } else {
+        d.mesh.rotation.x += d.rx * dt;
+        d.mesh.rotation.y += d.ry * dt;
+        d.mesh.rotation.z += d.rz * dt;
+      }
+      const u = d.age / d.maxAge;
+      if (u > 0.78) {
+        d.mesh.scale.multiplyScalar(Math.max(0.01, 1 - dt * 5));
+      }
+    }
+
+    // Decay pooled explosion flash lights cleanly without shader recompilation
+    for (const light of this.pooledFlashes) {
+      if (light.intensity > 0.01) {
+        light.intensity *= Math.exp(-11 * dt);
+        if (light.intensity < 0.02) light.intensity = 0;
+      }
+    }
+
+    // Update shockwave rings
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const s = this.shockwaves[i]!;
+      s.age += dt;
+      if (s.age >= s.duration) {
+        s.mesh.removeFromParent();
+        this.spareWaves.push(s.mesh);
+        this.shockwaves.splice(i, 1);
+        continue;
+      }
+      const u = s.age / s.duration;
+      const ease = 1 - Math.pow(1 - u, 3);
+      s.mesh.scale.setScalar(0.18 + ease * s.maxRadius);
+      s.mat.opacity = 0.65 * (1 - u) * (1 - u);
+    }
+
+    // Slowly fade persistent scorch decals
+    for (let i = this.scorches.length - 1; i >= 0; i--) {
+      const sc = this.scorches[i]!;
+      sc.age += dt;
+      if (sc.age >= sc.maxAge) {
+        sc.mesh.removeFromParent();
+        this.spareScorches.push(sc.mesh);
+        this.scorches.splice(i, 1);
+        continue;
+      }
+      if (sc.age > sc.maxAge - 5) {
+        sc.mat.opacity = 0.78 * ((sc.maxAge - sc.age) / 5);
+      }
+    }
+  }
+
+  /** Return all live VFX particles, foam, shockwaves, scorch decals, and flashes to their pools. */
+  clear(): void {
+    while (this.foam.length > 0) {
+      const f = this.foam.pop()!;
+      f.mesh.removeFromParent();
+      this.spareFoam.push(f.mesh);
+    }
+    while (this.puffs.length > 0) {
+      const p = this.puffs.pop()!;
+      p.sprite.removeFromParent();
+      this.spareSprites.push(p);
+    }
+    while (this.debris.length > 0) {
+      const d = this.debris.pop()!;
+      d.mesh.removeFromParent();
+      if (d.mesh.geometry === this.shardGeo) this.spareShards.push(d.mesh);
+      else this.spareSparks.push(d.mesh);
+    }
+    while (this.shockwaves.length > 0) {
+      const s = this.shockwaves.pop()!;
+      s.mesh.removeFromParent();
+      this.spareWaves.push(s.mesh);
+    }
+    while (this.scorches.length > 0) {
+      const sc = this.scorches.pop()!;
+      sc.mesh.removeFromParent();
+      this.spareScorches.push(sc.mesh);
+    }
+    for (const light of this.pooledFlashes) {
+      light.intensity = 0;
+    }
+    this.fireSpawnAccum.clear();
+  }
+
+  dispose(): void {
+    this.standby.removeFromParent();
+    this.filmGeo.dispose();
+    for (const film of this.films) {
+      film.removeFromParent();
+      film.material.dispose();
+    }
+    for (const mesh of [...this.spareWaves, ...this.spareScorches]) mesh.material.dispose();
+    for (const f of this.spareFoam) f.dispose();
+    for (const s of this.spareSprites) s.sprite.material.dispose();
+    for (const f of this.foam) {
+      f.mesh.removeFromParent();
+      f.mesh.dispose();
+    }
+    this.foamMat.dispose();
+    this.foamGeo.dispose();
+    this.smokeTex.dispose();
+    this.fireTex.dispose();
+    this.tongueTex.dispose();
+    this.sparkTex.dispose();
+    this.scorchTex.dispose();
+    this.shardGeo.dispose();
+    this.sparkStreakGeo.dispose();
+    this.glassShardMat.dispose();
+    this.emberMat.dispose();
+    this.shockGeo.dispose();
+    this.scorchGeo.dispose();
+    for (const p of this.puffs) {
+      p.sprite.removeFromParent();
+      p.mat.dispose();
+    }
+    for (const d of this.debris) d.mesh.removeFromParent();
+    for (const f of this.pooledFlashes) f.removeFromParent();
+    for (const s of this.shockwaves) {
+      s.mesh.removeFromParent();
+      s.mat.dispose();
+    }
+    for (const sc of this.scorches) {
+      sc.mesh.removeFromParent();
+      sc.mat.dispose();
+    }
+  }
+}

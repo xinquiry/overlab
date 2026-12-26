@@ -1,0 +1,514 @@
+{
+  "rotavap": {
+    "id": "rotary_evaporator_vertical_coil",
+    "name": "Rotary evaporator with vertical coil and split base",
+    "dimensions_m": [0.547, 0.366, 0.702],
+    "file": "models/rotavap.glb",
+    "size_kb": 1181.1,
+    "joints": [
+      {
+        "name": "carriage_height",
+        "child": "head_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.074]
+      },
+      {
+        "name": "spindle_rotation",
+        "child": "spindle_link",
+        "type": "continuous",
+        "axis": [0.8, -0.6, -0.0],
+        "limits": null
+      },
+      {
+        "name": "speed_dial",
+        "child": "speed_link",
+        "type": "continuous",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": null
+      }
+    ]
+  },
+  "photoreactor": {
+    "id": "photoreactor_three_switch",
+    "name": "Black photoreactor enclosure with three amber switches",
+    "dimensions_m": [0.354, 0.345, 0.482],
+    "file": "models/photoreactor.glb",
+    "size_kb": 957.6,
+    "joints": [
+      {
+        "name": "guide_travel",
+        "child": "crosshead_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-0.026, 0.015]
+      },
+      {
+        "name": "outlet_rocker",
+        "child": "outlet_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.18, 0.18]
+      },
+      {
+        "name": "left_rocker",
+        "child": "left_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.18, 0.18]
+      },
+      {
+        "name": "right_rocker",
+        "child": "right_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.18, 0.18]
+      }
+    ]
+  },
+  "stirrer": {
+    "id": "hotplate_stirrer_bronze_well",
+    "name": "Benchtop stirrer with bronze-colored well and a blue probe display",
+    "dimensions_m": [0.173, 0.289, 0.482],
+    "file": "models/stirrer.glb",
+    "size_kb": 1018.2,
+    "joints": [
+      {
+        "name": "left_dial",
+        "child": "control1_link",
+        "type": "revolute",
+        "axis": [0.0, 0.894427, 0.447214],
+        "limits": [-1.5, 1.5]
+      },
+      {
+        "name": "right_dial",
+        "child": "control2_link",
+        "type": "revolute",
+        "axis": [0.0, 0.894427, 0.447214],
+        "limits": [-1.5, 1.5]
+      },
+      {
+        "name": "left_jaw",
+        "child": "leftjaw_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 0.32]
+      },
+      {
+        "name": "left_clamp_wheel",
+        "child": "leftwheel_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-1.2, 1.2]
+      },
+      {
+        "name": "right_jaw",
+        "child": "rightjaw_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.32]
+      },
+      {
+        "name": "right_clamp_wheel",
+        "child": "rightwheel_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-1.2, 1.2]
+      },
+      {
+        "name": "upper_button",
+        "child": "upperkey_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 0.0015]
+      },
+      {
+        "name": "lower_button",
+        "child": "lowerkey_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 0.0015]
+      },
+      {
+        "name": "meter_lock",
+        "child": "gaugelock_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-1.2, 1.2]
+      },
+      {
+        "name": "wing_grip",
+        "child": "wing_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-1.2, 1.2]
+      }
+    ]
+  },
+  "extractor": {
+    "id": "separatory_funnel_supported",
+    "name": "Supported pear-shaped separatory funnel",
+    "dimensions_m": [0.216, 0.069, 0.311],
+    "file": "models/extractor.glb",
+    "size_kb": 490.0,
+    "joints": [
+      {
+        "name": "stopcock_rotation",
+        "child": "stopcock_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 1.571]
+      },
+      {
+        "name": "retainer_rotation",
+        "child": "retainer_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 3.14]
+      }
+    ]
+  },
+  "robot_arm": {
+    "id": "robot_arm_six_axis_gripper",
+    "name": "Six-axis collaborative arm with parallel jaws",
+    "dimensions_m": [0.98, 0.65, 0.664],
+    "file": "models/robot_arm.glb",
+    "size_kb": 1322.5,
+    "joints": [
+      {
+        "name": "turret_rotation",
+        "child": "turret_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-0.45, 0.38]
+      },
+      {
+        "name": "upper_rotation",
+        "child": "upper_link",
+        "type": "revolute",
+        "axis": [0.498742, 0.01, 0.866693],
+        "limits": [-0.28, 0.21]
+      },
+      {
+        "name": "fore_rotation",
+        "child": "fore_link",
+        "type": "revolute",
+        "axis": [0.498742, 0.01, 0.866693],
+        "limits": [-0.31, 0.38]
+      },
+      {
+        "name": "roll_rotation",
+        "child": "roll_link",
+        "type": "revolute",
+        "axis": [0.257399, 0.01146, 0.966237],
+        "limits": [-0.38, 0.42]
+      },
+      {
+        "name": "pitch_rotation",
+        "child": "pitch_link",
+        "type": "revolute",
+        "axis": [0.97386, 0.049019, 0.221797],
+        "limits": [-0.28, 0.35]
+      },
+      {
+        "name": "tool_rotation",
+        "child": "tool_link",
+        "type": "revolute",
+        "axis": [0.098785, 0.995064, 0.009461],
+        "limits": [-0.68, 0.56]
+      },
+      {
+        "name": "jawfront_travel",
+        "child": "jawfront_link",
+        "type": "prismatic",
+        "axis": [0.000935, 0.009415, -0.999955],
+        "limits": [0, 0.041]
+      },
+      {
+        "name": "jawrear_travel",
+        "child": "jawrear_link",
+        "type": "prismatic",
+        "axis": [-0.000935, -0.009415, 0.999955],
+        "limits": [0, 0.041]
+      }
+    ]
+  },
+  "extinguisher_cabinet": {
+    "id": "fire_extinguisher_cabinet_compact",
+    "name": "Red two-panel fire extinguisher cabinet",
+    "dimensions_m": [0.416, 0.226, 0.648],
+    "file": "models/extinguisher_cabinet.glb",
+    "size_kb": 610.6,
+    "joints": [
+      {
+        "name": "cover_opening",
+        "child": "cover_link",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0, 1.6057029]
+      },
+      {
+        "name": "front_flap_opening",
+        "child": "flap_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 1.3962634]
+      }
+    ]
+  },
+  "fume_hood": {
+    "id": "workstation_tinted_lift_sash",
+    "name": "Enclosed gantry workstation with tinted lift sash",
+    "dimensions_m": [0.798, 0.683, 0.921],
+    "file": "models/fume_hood.glb",
+    "size_kb": 1204.6,
+    "joints": [
+      {
+        "name": "sash_lower",
+        "child": "sash_link",
+        "type": "prismatic",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 0.358]
+      },
+      {
+        "name": "bridge_depth",
+        "child": "bridge_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [-0.142, 0.138]
+      },
+      {
+        "name": "carriage_lateral",
+        "child": "carriage_link",
+        "type": "prismatic",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.02, 0.302]
+      },
+      {
+        "name": "head_vertical",
+        "child": "head_link",
+        "type": "prismatic",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 0.085]
+      }
+    ]
+  },
+  "flask": {
+    "id": "round_bottom_flask_500ml",
+    "name": "Round-bottom flask with a 24/40 socket (500 mL)",
+    "dimensions_m": [0.104, 0.159, 0.104],
+    "file": "models/flask.glb",
+    "size_kb": 201.0,
+    "joints": []
+  },
+  "tap": {
+    "id": "laboratory_tap_three_outlet",
+    "name": "White three-outlet bench tap with green valve grips",
+    "dimensions_m": [0.2893, 0.2609, 0.4907],
+    "file": "models/tap.glb",
+    "size_kb": 760.0,
+    "joints": [
+      {
+        "name": "spout_swivel",
+        "child": "spout_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-1.31, 1.31]
+      },
+      {
+        "name": "upper_control",
+        "child": "main_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 1.57]
+      },
+      {
+        "name": "left_valve",
+        "child": "left_link",
+        "type": "revolute",
+        "axis": [0.0, 0.707107, 0.707107],
+        "limits": [0, 1.57]
+      },
+      {
+        "name": "right_valve",
+        "child": "right_link",
+        "type": "revolute",
+        "axis": [0.0, 0.707107, 0.707107],
+        "limits": [0, 1.57]
+      }
+    ]
+  },
+  "rack": {
+    "id": "tube_rack_eight_position",
+    "name": "Eight-place clear rack with seven capped tubes",
+    "dimensions_m": [0.145, 0.071, 0.118],
+    "file": "models/rack.glb",
+    "size_kb": 345.7,
+    "joints": []
+  },
+  "refrigerator": {
+    "id": "refrigerator_side_by_side_dark",
+    "name": "Graphite side-by-side laboratory refrigerator",
+    "dimensions_m": [0.91, 0.697, 1.82],
+    "file": "models/refrigerator.glb",
+    "size_kb": 588.8,
+    "joints": [
+      {
+        "name": "left_door_open",
+        "child": "left_door_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-1.8675023, 0]
+      },
+      {
+        "name": "right_door_open",
+        "child": "right_door_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 1.8675023]
+      }
+    ]
+  },
+  "balance": {
+    "id": "analytical_balance_wide_touch",
+    "name": "Wide-console balance with glass draft shield",
+    "dimensions_m": [0.224, 0.326, 0.318],
+    "file": "models/balance.glb",
+    "size_kb": 424.4,
+    "joints": [
+      {
+        "name": "left_slide",
+        "child": "panea_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 0.116]
+      },
+      {
+        "name": "right_slide",
+        "child": "paneb_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 0.116]
+      },
+      {
+        "name": "roof_slide",
+        "child": "roof_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 0.119]
+      }
+    ]
+  },
+  "reagent_bottle": {
+    "id": "reagent_bottle_square_red_cap",
+    "name": "Square polymer reagent bottle with red cap",
+    "dimensions_m": [0.0664, 0.0664, 0.151],
+    "file": "models/reagent_bottle.glb",
+    "size_kb": 499.0,
+    "joints": [
+      {
+        "name": "cap_lift",
+        "child": "cap_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.027]
+      }
+    ]
+  },
+  "waste_bin": {
+    "id": "biohazard_waste_bin",
+    "name": "Pedal Biohazard Waste Container",
+    "dimensions_m": [0.4, 0.32, 0.47],
+    "file": "models/waste_bin.glb",
+    "size_kb": 609.7,
+    "joints": [
+      {
+        "name": "LidRotation",
+        "child": "lid_link",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0, 1.9198621771937625]
+      }
+    ]
+  },
+  "petri": {
+    "id": "petri_dish_90mm",
+    "name": "90 mm Polystyrene Petri Dish with Removable Lid (ISO 24998)",
+    "dimensions_m": [0.0892, 0.0892, 0.0139],
+    "file": "models/petri.glb",
+    "size_kb": 137.7,
+    "joints": []
+  },
+  "cork": {
+    "id": "cork_ring_deep_seat",
+    "name": "Deep-seat cork flask support",
+    "dimensions_m": [0.081, 0.081, 0.031],
+    "file": "models/cork.glb",
+    "size_kb": 179.8,
+    "joints": []
+  },
+  "extinguisher": {
+    "id": "extinguisher",
+    "name": "Overlab extinguisher",
+    "dimensions_m": [0.3506777286529541, 0.503000020980835, 0.6155068874359131],
+    "file": "models/extinguisher.glb",
+    "size_kb": 445.9,
+    "joints": []
+  },
+  "tray": {
+    "id": "tray",
+    "name": "Overlab tray",
+    "dimensions_m": [1.0, 1.0, 0.05700000375509262],
+    "file": "models/tray.glb",
+    "size_kb": 81.6,
+    "joints": []
+  },
+  "conveyor": {
+    "id": "conveyor",
+    "name": "Overlab conveyor",
+    "dimensions_m": [1.218000054359436, 0.6080000400543213, 0.2150000035762787],
+    "file": "models/conveyor.glb",
+    "size_kb": 314.7,
+    "joints": []
+  },
+  "chute": {
+    "id": "chute",
+    "name": "Overlab chute",
+    "dimensions_m": [0.5879999995231628, 0.5880000591278076, 0.27300000190734863],
+    "file": "models/chute.glb",
+    "size_kb": 190.8,
+    "joints": []
+  },
+  "stool": {
+    "id": "stool",
+    "name": "Overlab stool",
+    "dimensions_m": [0.5198219418525696, 0.5198272466659546, 0.5890000462532043],
+    "file": "models/stool.glb",
+    "size_kb": 198.7,
+    "joints": []
+  },
+  "plant": {
+    "id": "plant",
+    "name": "Overlab plant",
+    "dimensions_m": [0.7215433120727539, 0.7485045194625854, 0.8700000643730164],
+    "file": "models/plant.glb",
+    "size_kb": 529.1,
+    "joints": []
+  },
+  "quartz": {
+    "id": "quartz",
+    "name": "Overlab quartz",
+    "dimensions_m": [0.31064170598983765, 0.30019891262054443, 0.24800001084804535],
+    "file": "models/quartz.glb",
+    "size_kb": 64.1,
+    "joints": []
+  },
+  "reagent_set": {
+    "id": "reagent_set",
+    "name": "Overlab reagent_set",
+    "dimensions_m": [0.9520000219345093, 0.14400000870227814, 0.29500001668930054],
+    "file": "models/reagent_set.glb",
+    "size_kb": 289.7,
+    "joints": []
+  }
+}

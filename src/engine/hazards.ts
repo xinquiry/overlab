@@ -16,7 +16,7 @@ export function findWrongInputHazard(
   item: string,
   existingInputs: readonly string[],
 ): HazardReactionDefinition | undefined {
-  // Prefer specific trigger matches before generic fallbacks.
+  // Prefer specific trigger matches (stationType + item) before generic fallbacks.
   let fallback: HazardReactionDefinition | undefined;
   for (const h of discipline.hazards) {
     if (h.trigger.kind !== "wrong_input") continue;
@@ -33,7 +33,7 @@ export function findWrongInputHazard(
 
 export function findStationHazardByTrigger(
   discipline: DisciplineDefinition,
-  kind: "overheat" | "burnout" | "unbalanced",
+  kind: "overheat" | "burnout",
   stationType: string | undefined,
 ): HazardReactionDefinition | undefined {
   if (!stationType) return undefined;
@@ -49,6 +49,7 @@ export function triggerHazard(
   spec: LevelStationSpec,
   hazard: HazardReactionDefinition,
   events: SimEvent[],
+  chemicalColor?: string,
 ): void {
   world.hazardsTriggered++;
   if (!world.discoveredAccidents.includes(hazard.id)) {
@@ -74,6 +75,11 @@ export function triggerHazard(
     world.streak = 0;
   }
 
+  const resolvedColor =
+    chemicalColor ??
+    spec.tint ??
+    (hazard.effect === "foam" ? "#247a8c" : hazard.effect === "spill" ? "#19a88e" : "#d96b27");
+
   const dockPoints = spec.docks.map(([x, y]) => ({ x, y }));
   const epicentre =
     dockPoints.length > 0
@@ -84,15 +90,15 @@ export function triggerHazard(
       : { x: 0, y: 0 };
   const spillSpot = dockPoints[0] ?? epicentre;
 
-  if (hazard.createsSpill || hazard.effect === "spill") {
+  if (hazard.createsSpill || hazard.effect === "spill" || hazard.effect === "foam") {
     world.spills.push({
       id: ++world.spillSeq,
       stationId: station.id,
       x: spillSpot.x,
       y: spillSpot.y,
-      radius: 0.95,
-      color: "#8ce646",
-      remaining: 18,
+      radius: hazard.effect === "foam" ? 1.15 : 0.95,
+      color: resolvedColor,
+      remaining: 16,
     });
   }
 
@@ -141,20 +147,28 @@ export function triggerHazard(
     hazardId: hazard.id,
     stationId: station.id,
     kind: hazard.effect,
+    color: resolvedColor,
   });
   events.push({
     type: "sound",
-    sfx: hazard.effect === "explosion" ? "explosion" : "fire",
+    sfx: hazard.effect === "explosion" ? "explosion" : hazard.effect === "foam" ? "foam" : "fire",
   });
   events.push({
     type: "burst",
     x: ax,
     y: ay,
-    color: hazard.effect === "spill" ? "#95f048" : "#ff6a2b",
-    count: hazard.effect === "explosion" ? 32 : 20,
+    color: resolvedColor,
+    count: hazard.effect === "explosion" || hazard.effect === "foam" ? 36 : 20,
   });
+  if (hazard.effect === "foam") {
+    events.push({ type: "foamEruption", x: spillSpot.x, y: spillSpot.y, color: resolvedColor });
+    events.push({ type: "shake", intensity: 11, duration: 0.34 });
+  }
   if (hazard.effect === "explosion") {
     events.push({ type: "shake", intensity: 14, duration: 0.42 });
+  }
+  if (hazard.effect === "fire") {
+    events.push({ type: "shake", intensity: 6, duration: 0.22 });
   }
   if (hazard.scorePenalty > 0) {
     events.push({
@@ -162,10 +176,10 @@ export function triggerHazard(
       x: ax,
       y: ay - 24,
       text: `-${hazard.scorePenalty}`,
-      color: "#ff5d47",
+      color: "#c4382f",
     });
   }
-  const msg = `${hazard.name}！${station.onFire ? "快拿灭火器扑救！" : hazard.description}`;
+  const msg = `${hazard.name}！${station.onFire ? "快取 CO₂ 灭火器扑救！" : hazard.description}`;
   world.message = { text: msg, tone: "danger", until: world.elapsed + 2.8 };
   events.push({ type: "message", text: msg, tone: "danger", duration: 2.8 });
 }
@@ -198,15 +212,17 @@ export function clearNearbySpills(
   player: PlayerState,
   events: SimEvent[],
 ): boolean {
-  const before = world.spills.length;
+  const cleaned = world.spills.filter((spill) => distance(player, spill) <= spill.radius + 0.75);
+  if (cleaned.length === 0) return false;
   world.spills = world.spills.filter((spill) => distance(player, spill) > spill.radius + 0.75);
-  if (world.spills.length < before) {
-    world.hazardsCleared += before - world.spills.length;
-    events.push({ type: "sound", sfx: "extinguish" });
-    const msg = "地面泼洒已清理干净！";
-    world.message = { text: msg, tone: "good", until: world.elapsed + 1.4 };
-    events.push({ type: "message", text: msg, tone: "good", duration: 1.4 });
-    return true;
-  }
-  return false;
+  world.hazardsCleared += cleaned.length;
+  player.bump = 0.24;
+  player.reach = world.elapsed + 0.28;
+  const primary = cleaned[0]!;
+  events.push({ type: "spillCleared", x: primary.x, y: primary.y, playerId: player.id });
+  events.push({ type: "sound", sfx: "put" });
+  const msg = "已用吸附棉吸净地面残液！";
+  world.message = { text: msg, tone: "good", until: world.elapsed + 1.5 };
+  events.push({ type: "message", text: msg, tone: "good", duration: 1.5 });
+  return true;
 }

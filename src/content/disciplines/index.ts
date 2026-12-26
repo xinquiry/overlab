@@ -1,12 +1,8 @@
 import type { DisciplineDefinition } from "../../engine/types.ts";
-import { CHEMISTRY_DISCIPLINE } from "./chemistry.ts";
-import { PHYSICS } from "./physics.ts";
-import { BIOLOGY } from "./biology.ts";
+import { ORGANIC_DISCIPLINE } from "./organic.ts";
 
 export const DISCIPLINES: Record<string, DisciplineDefinition> = {
-  chemistry: CHEMISTRY_DISCIPLINE,
-  physics: PHYSICS,
-  biology: BIOLOGY,
+  organic: ORGANIC_DISCIPLINE,
 };
 
 export function getDiscipline(id: string): DisciplineDefinition | undefined {

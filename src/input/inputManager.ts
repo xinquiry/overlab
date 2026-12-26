@@ -5,8 +5,10 @@ interface EdgeState {
   interactPressed: boolean;
   interactReleased: boolean;
   dashPressed: boolean;
+  throwPressed: boolean;
   prevPadInteract: boolean;
   prevPadDash: boolean;
+  prevPadThrow: boolean;
   prevPadSwitch: boolean;
 }
 
@@ -15,18 +17,19 @@ function createEdgeState(): EdgeState {
     interactPressed: false,
     interactReleased: false,
     dashPressed: false,
+    throwPressed: false,
     prevPadInteract: false,
     prevPadDash: false,
+    prevPadThrow: false,
     prevPadSwitch: false,
   };
 }
 
 export interface InputCallbacks {
-  flight?: boolean;
-  onChart?: () => void;
   onEscape?: () => void;
   onHelp?: () => void;
   onSwitchPlayer?: () => void;
+  onToggleCamera?: () => void;
   /** Returns true if the key transitioned the scene from ready -> running and should consume the action press. */
   onAnyStartKey?: () => boolean | void;
 }
@@ -46,6 +49,9 @@ const HANDLED_KEYS = new Set([
   "Tab",
   "KeyQ",
   "KeyE",
+  "KeyF",
+  "KeyJ",
+  "Period",
   "Slash",
 ]);
 
@@ -110,6 +116,7 @@ export class InputManager {
       this.edges[id].interactPressed = false;
       this.edges[id].interactReleased = false;
       this.edges[id].dashPressed = false;
+      this.edges[id].throwPressed = false;
     }
   }
 
@@ -130,7 +137,6 @@ export class InputManager {
     if (!this.enabled) return;
 
     const isCoopEnter = this.controlMode === "coop-local" && code === "Enter";
-    if (this.callbacks.flight && code === "Tab") return;
     if (HANDLED_KEYS.has(code) || isCoopEnter) {
       e.preventDefault();
     }
@@ -140,12 +146,12 @@ export class InputManager {
     if (code === "Enter" && !isCoopEnter && document.activeElement?.tagName === "BUTTON") {
       return;
     }
-    if (code === "KeyM" && this.callbacks.flight) {
-      this.callbacks.onChart?.();
-      return;
-    }
     if (code === "KeyH") {
       this.callbacks.onHelp?.();
+      return;
+    }
+    if (code === "KeyV") {
+      this.callbacks.onToggleCamera?.();
       return;
     }
 
@@ -176,13 +182,15 @@ export class InputManager {
     if (this.controlMode === "coop-local") {
       if (code === "Space" || code === "KeyE") this.edges.p1.interactPressed = true;
       if (code === "ShiftLeft") this.edges.p1.dashPressed = true;
+      if (code === "KeyF" || code === "KeyJ") this.edges.p1.throwPressed = true;
       if (code === "Enter" || code === "Slash") this.edges.p2.interactPressed = true;
       if (code === "ShiftRight") this.edges.p2.dashPressed = true;
+      if (code === "Period") this.edges.p2.throwPressed = true;
     } else {
       const target = this.resolveSoloTarget();
-      if (code === "Space" || (code === "KeyE" && !this.callbacks.flight))
-        this.edges[target].interactPressed = true;
+      if (code === "Space" || code === "KeyE") this.edges[target].interactPressed = true;
       if (code === "ShiftLeft" || code === "ShiftRight") this.edges[target].dashPressed = true;
+      if (code === "KeyF" || code === "KeyJ") this.edges[target].throwPressed = true;
     }
   }
 
@@ -226,24 +234,17 @@ export class InputManager {
     edge.prevPadSwitch = switchNow;
 
     const interactNow = Boolean(pad.buttons[0]?.pressed);
-    const dashNow = Boolean(
-      pad.buttons[1]?.pressed || pad.buttons[2]?.pressed || pad.buttons[5]?.pressed,
-    );
+    const dashNow = Boolean(pad.buttons[1]?.pressed || pad.buttons[5]?.pressed);
+    const throwNow = Boolean(pad.buttons[2]?.pressed);
     if (interactNow && !edge.prevPadInteract) edge.interactPressed = true;
     if (!interactNow && edge.prevPadInteract) edge.interactReleased = true;
     if (dashNow && !edge.prevPadDash) edge.dashPressed = true;
+    if (throwNow && !edge.prevPadThrow) edge.throwPressed = true;
     edge.prevPadInteract = interactNow;
     edge.prevPadDash = dashNow;
+    edge.prevPadThrow = throwNow;
 
     return { mx, my, held: interactNow };
-  }
-
-  flightLift(): number {
-    const buttons = navigator.getGamepads?.()[0]?.buttons;
-    return (
-      Number(this.keys.has("KeyQ") || !!buttons?.[3]?.pressed) -
-      Number(this.keys.has("KeyE") || !!buttons?.[4]?.pressed)
-    );
   }
 
   sample(): Record<PlayerId, PlayerInputFrame> {
@@ -268,6 +269,7 @@ export class InputManager {
         interactHeld: this.keys.has("Space") || this.keys.has("KeyE") || pad1.held,
         interactReleased: this.edges.p1.interactReleased,
         dashPressed: this.edges.p1.dashPressed,
+        throwPressed: this.edges.p1.throwPressed,
       };
       out.p2 = {
         moveX: arrowX || pad2.mx,
@@ -276,6 +278,7 @@ export class InputManager {
         interactHeld: this.keys.has("Enter") || this.keys.has("Slash") || pad2.held,
         interactReleased: this.edges.p2.interactReleased,
         dashPressed: this.edges.p2.dashPressed,
+        throwPressed: this.edges.p2.throwPressed,
       };
     } else {
       const target = this.resolveSoloTarget();
@@ -288,6 +291,7 @@ export class InputManager {
         interactHeld: this.keys.has("Space") || this.keys.has("KeyE") || pad.held,
         interactReleased: this.edges[activeTarget].interactReleased,
         dashPressed: this.edges[activeTarget].dashPressed,
+        throwPressed: this.edges[activeTarget].throwPressed,
       };
     }
 

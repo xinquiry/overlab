@@ -1,92 +1,50 @@
-# 胡闹实验室（Overlab）玩法与内容设计
+# Overlab（胡闹实验室）— Gameplay & 3D Architecture Design
 
-> 当前有化学三关、物理三关和生物两关，共 24 颗星。每关限时 180 秒，可获得 0 至 3 颗星。所有关卡均通过同一套可达性、配方可解性与机器人通关校验。
+## Vision
 
----
+**Overlab** is an immediately playable, public-facing 3D cooperative laboratory game showcasing real architectural scientific instruments (powered by **LabReplica / ScienceOL**) in an Overcooked-style high-energy workflow.
 
-## 一、核心循环与操作模式
+- **Direct-Entry 3D Showcase**: Opens directly into a live, native-Retina 3D modern daylight laboratory with 360° drag-to-orbit inspection and instant launch (`Space`).
+- **Four Signature Laboratory Bays** (Stage 01 live as complete vertical slice; Bays 02–04 planned):
+  - **Bay 01 (`organic-01`) — 有机合成舱** (_Live_): Liquid-liquid extraction, heated magnetic esterification, vacuum rotary evaporation, photoredox catalysis, 6-axis robotic delivery arm, and full chemical safety loop.
+  - **Bay 02 (`inorganic-02`) — 无机极温室** (_Planned_): Sintering furnace, liquid-nitrogen dewar cooling, glovebox transfer.
+  - **Bay 03 (`bio-03`) — 生物荧光间** (_Planned_): Automated pipetting deck, motorized qPCR drawer, cleanroom air-shower relay.
+  - **Bay 04 (`robot-04`) — 智控机械臂舱** (_Planned_): Multi-arm collaboration, benchtop NMR, power-overload recovery.
 
-### 1. 基础循环（已落地）
+## Core Loop & Controls
 
-- **接单 → 取料 → 仪器加工（自动推进 + 可选手动 QTE 加速）→ 交付得分 → 连单加成 → 最后 60 秒“下课挑战”**。
-- **双轨体验**：轻度玩家可投料后走开备料（自动完成）；硬核玩家可在机器旁通过压滤指针 / 连点搅拌 / 按住控温瞬间加速，冲刺三星。
+- **Modes**: Solo (`solo`), Solo-Dual (`solo-dual`, `Tab`/`Q` switch), Local 2P Co-op (`coop-local`, P1 `WASD + Space + F`, P2 `Arrows + Enter + .`) + Gamepad support.
+- **Cameras**: Seamless `V` toggle between **Third-Person Follow Cam** (default for solo / solo-dual) and **Free-3D Orbit Cam** (default for 2P co-op), with drag-to-orbit, scroll-to-zoom, camera-relative movement, and 3D raycast click/right-click.
+- **Precision Throwing**: Press `F` / right-click to toss glassware across benches — precision load into processors (`+10`), robot-belt slam-dunk delivery (`+15`), teammate catch, or floor glass shatter.
 
-### 2. 本地多人与操控模式（已落地）
+## Bay 01: Organic Synthesis (`organic-01`)
 
-在群岛科研基地右上角可随时切换三种模式，支持键鼠与手柄（Gamepad API）：
+### Reagents & Products
 
-- **单人模式**：`WASD / 方向键` 移动，`空格 / E` 互动，`Shift` 冲刺，支持鼠标点击工位自动寻路。
-- **单人双控**：场上同时出现 P1 与 P2，按 `Tab / Q` 瞬切控制权，适合分工隔离地形。
-- **本地双人同屏**：P1（`WASD + 空格/E + 左Shift`）与 P2（`方向键 + 回车/斜杠 + 右Shift`），插两个手柄即插即玩。
+| Item                     | Role                                                            | Chemical Color              |
+| ------------------------ | --------------------------------------------------------------- | --------------------------- |
+| 粗合成液 (`crude`)       | Source — crude acid/organic mixture                             | Deep Ocean Teal (`#247a8c`) |
+| 光敏催化剂 (`catalyst`)  | Source — organometallic photocatalyst                           | Vivid Violet (`#7b46c4`)    |
+| 无水醇液 (`amber`)       | Source — volatile anhydrous alcohol (flammable, water-miscible) | Honey Amber (`#d98218`)     |
+| 高纯萃取液 (`extract`)   | `crude → extractor` (+75)                                       | Emerald Teal (`#19a88e`)    |
+| 琥珀酯 (`ester`)         | `crude + amber → stirrer` (+115, volatile)                      | Liquid Gold (`#e59a1a`)     |
+| 旋蒸结晶 (`crystal`)     | `extract → rotavap` (+135, volatile, solid)                     | Icy Quartz (`#dff4ff`)      |
+| 光催化产物 (`photoglow`) | `extract + catalyst → photoreactor` (+150)                      | Luminous Indigo (`#7e4ce8`) |
 
----
+### Scientifically Grounded Lab Safety & Hazards
 
-## 二、群岛科研任务选关（已落地）
+- **Flammable Alcohol Ignition**: Loading volatile `无水醇液` into the heated `rotavap` or high-intensity `photoreactor` triggers flash explosion, fire, and an amber spill.
+- **Catalytic Decomposition & Crude Bumping**: Incompatible `光敏催化剂`, unwashed `粗合成液`, or water-miscible alcohol in `extractor` causes color-matched exothermic foaming & floor spills.
+- **Vacuum Rotary Evaporation Bumping**: Over-ramping vacuum/bath temperature in `rotavap`'s hold QTE causes realistic bumping (spilling the emerald feed liquid); leaving finished `旋蒸结晶` or heated `琥珀酯` unattended on heat causes dry-overheat ignition.
+- **Benign Mismatches**: Already-loaded valid inputs or inert finished products are safely rejected with informative tips rather than exploding nonsensically.
+- **Correct Emergency Protocol**: Put out fires strictly with the **CO₂ Fire Extinguisher** (`灭火器柜`); blot liquid floor spills **empty-handed with absorbent pads** (spraying solvent puddles with high-pressure CO₂ is rejected with a safety warning).
 
-驾驶 OL–07 科研飞机选择实验任务。首次进入时，飞机位于白礁分析站 31 号跑道的进近点。重新加载游戏时，起点跟随上次结算的关卡。
+## Characters (Industrial Cleanroom Specialists)
 
-- **阅读任务简报**　靠近科研站时，左下角显示实验目标、时限、一星分数、个人最高分和跑道编号。点击「接受任务并降落」或按空格、手柄 A 键启动自动降落。
-- **选择目的地**　点击三维场景中的标记、圆形航图上的编号或底部任务栏，飞机自动前往对应跑道。航图上方为北，白色箭头表示飞机朝向，虚线表示航线。按 M 或点击航图可放大，再按 M 或 Esc 收起。展开航图时暂停飞行。
-- **降落和起飞**　飞机依次对准跑道、下降、接地并减速。起降期间按 Esc 暂停或继续。停稳后点击「开始任务」或按空格进入已解锁的实验。从实验返回后飞机留在本站，可以重试、按 W 起飞或选择其他目的地。未解锁的岛可以降落参观。未启用 WebGL 2 时可直接使用底部任务栏选关。
-- **自由飞行**　W / S 调速，A / D 转向，Q 爬升，E 下降，Shift 短暂加速。松开后保持巡航。也可用方向键或手柄左摇杆控制航速和方向。拖动画面环视，Esc 停留并将镜头转回机尾。到达进近点前，手动操纵可接管导航。
-- **穿环挑战**　飞行时可在海拔 105 米附近寻找三枚金色圆环，仪表显示本次探索的穿环数。穿环不影响关卡解锁。
-- **关卡进度**　`1-1 午后实验课` 默认开放，其余七关按下表的累计星数解锁。重复游玩取各关最高星级。调试参数 `?unlockAll=1` 可跳过已实装关卡的星级要求。
-- **快捷入口**　右下角可换装、查看配方和事故图鉴、导入或导出存档。右上角显示总星数、操作模式和声音开关。
+Four cleanroom specialist trim groups (`cat` 琥珀组, `calico` 翡翠组, `berry` 钴蓝组, `plum` 紫晶组) featuring matte ceramic cleanroom helmets, smoked curved panoramic visors, tailored architectural lab coats, and articulated nitrile gloves.
 
-### 新增任务岛
+## Verification
 
-1. 在 `src/content/levels/` 定义并注册关卡，提供稳定的 ID、名称、星级要求、时限和得分目标。
-2. 在 `src/content/overworld.ts` 的 `OVERWORLD_NODES` 中调用 `mission(level, location)`。设置站名 `site`、任务简报 `subtitle`、地标 `station`、位置 `x / y`（向东、向南为正，单位米）和进近航向 `runwayHeading`（正北为 0°，顺时针）。现有地标可选圆顶、工业站、天线或温室。已预留的站点可直接换成任务配置。
-3. 三维地形、跑道、航图和任务栏读取同一份数据。跑道参数与坐标转换在 `src/engine/runway.ts`。与站点重叠的装饰岛会自动避让。为便于选取，保持站点中心间距大于 280 米，并让进近点与离场点都在半径 870 米的飞行区内。
-4. 运行 `vp test`，检查任务与关卡的对应关系、所有站点间的起降和低帧率下的跑道对齐。最后在浏览器里检查航图标签、进近净空和降落视角。
-
-## 三、任务与实验室
-
-| 关卡             | 科研站       | 解锁星数 | 一星 / 二星 / 三星 | 玩法                                                                                                   |
-| ---------------- | ------------ | -------: | ------------------ | ------------------------------------------------------------------------------------------------------ |
-| 1-1 午后实验课   | 白礁分析站   |        0 | 240 / 540 / 900    | 过滤、混合和蒸发。设备自动加工，手动加速可提高连单数。                                                 |
-| 1-2 安全规范演练 | 北湾安全中心 |        1 | 260 / 560 / 920    | 错配、过热和干烧都会起火。结晶完成后 12 秒内取走，最后 5 秒显示红色警告。                              |
-| 1-3 酸碱隔离室   | 西汐隔离站   |        2 | 300 / 640 / 1000   | 游戏中的稀释仪先收纯水再收酸液，反序会喷溅并留下减速区。缓冲液可交付或与晶种加工成发光结晶。           |
-| 2-1 电磁实验室   | 东岬观测站   |        3 | 320 / 680 / 1020   | 电芯充能、线圈磁化、透镜校准。第三台仪器同时启动会跳闸，右下角合闸后保留原有进度，最后启动的设备排队。 |
-| 2-2 磁轨传输带   | 南湾磁轨站   |        4 | 300 / 650 / 990    | 左端投基板，三秒后右端取模块。八秒未取会自动回收。模块可直接提交或加铜线制成组合电路。                 |
-| 2-3 离心稳态舱   | 东礁离心站   |        5 | 350 / 750 / 1150   | 样品管与配平管各放一支，五秒后取分离液。可直接交付，或用光谱仪加工六秒获得光谱样本。                   |
-| 3-1 恒温培养室   | 南屿生态站   |        5 | 340 / 690 / 1040   | 星光花出箱后十秒内交付，冰箱暂停计时。月叶切片可以直接交付或与彩露合成彩色玻片。                       |
-| 3-2 无菌洁净间   | 霜湾净化站   |        7 | 360 / 720 / 1080   | 中央风淋门每次通行需 0.8 秒。取花后十秒内交付，携带彩露时避免冲刺。                                    |
-
-1-3 的玻璃隔断下方留出通道，单人可绕行。双人或单人双控时，一人留在左侧制备缓冲液，另一人在右侧放入晶种、接样和提交。传递窗能暂存一件物品，手中有物品时可交换。
-
-2-3 和 3-1 同在 5 星时解锁，旧存档可继续进入恒温培养室。离心机可从两侧投料，放入第一支后可离开取另一支，顺序不限。只有一支时再次空手互动会触发失衡，清空离心机、扣 20 分并震退附近研究员，眩晕 1.2 秒。光谱仪可在指针进入绿区时点击加速。
-
-3-2 穿过风淋门时会短暂停留，点击工位的路线会在风淋结束后继续。手持彩露冲刺会打翻彩露，地面湿滑 18 秒，手动移动时松开方向键仍会短暂滑行。自己或队友可拿灭火器，再点彩露工位自动前往泼洒处清理。
-
-## 四、任务与特殊事件设计（可选增强）
-
-除了常规倒计时订单，还可以按关卡节奏加入以下趣味任务（每关最多叠加 1 种，避免信息过载）：
-
-1. **下课挑战（已落地）**：最后 60 秒触发夕阳氛围，全品类各交 1 单额外加 150~180 分。
-2. **导师突击抽检（草案）**：开局第 90 秒刷出一张金色加急订单（高分但限时短），交付成功全队获得 10 秒移速加成。
-3. **零事故安全奖（草案）**：在启用危害的关卡中，如果整局未触发任何爆炸/火灾，结算额外 +100 安全规范分。
-
----
-
-## 五、实验室和研究员
-
-所有关卡默认使用固定俯视的三维实验室。关卡文件中的 `lab.positions` 按工位 ID 声明仪器在台面上的 X、Z 坐标，`obstacles` 决定中岛尺寸和通行范围。`docks` 和 `hitbox` 仍负责寻路和点击。新增工位时，需将三维设备放入对应的点击区域，`tests/levels/lab-3d.test.ts` 会检查投影。设备不支持 WebGL 2 时前两关使用插画，其余关卡使用程序绘制的平面布局，角色沿用精灵动画。
-
-四名研究员沿用原有角色 ID、能力和存档。更衣柜使用同一套三维模型生成头像。进入实验室后，头顶的 P1、P2 标记区分玩家，脚下箭头提示朝向。单人双控时，脚下的圆环标识正在控制的研究员。
-
-- **橘博士**戴橙色臂章，留棕色短发。
-- **薄荷助教**戴薄荷绿臂章，头发盘成高髻。
-- **蓝莓安全员**戴蓝色臂章，留深色短卷发。
-- **紫苏研究员**戴紫色臂章，扎低马尾。
-
-走路、冲刺、取放、控温和眩晕分别驱动肩、肘、髋、膝和头部动作。手持物跟随两手之间的握点。头顶的样品图标在背对镜头时也能看到。
-
----
-
-## 六、后续试玩
-
-- 记录新玩家首次独立交付用时，检查工位引导是否清楚。
-- 比较单人绕行和双人接力的得分，校准 1-3 的星级门槛。
-- 在双手柄和较低性能设备上复查切人、飞行与设备动画。
-- 四名研究员目前只有外观区别，是否增加轻量被动技能留待试玩后决定。
+- `vp check` (Oxfmt + Oxlint + TypeScript)
+- `vp test` (Vitest headless engine, hazard, save, and level-validation bot suite)
+- `vp build` (Rolldown production bundle)

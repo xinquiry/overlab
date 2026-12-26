@@ -1,15 +1,7 @@
 export type PlayerId = "p1" | "p2";
 export type ControlMode = "solo" | "solo-dual" | "coop-local";
-export type StationKind =
-  | "source"
-  | "processor"
-  | "deliver"
-  | "bin"
-  | "tray"
-  | "extinguisher"
-  | "breaker"
-  | "receiver";
-export type HazardKind = "explosion" | "fire" | "spill";
+export type StationKind = "source" | "processor" | "deliver" | "bin" | "tray" | "extinguisher";
+export type HazardKind = "explosion" | "fire" | "spill" | "foam";
 export type MessageTone = "" | "good" | "warn" | "danger";
 
 export interface Vec2 {
@@ -60,9 +52,8 @@ export interface ItemDefinition {
   id: string;
   name: string;
   icon: string;
-  freshSeconds?: number;
   pourColor?: string;
-  /** Optional contextual hint when brought to deliver while no matching order is active */
+  /** Optional contextual hint when brought to deliver or another station while no matching order is active */
   altDeliverHint?: string;
 }
 
@@ -94,7 +85,7 @@ export type HazardTrigger =
       stationType: string;
     }
   | {
-      kind: "burnout" | "unbalanced";
+      kind: "burnout";
       stationType: string;
     };
 
@@ -129,9 +120,9 @@ export interface LevelStationSpec {
   label: string;
   stationType?: string;
   providesItem?: string;
-  /** Screen-space [centerX, topY, width, height] in 1600x1000 stage coordinates */
+  /** Screen-space [centerX, topY, width, height] in 1600x1000 reference coordinates */
   hitbox: [number, number, number, number];
-  /** Screen-space [x, y] visual anchor for flights/particles */
+  /** Screen-space [x, y] visual anchor */
   anchor: [number, number];
   /** Floor-space interaction dock points */
   docks: [number, number][];
@@ -139,26 +130,17 @@ export interface LevelStationSpec {
   face?: number;
   sign?: string;
   tint?: string;
-  /** Optional custom proximity override for central island stations */
-  centralDockRangeX?: number;
 }
 
-export type LevelVisualTheme =
-  | {
-      kind: "illustrated";
-      roomArtKey: string;
-      skyColor: string;
-      islandHideY?: number;
-    }
-  | {
-      kind: "procedural";
-      skyColor: string;
-      floorPrimary: string;
-      floorSecondary: string;
-      wallColor: string;
-      benchColor: string;
-      accentColor: string;
-    };
+export interface LevelVisualTheme {
+  kind: "procedural";
+  skyColor: string;
+  floorPrimary: string;
+  floorSecondary: string;
+  wallColor: string;
+  benchColor: string;
+  accentColor: string;
+}
 
 export interface LevelDefinition {
   id: string;
@@ -169,8 +151,8 @@ export interface LevelDefinition {
   requiredStars: number;
   duration: number;
   goals: [number, number, number];
-  /** 3D floor plan and the x/z coordinates of its instruments. Theme remains the 2D fallback. */
-  lab?: { layout: "chemistry" | "workshop"; positions: Record<string, [number, number]> };
+  /** 3D floor plan and the x/z coordinates of its instruments. */
+  lab?: { layout: "scifi"; positions: Record<string, [number, number]> };
   theme: LevelVisualTheme;
   bounds: RoomBounds;
   obstacles: ObstacleRect[];
@@ -184,9 +166,9 @@ export interface LevelDefinition {
     products: string[];
   };
   hazardsEnabled: boolean;
-  /** If true, inserting mismatched reagents into an active/empty processor triggers a hazard */
+  /** If true, inserting incompatible reagents into an active/empty processor triggers a hazard */
   wrongInputTriggersHazard: boolean;
-  /** Seconds a volatile ready machine can sit before catching fire (0 = disabled) */
+  /** Seconds a volatile ready machine can sit on heat before catching fire (0 = disabled) */
   burnoutSeconds: number;
 }
 
@@ -196,23 +178,6 @@ export interface CharacterDefinition {
   roleTitle: string;
   bio: string;
   accentColor: string;
-  cssFilter: string;
-}
-
-export interface OverworldNode {
-  /** Runway approach heading in degrees clockwise from north. */
-  runwayHeading: number;
-  station: "dome" | "industrial" | "antenna" | "greenhouse";
-  site: string;
-  id: string;
-  kind: "level" | "locked-wing";
-  label: string;
-  subtitle: string;
-  x: number;
-  y: number;
-  levelId?: string;
-  disciplineId?: string;
-  requiredStars?: number;
 }
 
 export interface PlayerState {
@@ -228,11 +193,8 @@ export interface PlayerState {
   reach: number;
   showHandAt: number;
   stun: number;
-  shower?: number;
-  slip?: Vec2;
   dx: number;
   dy: number;
-  freshness?: number;
   hand: string;
   route: Vec2[];
   destination: string;
@@ -253,12 +215,9 @@ export interface StationState {
   taps: number;
   heat: number;
   flashUntil: number;
-  freshness?: number;
   stash: string;
   onFire: boolean;
   burnTimer: number;
-  pickupSeconds?: number;
-  queued?: boolean;
 }
 
 export interface FloorSpill {
@@ -284,6 +243,18 @@ export interface GuidanceState {
   iconKey: string;
 }
 
+export interface ThrownItemState {
+  id: number;
+  playerId: PlayerId;
+  item: string;
+  from: Vec2;
+  to: Vec2;
+  targetStationId?: string;
+  elapsed: number;
+  duration: number;
+  color: string;
+}
+
 export interface PlayerInputFrame {
   moveX: number;
   moveY: number;
@@ -291,6 +262,7 @@ export interface PlayerInputFrame {
   interactHeld: boolean;
   interactReleased: boolean;
   dashPressed: boolean;
+  throwPressed?: boolean;
 }
 
 export type SoundEffectId =
@@ -309,13 +281,15 @@ export type SoundEffectId =
   | "tick"
   | "end"
   | "begin"
-  | "drop"
   | "explosion"
   | "fire"
   | "extinguish"
-  | "stun"
   | "switch"
-  | "unlock";
+  | "throw"
+  | "shatter"
+  | "laser"
+  | "servo"
+  | "foam";
 
 export type SimEvent =
   | { type: "sound"; sfx: SoundEffectId }
@@ -334,10 +308,20 @@ export type SimEvent =
   | { type: "confetti" }
   | { type: "shake"; intensity: number; duration: number }
   | { type: "finaleStart" }
-  | { type: "hazardTriggered"; hazardId: string; stationId: string; kind: HazardKind }
+  | {
+      type: "hazardTriggered";
+      hazardId: string;
+      stationId: string;
+      kind: HazardKind;
+      color?: string;
+    }
   | { type: "hazardCleared"; stationId: string }
+  | { type: "spillCleared"; x: number; y: number; playerId: PlayerId }
   | { type: "starEarned"; stars: number }
-  | { type: "roundEnd"; score: number; stars: number };
+  | { type: "roundEnd"; score: number; stars: number }
+  | { type: "foamEruption"; x: number; y: number; color: string }
+  | { type: "robotDeliver"; item: string }
+  | { type: "throwLanded"; x: number; y: number; hit: boolean; color: string };
 
 export interface WorldState {
   levelId: string;
@@ -354,9 +338,10 @@ export interface WorldState {
   completed: number;
   missed: number;
   boosts: number;
-  breakerId?: string;
-  receiverId?: string;
-  powerTripped: boolean;
+  throwsLanded: number;
+  throwSeq: number;
+  thrownItems: ThrownItemState[];
+  robotDeliverUntil: number;
   hazardsTriggered: number;
   hazardsCleared: number;
   discoveredAccidents: string[];

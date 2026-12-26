@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="crudeLiq" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3c9aa8"/>
+      <stop offset="100%" stop-color="#1e5f6e"/>
+    </linearGradient>
+  </defs>
+  <path d="M25 10h14v8l11 26a8 8 0 0 1-7.4 11H21.4A8 8 0 0 1 14 44l11-26v-8z" fill="#eef5f7" stroke="#2d3c47" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M18.2 38.5h27.6l2.4 5.8a5.2 5.2 0 0 1-4.8 7.2H20.6a5.2 5.2 0 0 1-4.8-7.2l2.4-5.8z" fill="url(#crudeLiq)"/>
+  <ellipse cx="32" cy="38.5" rx="13.8" ry="2.2" fill="#63bcc7" opacity="0.75"/>
+  <rect x="23" y="8" width="18" height="3.6" rx="1.8" fill="#41525e"/>
+  <path d="M22 44l3-7" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.45"/>
+</svg>

@@ -9,8 +9,55 @@ export function group(parent: T.Object3D, x = 0, y = 0, z = 0) {
   return node;
 }
 
+// Reflect the room at grazing angles while keeping nested glassware and
+// transparent liquid visible without a downsampled transmission buffer.
+export function borosilicate(tint = "#d6f3fa", opacity = 0.085, roughness = 0.048) {
+  const mat = new T.MeshPhysicalMaterial({
+    color: tint,
+    roughness,
+    ior: 1.473,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.04,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    envMapIntensity: 1.85,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      `
+      float incidence = abs(dot(normal, normalize(vViewPosition)));
+      // A cool absorption band just inside the bright grazing reflection
+      // keeps the silhouette legible over both sunlit porcelain and epoxy.
+      float rim = pow(1.0 - saturate(incidence), 2.6);
+      float edge = 1.0 - smoothstep(0.025, 0.17, incidence);
+      float glint = max3(totalSpecular);
+      diffuseColor.a = min(0.98, diffuseColor.a + 0.93 * rim + 1.2 * glint);
+      outgoingLight = mix(outgoingLight, vec3(0.024,0.104,0.135) + totalSpecular,
+                          smoothstep(0.09,0.49,rim));
+      outgoingLight += edge * vec3(0.94,1.15,1.24);
+      #include <opaque_fragment>
+    `,
+    );
+  };
+  return mat;
+}
+
 // Keep the geometry and material cache local to the lifetime of a room or portrait.
 export class LabModels {
+  constructor(readonly mountProp?: (parent: T.Group, name: string) => void) {}
+
+  // Custom rig surfaces participate in the same room lifetime as the primitives.
+  surface(parent: T.Object3D, paint: string | T.Material, geometry: T.BufferGeometry) {
+    this.geometries.set("surface" + geometry.id, geometry);
+    return this.mesh(parent, geometry, paint, 0, 0, 0);
+  }
+  finish(name: string, options: T.MeshPhysicalMaterialParameters) {
+    if (!this.paints.has(name)) this.paints.set(name, new T.MeshPhysicalMaterial(options));
+    return this.paints.get(name) as T.MeshPhysicalMaterial;
+  }
+
   private geometries = new Map<string, T.BufferGeometry>();
   private paints = new Map<string, T.Material>();
   private solid = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 });
@@ -19,15 +66,166 @@ export class LabModels {
     metalness: 0.72,
     roughness: 0.25,
   });
-  readonly glass = new T.MeshStandardMaterial({
-    color: 0xb4eaff,
-    roughness: 0.12,
-    metalness: 0.15,
-    transparent: true,
-    opacity: 0.24,
-    depthWrite: false,
-    side: T.DoubleSide,
-  });
+  readonly glass = borosilicate();
+  readonly lip = borosilicate("#bfe4ec", 0.36, 0.055);
+
+  // Fired enamel follows the outer wall. Draw both scales and their fine
+  // keylines as a single mesh, including on the round-bottom vessels.
+  graduations(
+    parent: T.Object3D,
+    bottom: number,
+    top: number,
+    radius: (y: number) => number,
+    angle = 0,
+  ) {
+    const g = this.geo(
+      "ticks/" + [bottom, top, angle, radius(bottom), radius(top)].join("/"),
+      () => {
+        const n = 10;
+        const points: number[] = [],
+          colors: number[] = [];
+        const height = (top - bottom) / 68;
+        for (const side of [angle, angle + Math.PI]) {
+          for (let i = 0; i <= n; i++) {
+            const y = T.MathUtils.lerp(bottom, top, i / n);
+            const span = i % 5 === 0 ? 0.54 : i % 2 === 0 ? 0.34 : 0.21;
+            for (const ink of [false, true]) {
+              const h = height * (ink ? 0.58 : 1.04);
+              const width = span + (ink ? 0 : 0.018);
+              for (let j = 0; j < 6; j++) {
+                for (const k of [0, 1, 2, 2, 1, 3]) {
+                  const a = side - 0.24 + ((j + (k % 2)) * width) / 6;
+                  const v = y + (k < 2 ? -h : h);
+                  const r = radius(v) + height * (ink ? 0.52 : 0.36);
+                  points.push(Math.sin(a) * r, v, Math.cos(a) * r);
+                  if (ink) colors.push(0.94, 0.98, 1);
+                  else colors.push(0.045, 0.115, 0.14);
+                }
+              }
+            }
+          }
+        }
+        const geometry = new T.BufferGeometry();
+        geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+        geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+        return geometry;
+      },
+    );
+    if (!this.paints.has("scale"))
+      this.paints.set(
+        "scale",
+        new T.MeshBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          depthWrite: false,
+        }),
+      );
+    this.mesh(parent, g, this.paints.get("scale")!, 0, 0, 0).renderOrder = 3;
+  }
+
+  flask(parent: T.Group) {
+    this.mountProp?.(parent, "flask");
+    this.ring(parent, this.lip, 0, 0.1578, 0, 0.0145, 0.0015);
+    this.graduations(parent, 0.025, 0.079, (y) => Math.sqrt(0.052 ** 2 - (y - 0.052) ** 2), -0.29);
+  }
+
+  solution(color: string): T.MeshPhysicalMaterial {
+    const key = "solution" + color;
+    if (!this.paints.has(key)) {
+      this.paints.set(
+        key,
+        new T.MeshPhysicalMaterial({
+          color,
+          transparent: true,
+          opacity: 0.86,
+          roughness: 0.105,
+          emissive: color,
+          emissiveIntensity: 0.16,
+          ior: 1.337,
+          clearcoat: 0.8,
+          clearcoatRoughness: 0.052,
+          depthWrite: false,
+        }),
+      );
+    }
+    return this.paints.get(key) as T.MeshPhysicalMaterial;
+  }
+
+  lathe(
+    parent: T.Object3D,
+    paint: string | T.Material,
+    profile: [number, number][],
+    segments = 48,
+  ) {
+    return this.mesh(
+      parent,
+      this.geo(
+        "profile" + segments + "/" + profile.flat().join("/"),
+        () =>
+          new T.LatheGeometry(
+            profile.map(([r, y]) => new T.Vector2(r, y)),
+            segments,
+          ),
+      ),
+      paint,
+      0,
+      0,
+      0,
+    );
+  }
+
+  // Sample the vessel's inner wall at each height. The last rings form a
+  // concave meniscus, with optional depression from magnetic stirring.
+  fluid(parent: T.Object3D, color: string, radius: (y: number) => number) {
+    const n = 36,
+      rows = 21;
+    const g = new T.PlaneGeometry(1, 1, n, rows);
+    this.geometries.set("liquid" + g.id, g);
+    // A vessel may react independently of identical samples in a player's rack.
+    const material = this.solution(color).clone();
+    this.paints.set("fill" + g.id, material);
+    const mesh = this.mesh(parent, g, material, 0, 0, 0);
+    const secondary = new T.Color();
+    function tint(
+      from: T.ColorRepresentation,
+      to: T.ColorRepresentation = from,
+      progress = 0,
+      glow = 0.16,
+    ) {
+      material.color.set(from).lerp(secondary.set(to), progress);
+      material.emissive.copy(material.color);
+      material.emissiveIntensity = glow;
+    }
+    mesh.renderOrder = 1;
+    const pos = g.getAttribute("position");
+    let lastBottom = NaN,
+      lastTop = NaN,
+      lastVortex = NaN;
+    function fill(bottom: number, top: number, vortex = 0) {
+      mesh.visible = top > bottom + 0.0001;
+      if (!mesh.visible || (lastBottom === bottom && lastTop === top && lastVortex === vortex))
+        return;
+      lastBottom = bottom;
+      lastTop = top;
+      lastVortex = vortex;
+      for (let j = 0; j <= rows; j++) {
+        const u = Math.max(0, (j - 12) / (rows - 12));
+        const h = T.MathUtils.lerp(bottom, top, T.MathUtils.clamp((j - 1) / 11, 0, 1));
+        const r = j === 0 ? 0 : radius(h) * (1 - u);
+        const y =
+          h - (u > 0 ? Math.min(radius(top) * 0.042, (top - bottom) * 0.05) + vortex * u ** 4 : 0);
+        for (let i = 0; i <= n; i++) {
+          const angle = (-i / n) * Math.PI * 2;
+          pos.setXYZ(j * (n + 1) + i, Math.sin(angle) * r, y, Math.cos(angle) * r);
+        }
+      }
+      pos.needsUpdate = true;
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+    }
+    return { mesh, fill, tint };
+  }
+
   private shadowMap?: T.CanvasTexture;
   contact(parent: T.Object3D, x: number, z: number, w: number, d: number) {
     if (!this.shadowMap) {
@@ -55,8 +253,10 @@ export class LabModels {
       0.004,
       z,
     );
+    shade.renderOrder = 0;
     shade.rotation.x = -Math.PI / 2;
     shade.scale.set(w, d, 1);
+    return shade;
   }
   private geo(key: string, make: () => T.BufferGeometry) {
     if (!this.geometries.has(key)) this.geometries.set(key, make());
@@ -80,6 +280,7 @@ export class LabModels {
     const m = new T.Mesh(g, typeof c === "string" ? this.paints.get(c)! : c);
     m.position.set(x, y, z);
     m.castShadow = !m.material.transparent;
+    if (m.material.transparent) m.renderOrder = 2;
     m.receiveShadow = true;
     p.add(m);
     return m;
@@ -114,7 +315,7 @@ export class LabModels {
   ) {
     const m = this.mesh(
       p,
-      this.geo("sphere", () => new T.SphereGeometry(1, 16, 12)),
+      this.geo("sphere", () => new T.SphereGeometry(1, 24, 16)),
       c,
       x,
       y,
@@ -178,10 +379,21 @@ export class LabModels {
       const g: T.BufferGeometry = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
       g.applyMatrix4(new T.Matrix4().multiplyMatrices(inv, m.matrixWorld));
       let mat: T.Material = m.material;
-      if (mat instanceof T.MeshStandardMaterial && mat !== this.steel && !mat.map) {
+      if (
+        mat instanceof T.MeshStandardMaterial &&
+        mat !== this.steel &&
+        !mat.map &&
+        mat.metalness === 0 &&
+        mat.roughness === 0.56 &&
+        !mat.vertexColors
+      ) {
         const count = g.getAttribute("position").count;
         const color = new T.BufferAttribute(new Float32Array(count * 3), 3);
-        for (let i = 0; i < count; i++) color.setXYZ(i, mat.color.r, mat.color.g, mat.color.b);
+        const shade = g.getAttribute("color");
+        for (let i = 0; i < count; i++) {
+          const ao = shade?.getX(i) ?? 1;
+          color.setXYZ(i, mat.color.r * ao, mat.color.g * ao, mat.color.b * ao);
+        }
         g.setAttribute("color", color);
         mat = this.solid;
       }
@@ -191,6 +403,7 @@ export class LabModels {
     for (const m of remove) m.removeFromParent();
     for (const [mat, parts] of batches) {
       const g = mergeGeometries(parts);
+      for (const p of parts) p.dispose();
       this.geometries.set("merged" + g.id, g);
       this.mesh(node, g, mat, 0, 0, 0);
     }
@@ -198,148 +411,81 @@ export class LabModels {
   dispose() {
     this.shadowMap?.dispose();
     for (const g of this.geometries.values()) g.dispose();
-    for (const mat of [...this.paints.values(), this.solid, this.glass, this.steel]) mat.dispose();
+    for (const mat of [...this.paints.values(), this.solid, this.glass, this.lip, this.steel])
+      mat.dispose();
   }
 }
 
-export const spectralColors = ["#9869ff", "#46c8ff", "#4df29d", "#ffcf45", "#ff5763"];
-
 export const liquids: Record<string, string> = {
-  water: "#54caff",
-  acid: "#ff932c",
-  seed: "#93bcff",
-  buffer: "#1cc6b1",
-  glow: "#bd81ff",
-  cell: "#687f9c",
-  battery: "#2dd399",
-  wire: "#de7f36",
-  coil: "#f89641",
-  lens: "#70c3fa",
-  prism: "#7793fd",
-  sample: "#ff913e",
-  balance: "#1fc6ed",
-  fraction: "#f9c946",
-  spectrum: "#ab76f8",
-  board: "#299c68",
-  module: "#289494",
-  circuit: "#216d75",
-  bud: "#80bc56",
-  leaf: "#2aaf6f",
-  drop: "#e9588a",
-  bloom: "#ffbc31",
-  slide: "#3ccab2",
-  stain: "#de588e",
-  mud: "#a25121",
-  clear: "#00bdfa",
-  purple: "#8f25d9",
-  rose: "#fa3075",
-  salt: "#ffffff",
-  lemon: "#ffbd02",
+  crude: "#247a8c",
+  catalyst: "#7b46c4",
+  amber: "#d98218",
+  extract: "#19a88e",
+  photoglow: "#7e4ce8",
+  crystal: "#dff4ff",
+  ester: "#e59a1a",
 };
+
+export const organicSamples = [
+  "crude",
+  "catalyst",
+  "amber",
+  "extract",
+  "photoglow",
+  "crystal",
+  "ester",
+  "dispatchCrystal",
+  "extinguisher",
+];
+
+export function sampleRack(m: LabModels, parent: T.Object3D, items = organicSamples) {
+  const rack = new Map<string, T.Group>();
+  for (const key of items) {
+    const sample = makeSample(m, parent, key);
+    sample.name = key;
+    sample.visible = false;
+    rack.set(key, sample);
+  }
+  return rack;
+}
+
+// Flask pole to mouth is 159 mm in the upright LabReplica export.
+export const flaskScale = 0.455 / 0.159;
+export const bulbHeight = flaskScale * 0.052;
+export const hornTip = new T.Vector3(-0.11, 0.545, 0.379);
 
 export function makeSample(m: LabModels, p: T.Object3D, id: string) {
   const sample = group(p);
-  const color = liquids[id] ?? "#adc5d1";
-  if (["sample", "balance", "fraction"].includes(id)) {
-    m.tube(sample, m.glass, 0, 0.247, 0, 0.117, 0.375);
-    m.tube(sample, color, 0, 0.195, 0, 0.106, 0.257);
-    m.oval(sample, color, 0, 0.083, 0, 0.106, 0.08, 0.106);
-    m.tube(sample, "#effaff", 0, 0.421, 0, 0.121, 0.043);
-    m.tube(sample, color, 0, 0.476, 0, 0.133, 0.079);
-    for (let i = 0; i < 3; i++)
-      m.box(sample, "#ffffff", 0, 0.163 + i * 0.056, 0.108, i === 1 ? 0.046 : 0.096, 0.013, 0.012);
-  } else if (id === "spectrum") {
-    m.box(sample, "#263351", 0, 0.155, 0, 0.438, 0.296, 0.074, 0.018);
-    for (const [i, c] of spectralColors.entries())
-      m.box(sample, c, (i - 2) * 0.073, 0.159, 0, 0.052, 0.209, 0.079);
-  } else if (["cell", "battery"].includes(id)) {
-    m.tube(sample, color, 0, 0.2, 0, 0.146, 0.38);
-    m.tube(sample, m.steel, 0, 0.4, 0, 0.144, 0.032);
-    m.tube(sample, "#273041", 0, 0.437, 0, 0.068, 0.052);
-    for (const angle of [0, Math.PI / 2])
-      m.box(sample, "#ffffff", 0, 0.223, 0.145, 0.139, 0.032, 0.011).rotation.z = angle;
-  } else if (["wire", "coil"].includes(id)) {
-    m.tube(sample, "#253d4d", 0, 0.167, 0, 0.119, 0.334);
-    for (const y of [0.034, 0.304]) m.tube(sample, m.steel, 0, y, 0, 0.18, 0.047);
-    for (let j = 0; j < 6; j++) m.ring(sample, color, 0, 0.074 + j * 0.038, 0, 0.131, 0.021);
-  } else if (id === "slide" || id === "stain") {
-    m.box(sample, "#c8f1fa", 0, 0.058, 0, 0.461, 0.053, 0.257, 0.018);
-    m.box(sample, color, -0.18, 0.087, 0, 0.083, 0.018, 0.235);
-    m.oval(sample, color, 0.035, 0.092, 0, 0.102, 0.021, 0.084);
-    m.box(sample, m.glass, 0.035, 0.112, 0, 0.225, 0.016, 0.19);
-  } else if (["board", "module", "circuit"].includes(id)) {
-    m.box(sample, color, 0, 0.117, 0, 0.363, 0.173, 0.29, 0.024);
-    m.box(sample, "#1e3541", 0, 0.217, 0, 0.139, 0.042, 0.127, 0.015);
-    for (const s of [-1, 1])
-      for (let j = -1; j <= 1; j++)
-        m.box(sample, "#f2cc65", s * 0.114, 0.208, j * 0.073, 0.07, 0.014, 0.026);
-  } else if (id === "leaf") {
-    m.tube(sample, "#387589", 0, 0.06, 0, 0.112, 0.12, 0.139);
-    m.ring(sample, "#90dfdc", 0, 0.116, 0, 0.137, 0.012);
-    for (let j = 0; j < 3; j++) {
-      const blade = group(sample, 0, 0.115, 0);
-      blade.rotation.y = j * 2.094;
-      blade.rotation.x = j === 0 ? 0.36 : 0.81;
-      m.oval(blade, j === 0 ? "#66d1bd" : "#1d9b85", 0, 0.151, 0, 0.093, 0.179, 0.038);
-      m.oval(blade, "#b8f8be", 0, 0.148, 0.034, 0.009, 0.136, 0.008);
+  const color = liquids[id === "dispatchCrystal" ? "crystal" : id] ?? "#adc5d1";
+  if (id === "crystal") {
+    const dish = group(sample);
+    dish.scale.setScalar(4.25);
+    m.mountProp?.(dish, "petri");
+    m.ring(dish, m.lip, 0, 0.0137, 0, 0.0442, 0.00072);
+    m.ring(dish, m.lip, 0, 0.0014, 0, 0.044, 0.00068);
+    m.mountProp?.(group(sample, 0, 0.006, 0), "quartz");
+  } else if (id === "extinguisher" && m.mountProp) {
+    m.mountProp(sample, id);
+  } else if (organicSamples.includes(id) && id !== "extinguisher") {
+    const vessel = group(sample);
+    vessel.scale.setScalar(flaskScale);
+    m.flask(vessel);
+    if (id === "dispatchCrystal") {
+      const cargo = group(sample, 0, 0.048, 0);
+      cargo.scale.setScalar(0.67);
+      m.mountProp?.(cargo, "quartz");
+    } else {
+      const fluid = m.fluid(sample, color, (y) => Math.sqrt(Math.max(0, 0.142 ** 2 - y * y)));
+      fluid.mesh.position.y = bulbHeight;
+      fluid.fill(-0.142, 0.041);
+      sample.userData.solution = fluid;
     }
-  } else if (id === "bud" || id === "bloom") {
-    m.tube(sample, "#bb7048", 0, 0.087, 0, 0.105, 0.168, 0.149);
-    m.tube(sample, "#438746", 0, 0.227, 0, 0.018, 0.158);
-    for (let j = 0; j < 6; j++) {
-      const branch = group(sample, 0, 0.189 + j * 0.019, 0);
-      branch.rotation.y = j * 2.4;
-      m.oval(
-        branch,
-        j % 2 ? "#559646" : "#8aba34",
-        0,
-        0.051,
-        0.077,
-        0.047,
-        0.023,
-        0.116,
-      ).rotation.x = -0.64;
-    }
-    if (id === "bud") {
-      m.tube(sample, "#438746", 0, 0.344, 0, 0.017, 0.104);
-      m.oval(sample, "#ffae35", 0, 0.407, 0, 0.066, 0.091, 0.066);
-      m.oval(sample, "#fff18d", 0, 0.465, 0, 0.041);
-    } else
-      for (let j = 0; j < 6; j++)
-        m.oval(
-          sample,
-          color,
-          0.085 * Math.cos((j * Math.PI) / 3),
-          0.411,
-          0.085 * Math.sin((j * Math.PI) / 3),
-          0.061,
-        );
-  } else if (id === "seed" || id === "glow" || id === "prism") {
-    for (let i = -1; i <= 1; i++)
-      m.tube(sample, color, i * 0.087, 0.162, 0, 0.086, i ? 0.247 : 0.392, 0.01).rotation.z =
-        -0.37 * i;
-  } else if (id === "lens") {
-    m.oval(sample, color, 0, 0.135, 0, 0.201, 0.103, 0.201);
-    m.ring(sample, m.steel, 0, 0.135, 0, 0.198, 0.018);
-  } else if (id === "extinguisher") {
-    m.tube(sample, "#c51d13", 0, 0.24, 0, 0.15, 0.46);
-    m.oval(sample, "#e32614", 0, 0.46, 0, 0.15, 0.09, 0.15);
-    m.tube(sample, "#faf5e4", 0, 0.26, 0, 0.152, 0.18);
-    m.tube(sample, "#202735", 0, 0.548, 0, 0.06, 0.12);
-    m.box(sample, "#252731", 0.05, 0.62, 0, 0.28, 0.04, 0.06, 0.01);
-    m.box(sample, m.steel, 0.07, 0.58, 0, 0.22, 0.028, 0.05).rotation.z = -0.18;
-    m.tube(sample, "#222933", -0.164, 0.46, 0, 0.052, 0.25, 0.024).rotation.z = -0.32;
-  } else if (id === "lemon") {
-    m.oval(sample, liquids.lemon!, 0, 0.13, 0, 0.19, 0.14, 0.135);
-    m.oval(sample, "#518636", 0.11, 0.26, 0, 0.108, 0.024, 0.054).rotation.z = 0.48;
   } else {
     m.tube(sample, m.glass, 0, 0.21, 0, 0.162, 0.42);
-    m.tube(sample, liquids[id] ?? "#ccc", 0, 0.147, 0, 0.15, 0.27);
+    m.tube(sample, color, 0, 0.147, 0, 0.15, 0.27);
     m.ring(sample, "#ebfaff", 0, 0.419, 0, 0.163, 0.012);
     m.ring(sample, m.steel, 0, 0.02, 0, 0.155, 0.01);
-    for (let i = 0; i < 4; i++)
-      m.box(sample, "#ffffff", 0.04, 0.13 + 0.056 * i, 0.151, 0.075, 0.009, 0.01);
   }
-  m.bake(sample);
+  if (!m.mountProp) m.bake(sample);
   return sample;
 }

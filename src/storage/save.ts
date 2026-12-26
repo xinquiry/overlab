@@ -1,7 +1,6 @@
 import type { ControlMode, PlayerId } from "../engine/types.ts";
 
 export const SAVE_STORAGE_KEY = "overlab-save-v1";
-const LEGACY_HIGH_SCORE_KEY = "cloudcat-v1";
 
 export interface LevelProgress {
   bestScore: number;
@@ -33,7 +32,7 @@ export function createDefaultSave(): SaveDataV1 {
     characters: { p1: "cat", p2: "calico" },
     levels: {},
     discoveredAccidents: [],
-    lastLevelId: "chem-1-1",
+    lastLevelId: "organic-01",
   };
 }
 
@@ -90,17 +89,7 @@ export function loadSave(storage: StorageLike | null = defaultStorage()): SaveDa
   if (!storage) return createDefaultSave();
   try {
     const text = storage.getItem(SAVE_STORAGE_KEY);
-    if (text) {
-      return migrateSaveData(JSON.parse(text));
-    }
-    // Migrate legacy single-file high score if present.
-    const legacy = Number(storage.getItem(LEGACY_HIGH_SCORE_KEY)) || 0;
-    const fresh = createDefaultSave();
-    if (legacy > 0) {
-      const stars = legacy >= 900 ? 3 : legacy >= 540 ? 2 : legacy >= 240 ? 1 : 0;
-      fresh.levels["chem-1-1"] = { bestScore: legacy, stars, bestStreak: 0, plays: 1 };
-    }
-    return fresh;
+    return text ? migrateSaveData(JSON.parse(text)) : createDefaultSave();
   } catch {
     return createDefaultSave();
   }
@@ -174,14 +163,5 @@ export function importSaveCode(code: string): SaveDataV1 | null {
     return migrateSaveData(JSON.parse(json));
   } catch {
     return null;
-  }
-}
-
-export function isUnlockAllEnabled(): boolean {
-  try {
-    if (typeof location === "undefined") return false;
-    return new URLSearchParams(location.search).get("unlockAll") === "1";
-  } catch {
-    return false;
   }
 }
