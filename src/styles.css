@@ -848,6 +848,11 @@ kbd {
     var(--sf-inset);
 }
 
+#sf-hero-pill {
+  color: #ffffff;
+  border-color: transparent;
+}
+
 .sf-bay.active::before {
   background: var(--bay-accent, var(--sf-graphite));
 }
