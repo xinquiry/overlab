@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="ingotGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+  </defs>
+  <polygon points="18,22 46,22 54,44 10,44" fill="url(#ingotGrad)" stroke="#2d3c47" stroke-width="2.2" stroke-linejoin="round"/>
+  <polygon points="18,22 46,22 42,30 22,30" fill="#a7f3d0" opacity="0.7"/>
+  <path d="M22 30l-12 14M42 30l12 14M22 30h20" stroke="#2d3c47" stroke-width="1.8" fill="none"/>
+  <path d="M26 26h12" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.7"/>
+</svg>

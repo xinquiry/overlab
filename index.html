@@ -75,6 +75,7 @@
           </div>
           <div class="sf-orbit-hint">拖动 360° 环视 · 滚轮缩放 · 实时 3D 渲染</div>
           <div class="sf-top-actions">
+            <button id="sf-stars" class="sf-chip" title="查看全部实验舱进度与存档"></button>
             <button id="sf-suit" class="sf-chip" title="切换洁净室防护服配色"></button>
             <button id="sf-mode" class="sf-chip" title="切换游玩模式"></button>
             <button id="sf-sound" class="sf-chip sf-icon" aria-label="声音"></button>
@@ -84,8 +85,8 @@
         <section class="sf-bottom">
           <div class="sf-hero-card">
             <div class="sf-hero-meta">
-              <span class="sf-pill">BAY 01 · LIVE</span>
-              <span class="sf-pill sf-pill-dim">120S · 第三人称 / 自由 3D</span>
+              <span id="sf-hero-pill" class="sf-pill">BAY 01 · LIVE</span>
+              <span id="sf-hero-best" class="sf-pill sf-pill-dim">120S · 第三人称 / 自由 3D</span>
             </div>
             <h3 id="sf-stage-title">有机合成舱</h3>
             <p id="sf-stage-desc">
@@ -109,20 +110,20 @@
               <strong>有机合成舱</strong>
               <small>萃取 · 旋蒸 · 光催化 · 机械臂</small>
             </button>
-            <button class="sf-bay preview" data-bay="inorganic-02">
-              <div class="sf-bay-head"><em>02</em><span class="sf-bay-status">SOON</span></div>
+            <button class="sf-bay" data-bay="inorganic-02">
+              <div class="sf-bay-head"><em>02</em><span class="sf-bay-status live">LIVE</span></div>
               <strong>无机极温室</strong>
-              <small>高温烧结 · 液氮漂移 · 手套箱</small>
+              <small>高温烧结 · 液氮淬冷 · 手套箱 · 等离子</small>
             </button>
-            <button class="sf-bay preview" data-bay="bio-03">
-              <div class="sf-bay-head"><em>03</em><span class="sf-bay-status">SOON</span></div>
+            <button class="sf-bay" data-bay="bio-03">
+              <div class="sf-bay-head"><em>03</em><span class="sf-bay-status live">LIVE</span></div>
               <strong>生物荧光间</strong>
-              <small>自动移液 · 电动 qPCR · 风淋门</small>
+              <small>自动移液 · 电动 qPCR · 离心 · 荧光成像</small>
             </button>
-            <button class="sf-bay preview" data-bay="robot-04">
-              <div class="sf-bay-head"><em>04</em><span class="sf-bay-status">SOON</span></div>
+            <button class="sf-bay" data-bay="robot-04">
+              <div class="sf-bay-head"><em>04</em><span class="sf-bay-status live">LIVE</span></div>
               <strong>智控机械臂舱</strong>
-              <small>六轴协同 · 核磁 · 过载抢修</small>
+              <small>双臂协同 · 核磁 NMR · HPLC · 龙门 GC</small>
             </button>
           </nav>
         </section>

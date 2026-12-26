@@ -1,6 +1,6 @@
 import { SoundEngine } from "../audio/soundEngine.ts";
 import { getDiscipline } from "../content/disciplines/index.ts";
-import { getLevel } from "../content/levels/index.ts";
+import { getLevel, LEVELS } from "../content/levels/index.ts";
 import { InputManager } from "../input/inputManager.ts";
 import { AssetCache } from "../render/preloader.ts";
 import { loadSave, persistSave, recordLevelResult, type SaveDataV1 } from "../storage/save.ts";
@@ -42,6 +42,18 @@ export class OverlabApp {
     });
   }
 
+  private resolveInitialLevelId(): string {
+    if (typeof location !== "undefined") {
+      const params = new URLSearchParams(location.search);
+      const requested = params.get("bay") ?? params.get("level");
+      if (requested && getLevel(requested)) return requested;
+    }
+    if (this.save.lastLevelId && getLevel(this.save.lastLevelId)) {
+      return this.save.lastLevelId;
+    }
+    return LEVELS[0]!.id;
+  }
+
   async boot(): Promise<void> {
     this.loadingEl.hidden = false;
     await this.cache.preloadCore((loaded, total) => {
@@ -51,7 +63,7 @@ export class OverlabApp {
     });
 
     this.loadingEl.hidden = true;
-    this.enterLevel("organic-01");
+    this.enterLevel(this.resolveInitialLevelId());
 
     this.lastTime = performance.now();
     const loop = (now: number): void => {
@@ -63,11 +75,16 @@ export class OverlabApp {
     requestAnimationFrame(loop);
   }
 
-  private enterLevel(levelId: string): void {
+  private enterLevel(levelId: string, autoStart = false): void {
     const level = getLevel(levelId);
     if (!level) return;
     const discipline = getDiscipline(level.disciplineId);
     if (!discipline) return;
+
+    if (this.save.lastLevelId !== level.id) {
+      this.save = { ...this.save, lastLevelId: level.id };
+      persistSave(this.save);
+    }
 
     this.activeStage?.dispose();
     this.stageEl.hidden = false;
@@ -81,9 +98,13 @@ export class OverlabApp {
       this.sound,
       this.input,
       {
+        autoStart,
         onSaveUpdated: (next) => {
           this.save = next;
           persistSave(next);
+        },
+        onSelectLevel: (nextLevelId, startImmediately) => {
+          this.enterLevel(nextLevelId, Boolean(startImmediately));
         },
         onLevelComplete: ({ levelId: id, score, stars, bestStreak, accidents }) => {
           this.save = recordLevelResult(this.save, id, score, stars, bestStreak, accidents);

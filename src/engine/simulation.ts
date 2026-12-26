@@ -449,23 +449,28 @@ export function assistStation(
       events.push({ type: "sound", sfx: "tap" });
     }
   } else if (skill.kind === "mash") {
+    const isPhotonOrRf =
+      station.stationType === "photoreactor" ||
+      station.stationType === "plasma" ||
+      station.stationType === "ftir";
+    const isServo = station.stationType === "pipettor" || station.stationType === "glovebox";
     station.taps++;
     if (station.taps >= skill.taps) {
-      if (station.stationType === "photoreactor") events.push({ type: "sound", sfx: "laser" });
+      if (isPhotonOrRf) events.push({ type: "sound", sfx: "laser" });
+      else if (isServo) events.push({ type: "sound", sfx: "servo" });
       finishProcessor(world, level, discipline, station, true, player, events);
     } else {
       const spec = getStationSpec(level, stationId);
       const [ax, ay] = spec?.anchor ?? [800, 400];
       events.push({
         type: "sound",
-        sfx:
-          station.stationType === "photoreactor" ? "laser" : station.taps === 1 ? "stir" : "stir2",
+        sfx: isPhotonOrRf ? "laser" : isServo ? "servo" : station.taps === 1 ? "stir" : "stir2",
       });
       events.push({
         type: "burst",
         x: ax,
         y: ay + 36,
-        color: station.stationType === "photoreactor" ? "#d57dff" : "#ffbff3",
+        color: spec?.tint ?? (isPhotonOrRf ? "#d57dff" : "#ffbff3"),
         count: 9,
       });
     }
@@ -826,8 +831,8 @@ export function interactAtStation(
         ? `釜内已加入${getItemName(discipline, player.hand)}，还需要${needed
             .map((k) => getItemName(discipline, k))
             .join("或")}`
-        : player.hand === "extract" && station.stationType === "extractor"
-          ? "高纯萃取液已完成分液，无需重复萃取"
+        : discipline.recipes[player.hand]?.stationType === station.stationType
+          ? `${getItemName(discipline, player.hand)}已在此工位完成加工，无需重复放入`
           : altHint
             ? altHint
             : level.products.includes(player.hand)

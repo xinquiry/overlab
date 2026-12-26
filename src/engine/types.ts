@@ -108,6 +108,7 @@ export interface DisciplineDefinition {
   name: string;
   tagline: string;
   accentColor: string;
+  safetySummary?: string;
   items: Record<string, ItemDefinition>;
   stationSkills: Record<string, SkillConfig>;
   recipes: Record<string, RecipeDefinition>;
@@ -142,17 +143,25 @@ export interface LevelVisualTheme {
   accentColor: string;
 }
 
+export type BayPresetId = "organic" | "inorganic" | "bio" | "robot";
+
 export interface LevelDefinition {
   id: string;
   code: string;
   title: string;
   subtitle: string;
+  showcaseDescription?: string;
+  showcaseTags?: string;
   disciplineId: string;
   requiredStars: number;
   duration: number;
   goals: [number, number, number];
   /** 3D floor plan and the x/z coordinates of its instruments. */
-  lab?: { layout: "scifi"; positions: Record<string, [number, number]> };
+  lab?: {
+    layout: "scifi";
+    bayPreset?: BayPresetId;
+    positions: Record<string, [number, number]>;
+  };
   theme: LevelVisualTheme;
   bounds: RoomBounds;
   obstacles: ObstacleRect[];

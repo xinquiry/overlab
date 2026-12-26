@@ -5,6 +5,8 @@ export const ORGANIC_DISCIPLINE: DisciplineDefinition = {
   name: "有机合成舱",
   tagline: "液液萃取、加热酯化、减压旋蒸与光氧化还原催化 — 规范操作，严防暴沸与起火",
   accentColor: "#199a84",
+  safetySummary:
+    "易燃无水醇液误入热浴/强光腔会引发闪燃起火；未纯化粗液进釜或旋蒸抽真空过急会暴沸冲料；旋蒸结晶与琥珀酯在热源上久置会干烧起火。起火时取 CO₂ 灭火器扑灭；地面残液请空手靠近按空格用吸附棉擦净。",
   items: {
     crude: { id: "crude", name: "粗合成液", icon: "crude", pourColor: "#247a8c" },
     catalyst: { id: "catalyst", name: "光敏催化剂", icon: "catalyst", pourColor: "#7b46c4" },

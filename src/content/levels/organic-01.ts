@@ -5,12 +5,16 @@ export const LEVEL_ORGANIC_01: LevelDefinition = {
   code: "01",
   title: "有机合成舱",
   subtitle: "分液萃取 · 光化学催化 · 负压旋蒸 · 六轴协作机械臂",
+  showcaseDescription:
+    "液液萃取、加热酯化、减压旋蒸与光氧化还原催化。按 F 或右键隔台抛投，小心减压暴沸与热台起火。",
+  showcaseTags: "萃取 · 旋蒸 · 光催化 · 机械臂",
   disciplineId: "organic",
   requiredStars: 0,
   duration: 120,
   goals: [280, 580, 920],
   lab: {
     layout: "scifi",
+    bayPreset: "organic",
     positions: {
       crude: [-3.57, -3.52],
       catalyst: [0, -3.52],

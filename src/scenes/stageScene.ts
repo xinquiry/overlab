@@ -1,6 +1,8 @@
 import type { SoundEngine } from "../audio/soundEngine.ts";
 import { ITEM_IMAGES } from "../content/assets.ts";
 import { CHARACTERS, getCharacter } from "../content/characters/index.ts";
+import { DISCIPLINES } from "../content/disciplines/index.ts";
+import { LEVELS } from "../content/levels/index.ts";
 import { boundedPosition } from "../engine/navigation.ts";
 import {
   assistStation,
@@ -32,7 +34,13 @@ import type {
 } from "../engine/types.ts";
 import type { InputManager } from "../input/inputManager.ts";
 import { StageRenderer } from "../render/stageRenderer.ts";
-import { recordLevelResult, type SaveDataV1 } from "../storage/save.ts";
+import {
+  exportSaveCode,
+  importSaveCode,
+  recordLevelResult,
+  totalStars,
+  type SaveDataV1,
+} from "../storage/save.ts";
 import { formatTime, itemImg, svgIcon } from "../ui/markup.ts";
 
 interface SpotDom {
@@ -47,7 +55,9 @@ interface SpotDom {
 }
 
 export interface StageSceneHooks {
+  autoStart?: boolean;
   onSaveUpdated: (next: SaveDataV1) => void;
+  onSelectLevel: (levelId: string, autoStart?: boolean) => void;
   onLevelComplete: (result: {
     levelId: string;
     score: number;
@@ -69,7 +79,7 @@ export class StageScene {
   private save: SaveDataV1;
 
   private world: WorldState;
-  private modal: "" | "help" | "pause" | "end" = "";
+  private modal: "" | "help" | "pause" | "end" | "progress" = "";
   private spots = new Map<string, SpotDom>();
   private orderEls = new Map<number, { el: HTMLButtonElement; bar: HTMLElement }>();
   private pointerHoldId: number | null = null;
@@ -147,8 +157,9 @@ export class StageScene {
     this.resetRound();
 
     if (
-      typeof location !== "undefined" &&
-      new URLSearchParams(location.search).get("autostart") === "1"
+      hooks.autoStart ||
+      (typeof location !== "undefined" &&
+        new URLSearchParams(location.search).get("autostart") === "1")
     ) {
       this.beginPlaying();
     }
@@ -249,23 +260,72 @@ export class StageScene {
       "coop-local": "本地双人",
     };
     const modeOrder: ControlMode[] = ["solo", "solo-dual", "coop-local"];
+    const starsBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-stars");
     const suitBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-suit")!;
     const modeBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-mode")!;
     const soundBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-sound")!;
     const launchBtn = this.showcaseEl.querySelector<HTMLButtonElement>("#sf-launch")!;
+    const pillEl = this.showcaseEl.querySelector<HTMLElement>("#sf-hero-pill");
+    const bestEl = this.showcaseEl.querySelector<HTMLElement>("#sf-hero-best");
     const titleEl = this.showcaseEl.querySelector<HTMLElement>("#sf-stage-title")!;
     const descEl = this.showcaseEl.querySelector<HTMLElement>("#sf-stage-desc")!;
     const keysEl = this.showcaseEl.querySelector<HTMLElement>(".sf-keys")!;
+    const baysNav = this.showcaseEl.querySelector<HTMLElement>("#sf-bays")!;
+
+    const renderBayCards = () => {
+      const maxStars = LEVELS.length * 3;
+      const earnedTotal = totalStars(this.save);
+      if (starsBtn) {
+        starsBtn.innerHTML = `${svgIcon("star")}${earnedTotal}/${maxStars} 星`;
+      }
+      const progress = this.save.levels[this.level.id];
+      if (pillEl) {
+        pillEl.textContent = `BAY ${this.level.code} · LIVE`;
+        pillEl.style.background = this.level.theme.accentColor;
+      }
+      if (bestEl) {
+        bestEl.textContent = progress?.bestScore
+          ? `${this.level.duration}S · 最高 ${progress.bestScore} PTS`
+          : `${this.level.duration}S · 第三人称 / 自由 3D`;
+      }
+      titleEl.textContent = this.level.title;
+      descEl.textContent = this.level.showcaseDescription ?? this.level.subtitle;
+
+      baysNav.innerHTML = LEVELS.map((lvl) => {
+        const active = lvl.id === this.level.id;
+        const p = this.save.levels[lvl.id];
+        const earned = p?.stars ?? 0;
+        const starsHtml = [0, 1, 2]
+          .map((i) => svgIcon("star").replace("<svg ", `<svg class="${i < earned ? "on" : ""}" `))
+          .join("");
+        return (
+          `<button class="sf-bay${active ? " active" : ""}" data-bay="${lvl.id}" style="--bay-accent:${lvl.theme.accentColor}">` +
+          `<div class="sf-bay-head"><em>${lvl.code}</em><span class="sf-bay-stars" aria-label="${earned} 星">${starsHtml}</span></div>` +
+          `<strong>${lvl.title}</strong>` +
+          `<small>${lvl.showcaseTags ?? lvl.subtitle}</small>` +
+          `<div class="sf-bay-meta"><span>${p?.bestScore ? `BEST ${p.bestScore}` : "READY"}</span><span>${lvl.goals[2]}★3</span></div>` +
+          `</button>`
+        );
+      }).join("");
+
+      for (const btn of Array.from(baysNav.querySelectorAll<HTMLButtonElement>(".sf-bay"))) {
+        btn.onclick = () => {
+          const bayId = btn.dataset.bay;
+          if (!bayId || bayId === this.level.id) return;
+          this.sound.play("pop");
+          this.hooks.onSelectLevel(bayId, false);
+        };
+      }
+    };
 
     const syncShowcaseButtons = () => {
       const char = getCharacter(this.save.characters.p1);
       suitBtn.innerHTML = `<i class="sf-swatch" style="background:${char.accentColor}"></i>${char.name}`;
       modeBtn.innerHTML = `${svgIcon("users")}${modeLabels[this.save.controlMode]}`;
       soundBtn.innerHTML = svgIcon(this.sound.isMuted() ? "mute" : "sound");
-      if (this.selectedBayLive) {
-        launchBtn.disabled = false;
-        launchBtn.innerHTML = `${svgIcon("play")}开始实验 <kbd>空格</kbd>`;
-      }
+      this.selectedBayLive = true;
+      launchBtn.disabled = false;
+      launchBtn.innerHTML = `${svgIcon("play")}开始实验 <kbd>空格</kbd>`;
       if (this.save.controlMode === "coop-local") {
         keysEl.innerHTML =
           "<span><kbd>P1</kbd> WASD+空格+F抛物</span>" +
@@ -288,9 +348,18 @@ export class StageScene {
           "<span><kbd>Shift</kbd> 冲刺</span>" +
           "<span><kbd>V</kbd> 视角</span>";
       }
+      renderBayCards();
     };
     this.syncShowcaseUi = syncShowcaseButtons;
+    this.resetShowcaseBay = renderBayCards;
     syncShowcaseButtons();
+
+    if (starsBtn) {
+      starsBtn.onclick = () => {
+        this.sound.play("pop");
+        this.showPanel("progress");
+      };
+    }
 
     suitBtn.onclick = () => {
       const idx = CHARACTERS.findIndex((c) => c.id === this.save.characters.p1);
@@ -327,46 +396,6 @@ export class StageScene {
     launchBtn.onclick = () => {
       if (this.selectedBayLive) this.beginPlaying();
     };
-
-    const bayPreviews: Record<string, { title: string; desc: string; live: boolean }> = {
-      "organic-01": {
-        title: "有机合成舱",
-        desc: "液液萃取、加热酯化、减压旋蒸与光氧化还原催化。按 F 或右键隔台抛投，小心减压暴沸与热台起火。",
-        live: true,
-      },
-      "inorganic-02": {
-        title: "无机极温室",
-        desc: "高温烧结炉 × 液氮杜瓦瓶 × 双口手套箱：炽热晶体急冷、液氮冰面漂移，即将推出。",
-        live: false,
-      },
-      "bio-03": {
-        title: "生物荧光间",
-        desc: "三工位自动移液机器人 × 电动抽屉 qPCR × 洁净风淋门：活体样本保鲜接力，即将推出。",
-        live: false,
-      },
-      "robot-04": {
-        title: "智控机械臂舱",
-        desc: "中央六轴机械臂协同传料 × 台式核磁 NMR × 电力过载抢修：终极工作站，即将推出。",
-        live: false,
-      },
-    };
-    const bayBtns = Array.from(this.showcaseEl.querySelectorAll<HTMLButtonElement>(".sf-bay"));
-    const selectBay = (id: string, playSound: boolean) => {
-      const info = bayPreviews[id] ?? bayPreviews["organic-01"]!;
-      this.selectedBayLive = info.live;
-      bayBtns.forEach((b) => b.classList.toggle("active", (b.dataset.bay ?? "") === id));
-      titleEl.textContent = info.title;
-      descEl.textContent = info.desc;
-      launchBtn.disabled = !info.live;
-      launchBtn.innerHTML = info.live
-        ? `${svgIcon("play")}开始实验 <kbd>空格</kbd>`
-        : `即将推出 · 先玩 01 舱`;
-      if (playSound) this.sound.play("pop");
-    };
-    this.resetShowcaseBay = () => selectBay("organic-01", false);
-    for (const btn of bayBtns) {
-      btn.onclick = () => selectBay(btn.dataset.bay ?? "organic-01", true);
-    }
   }
 
   private syncCamToggleLabel(): void {
@@ -940,7 +969,7 @@ export class StageScene {
     this.tipEl.className = showMsg ? this.world.message.tone : "";
   }
 
-  private showPanel(type: "help" | "pause" | "end"): void {
+  private showPanel(type: "help" | "pause" | "end" | "progress"): void {
     if (type === "pause" && this.world.mode !== "running") return;
     this.modal = type;
     this.input.setEnabled(false);
@@ -948,14 +977,48 @@ export class StageScene {
     this.pointerHoldPlayerId = null;
     for (const p of this.world.players) p.holdingHeatStation = null;
 
-    this.panelEl.classList.toggle("manual", type === "help");
+    this.panelEl.classList.toggle("manual", type === "help" || type === "progress");
     this.shadeEl.hidden = false;
 
     const goalText = this.level.goals.map((g, i) => `${"一二三"[i]}星 ${g} 分`).join(" · ");
     const closeBtn = `<button class="round close" aria-label="关闭" id="close">${svgIcon("close")}</button>`;
     let html = "";
 
-    if (type === "help") {
+    if (type === "progress") {
+      const totalHazardCount = Object.values(DISCIPLINES).reduce(
+        (sum, d) => sum + d.hazards.length,
+        0,
+      );
+      const cards = LEVELS.map((lvl) => {
+        const p = this.save.levels[lvl.id];
+        const stars = p?.stars ?? 0;
+        const starIcons = [0, 1, 2]
+          .map((i) => svgIcon("star").replace("<svg ", `<svg class="${i < stars ? "on" : ""}" `))
+          .join("");
+        return (
+          `<button class="sf-progress-card" data-jump-bay="${lvl.id}">` +
+          `<div class="sf-bay-head"><em>BAY ${lvl.code}</em><span class="sf-bay-stars">${starIcons}</span></div>` +
+          `<strong>${lvl.title}</strong>` +
+          `<small>最高 ${p?.bestScore ?? 0} PTS · 游玩 ${p?.plays ?? 0} 次 · 连单 ${p?.bestStreak ?? 0}</small>` +
+          `</button>`
+        );
+      }).join("");
+
+      html =
+        `${closeBtn}<div class="sf-verdict-eyebrow">CAMPAIGN ARCHIVE · 4 BAYS</div>` +
+        `<h2>实验舱总览与存档</h2>` +
+        `<p>累计获得 <b>${totalStars(this.save)} / ${LEVELS.length * 3}</b> 星 · 已记录实验事故 <b>${this.save.discoveredAccidents.length} / ${totalHazardCount}</b> 项。点击任意实验舱可立即切换。</p>` +
+        `<div class="sf-progress-grid">${cards}</div>` +
+        `<div class="sf-save-io">` +
+        `<strong>存档迁移（导出 / 导入 Base64 存档码）</strong>` +
+        `<textarea id="save-code-box" placeholder="点击「导出存档码」生成，或粘贴已有存档码后点击「导入存档」"></textarea>` +
+        `<div class="sf-save-io-row">` +
+        `<button class="secondary" id="export-save">导出存档码</button>` +
+        `<button class="secondary" id="import-save">导入存档</button>` +
+        `<span class="sf-save-status" id="save-io-status"></span>` +
+        `</div></div>` +
+        `<div class="panel-actions"><button class="primary" id="return">${svgIcon("check")}关闭</button></div>`;
+    } else if (type === "help") {
       const discovered = new Set([
         ...this.save.discoveredAccidents,
         ...this.world.discoveredAccidents,
@@ -966,6 +1029,10 @@ export class StageScene {
           return `<span class="sf-hazard-pill${seen ? " seen" : ""}" title="${h.scienceNote}">${h.name}</span>`;
         })
         .join("");
+
+      const safetyDesc =
+        this.discipline.safetySummary ??
+        "严格遵循配方顺序投入试剂并控制工位温压。起火时取 CO₂ 灭火器扑灭；地面残液请空手靠近按空格用吸附棉擦净。";
 
       html =
         `${closeBtn}<div class="sf-verdict-eyebrow">LAB MANUAL · BAY ${this.level.code}</div>` +
@@ -982,7 +1049,7 @@ export class StageScene {
           })
           .join("") +
         `</div>` +
-        `<div class="sf-safety-box"><strong>实验室安全规范与应急处理（悬停查看原理）</strong><p>易燃无水醇液误入热浴/强光腔会引发闪燃起火；未纯化粗液进釜或旋蒸抽真空过急会暴沸冲料；旋蒸结晶与琥珀酯在热源上久置会干烧起火。<strong>起火时取 CO₂ 灭火器扑灭</strong>；<strong>地面残液切勿用高压 CO₂ 吹散，请空手靠近按空格用吸附棉擦净</strong>。</p><div class="sf-hazard-pills">${safetyList}</div></div>` +
+        `<div class="sf-safety-box"><strong>实验室安全规范与应急处理（悬停查看原理）</strong><p>${safetyDesc}</p><div class="sf-hazard-pills">${safetyList}</div></div>` +
         `<p class="sf-goal-line">${goalText}</p>` +
         `<div class="panel-actions"><button class="primary" id="return">${svgIcon("check")}知道了</button></div>`;
     } else if (type === "pause") {
@@ -1016,6 +1083,13 @@ export class StageScene {
         .map((g) => `<span class="${this.world.score >= g ? "on" : ""}">${svgIcon("star")}</span>`)
         .join("")}</div>`;
 
+      const currentIdx = LEVELS.findIndex((l) => l.id === this.level.id);
+      const nextLevel = LEVELS[(currentIdx + 1) % LEVELS.length];
+      const nextBtn =
+        nextLevel && nextLevel.id !== this.level.id
+          ? `<button class="secondary" id="next-bay">进入 ${nextLevel.code} ${nextLevel.title}</button>`
+          : "";
+
       html =
         `<div class="sf-verdict-eyebrow">SESSION REPORT · BAY ${this.level.code}</div>` +
         `<div class="sf-verdict-badge">${badgeTitle}</div>` +
@@ -1031,6 +1105,7 @@ export class StageScene {
         `<p class="summary">手动加速 ${this.world.boosts} 次　·　最长连单 ${this.world.bestStreak}　·　终盘收官 ${this.world.finale.delivered.length}/${this.world.finale.products.length}</p>` +
         `<div class="panel-actions">` +
         `<button class="primary" id="replay">${svgIcon("redo")}再来一局</button>` +
+        `${nextBtn}` +
         `<button class="secondary" id="to-showcase">返回 3D 展厅</button>` +
         `</div>` +
         `<div class="sf-verdict-credit">3D Instruments by LabReplica · ScienceOL</div>`;
@@ -1049,6 +1124,51 @@ export class StageScene {
     });
     this.panelEl.querySelector<HTMLButtonElement>("#to-showcase")?.addEventListener("click", () => {
       this.resetRound();
+    });
+    this.panelEl.querySelector<HTMLButtonElement>("#next-bay")?.addEventListener("click", () => {
+      const currentIdx = LEVELS.findIndex((l) => l.id === this.level.id);
+      const nextLevel = LEVELS[(currentIdx + 1) % LEVELS.length];
+      if (nextLevel) {
+        this.sound.play("pop");
+        this.hooks.onSelectLevel(nextLevel.id, false);
+      }
+    });
+    for (const card of Array.from(
+      this.panelEl.querySelectorAll<HTMLButtonElement>("[data-jump-bay]"),
+    )) {
+      card.addEventListener("click", () => {
+        const bayId = card.dataset.jumpBay;
+        if (!bayId) return;
+        this.sound.play("pop");
+        if (bayId === this.level.id) {
+          this.closePanel();
+        } else {
+          this.hooks.onSelectLevel(bayId, false);
+        }
+      });
+    }
+    const saveBox = this.panelEl.querySelector<HTMLTextAreaElement>("#save-code-box");
+    const saveStatus = this.panelEl.querySelector<HTMLElement>("#save-io-status");
+    this.panelEl.querySelector<HTMLButtonElement>("#export-save")?.addEventListener("click", () => {
+      if (!saveBox) return;
+      const code = exportSaveCode(this.save);
+      saveBox.value = code;
+      saveBox.select();
+      void navigator.clipboard?.writeText(code).catch(() => {});
+      if (saveStatus) saveStatus.textContent = "已生成存档码（已尝试复制到剪贴板）";
+    });
+    this.panelEl.querySelector<HTMLButtonElement>("#import-save")?.addEventListener("click", () => {
+      if (!saveBox) return;
+      const parsed = importSaveCode(saveBox.value);
+      if (!parsed) {
+        if (saveStatus) saveStatus.textContent = "存档码格式无效，请检查后重试";
+        return;
+      }
+      this.save = parsed;
+      this.hooks.onSaveUpdated(parsed);
+      this.syncShowcaseUi?.();
+      if (saveStatus) saveStatus.textContent = "存档已导入！";
+      this.sound.play("ok");
     });
   }
 

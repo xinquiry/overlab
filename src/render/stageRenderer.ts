@@ -3,20 +3,28 @@ import type { LevelDefinition, SimEvent, WorldState } from "../engine/types.ts";
 
 export class StageRenderer {
   private lab?: SciFiLabRenderer;
+  private levelId = "";
 
   constructor(private readonly root: HTMLElement) {}
 
   dispose(): void {
     this.lab?.dispose();
     this.lab = undefined;
+    this.levelId = "";
   }
 
   configureLevel(level: LevelDefinition, world: WorldState): boolean {
     const canvas = this.root.querySelector<HTMLCanvasElement>("#lab-3d")!;
+    if (this.lab && this.levelId !== level.id) {
+      this.lab.dispose();
+      this.lab = undefined;
+      this.levelId = "";
+    }
     if (!this.lab) {
       const context = canvas.getContext("webgl2", { antialias: true, alpha: false });
       if (context) {
         this.lab = new SciFiLabRenderer(canvas, context, level, world);
+        this.levelId = level.id;
       }
     } else {
       this.lab.reset(world);

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bufGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#7e22ce"/>
+    </linearGradient>
+  </defs>
+  <rect x="18" y="18" width="28" height="36" rx="6" fill="#faf5ff" stroke="#2d3c47" stroke-width="2.2"/>
+  <rect x="21" y="32" width="22" height="19" rx="3" fill="url(#bufGrad)"/>
+  <rect x="24" y="9" width="16" height="9" rx="2" fill="#581c87"/>
+  <path d="M23 26h18" stroke="#a855f7" stroke-width="2" stroke-linecap="round"/>
+</svg>

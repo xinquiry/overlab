@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="solvGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fcd34d"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <path d="M25 10h14v9l10 24a8 8 0 0 1-7.4 11H22.4A8 8 0 0 1 15 43l10-24v-9z" fill="#fffbeb" stroke="#2d3c47" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M19 37h26l2.2 6a5 5 0 0 1-4.6 7H21.4a5 5 0 0 1-4.6-7l2.2-6z" fill="url(#solvGrad)"/>
+  <rect x="23" y="8" width="18" height="4" rx="2" fill="#b45309"/>
+  <text x="32" y="47" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle" fill="#ffffff">D</text>
+</svg>
