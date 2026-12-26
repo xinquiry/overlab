@@ -1,7 +1,7 @@
 import * as T from "three";
 import { getCharacter } from "../content/characters/index.ts";
 import type { PlayerState } from "../engine/types.ts";
-import { group, LabModels, makeSample, sampleRack, hornTip } from "./labModels.ts";
+import { group, LabModels, makeSample, sampleRack, sampleProfile, hornTip } from "./labModels.ts";
 
 // Cross sections and patches are specified in millimetres. The last channel
 // is diffuse occlusion in creases, under overlapping cloth and at the roots.
@@ -294,7 +294,7 @@ export type ResearchAction =
   | { kind: "adjust"; target: T.Vector3; progress: number; twist: number }
   | { kind: "spray"; target: T.Vector3; progress: number };
 
-export function researcher(m: LabModels, parent: T.Object3D, id: string) {
+export function researcher(m: LabModels, parent: T.Object3D, id: string, items?: string[]) {
   const root = group(parent);
   const hip = group(root, 0, 0.96, 0);
   const body = group(hip);
@@ -720,7 +720,7 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
     return { leg, knee, arm, elbow, palm, fingers, s };
   });
   const load = group(hip, 0, 0.035, 0.47);
-  const samples = m.mountProp ? sampleRack(m, load) : new Map<string, T.Group>();
+  const samples = m.mountProp ? sampleRack(m, load, items) : new Map<string, T.Group>();
   const upper = new T.Quaternion(),
     lower = new T.Quaternion(),
     unit = new T.Vector3(),
@@ -858,6 +858,7 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
     indicator.emissiveIntensity = p.stun ? 0.09 : 0.45 + 0.52 * work + 0.22 * swing;
     const item = pour || (throwing && u < 0.34) ? action.item : p.hand;
     const carry = !!item && (pour || throwing || spray || t >= p.showHandAt);
+    const profile = sampleProfile(item);
     const extinguisher = item === "extinguisher";
     for (const sample of samples.values()) sample.visible = false;
     load.position.set(0, 0.184 + 0.021 * stride, 0.48);
@@ -886,14 +887,14 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
       const angle = tilt * 1.82;
       // Raise the flask close to the body for high inlets. Clamping just
       // the hand IK would leave the neck outside the right arm's reach.
-      const height = Math.min(1.045, local.y + 0.111 - 0.455 * Math.cos(angle));
-      const wristY = height + 0.366 * Math.cos(angle) - 0.479 * Math.cos(lean);
+      const height = Math.min(1.045, local.y + 0.111 - profile.mouth * Math.cos(angle));
+      const wristY = height + profile.grip[3] * Math.cos(angle) - 0.479 * Math.cos(lean);
       const reachZ =
         0.479 * Math.sin(lean) +
         Math.sqrt(Math.max(0, 0.667 ** 2 - 0.145 ** 2 - wristY ** 2)) -
-        0.366 * Math.sin(angle);
+        profile.grip[3] * Math.sin(angle);
       const forward = T.MathUtils.clamp(
-        local.z - 0.455 * Math.sin(angle) - 0.08,
+        local.z - profile.mouth * Math.sin(angle) - 0.08,
         0.13,
         Math.min(0.516, Math.max(0.13, reachZ)),
       );
@@ -911,7 +912,7 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
       load.rotation.x = -0.69 * wind + 0.46 * swing;
     }
     if (carry) {
-      if (!m.mountProp && !samples.has(item)) samples.set(item, makeSample(m, load, item));
+      if (!samples.has(item)) samples.set(item, makeSample(m, load, item));
       const sample = samples.get(item)!;
       sample.visible = true;
       const liquid = sample.userData.solution as ReturnType<LabModels["fluid"]> | undefined;
@@ -949,11 +950,10 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string) {
           palm.position.set(0, -0.056, 0).applyQuaternion(palm.quaternion).add(wrist);
           limb.fingers.rotation.z = s < 0 ? 0.77 : -0.67;
           continue;
-        } else if (item === "crystal") grip.set(s * 0.197, 0.041, 0);
-        else {
-          grip.set(s * (s < 0 ? 0.168 : 0.067), s < 0 ? 0.102 : 0.366, 0);
-          limb.fingers.rotation.z = -s * (s < 0 ? 0.06 : 0.62);
         }
+        const [lx, ly, rx, ry] = profile.grip;
+        grip.set(s < 0 ? lx : rx, s < 0 ? ly : ry, 0);
+        if (ly !== ry) limb.fingers.rotation.z = -s * (s < 0 ? 0.06 : 0.62);
         reachHand(limb, load.localToWorld(grip), carry ? 1 : swing, tilt * 0.38);
       } else if (action?.kind === "adjust") {
         const hand = point.copy(action.target);

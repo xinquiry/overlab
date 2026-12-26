@@ -1,0 +1,147 @@
+import type * as T from "three";
+import type {
+  BayPresetId,
+  DisciplineDefinition,
+  LevelDefinition,
+  LevelStationSpec,
+  StationState,
+  WorldState,
+} from "../../engine/types.ts";
+import type { LabModels } from "../labModels.ts";
+import type { RealisticVfxSystem } from "../realisticVfx.ts";
+
+/** Local-space joint. Angular values are radians, linear values use GLB units. */
+export interface JointRig {
+  node: T.Object3D;
+  restPos: T.Vector3;
+  restQuat: T.Quaternion;
+  axis: T.Vector3;
+  type: "revolute" | "continuous" | "prismatic";
+  current: number;
+}
+
+/** Optional overrides of the level palette and daylight rig. Floor, counter
+ * and window tints multiply the existing textures (white preserves them). */
+export interface BayRoomTheme {
+  sunColor?: string;
+  sunIntensity?: number;
+  fillColor?: string;
+  fillIntensity?: number;
+  hemiColor?: string;
+  groundColor?: string;
+  hemiIntensity?: number;
+  bounceColor?: string;
+  bounceIntensity?: number;
+  environmentIntensity?: number;
+  skyColor?: string;
+  fogColor?: string;
+  windowTint?: string;
+  wallColor?: string;
+  floorTint?: string;
+  counterTint?: string;
+  cabinetColor?: string;
+  trimColor?: string;
+  guideColor?: string;
+}
+
+/** Created once per room. Keep mutable animation state inside mount/build
+ * closures, never on a shared plugin. Coordinates are metres, time is seconds. */
+export interface BayRenderContext {
+  readonly scene: T.Scene;
+  /** Attach props against the south wall here so they follow camera cutaways. */
+  readonly southWall: T.Group;
+  readonly models: LabModels;
+  readonly vfx: RealisticVfxSystem;
+  readonly level: LevelDefinition;
+  readonly discipline: DisciplineDefinition;
+  /** File relative to public/models. Null height preserves the exported transform.
+   * Clones share geometry and materials. Clone a finish before animating it. */
+  loadGlbInto(
+    this: void,
+    parent: T.Group,
+    file: string,
+    targetHeight: number | null,
+    rotY?: number,
+    onLoaded?: (root: T.Group) => void,
+    yOffset?: number,
+    contactShadow?: boolean,
+  ): void;
+  captureJoint(
+    this: void,
+    root: T.Object3D,
+    name: string,
+    axis: [number, number, number],
+    type: JointRig["type"],
+  ): JointRig | undefined;
+  setJointValue(
+    this: void,
+    rig: JointRig | undefined,
+    value: number,
+    dt?: number,
+    smooth?: number,
+  ): void;
+  createSpillTray(
+    this: void,
+    parent: T.Group,
+    width: number,
+    depth: number,
+    accentHex: string,
+  ): void;
+  addStationPickBox(
+    this: void,
+    stationId: string,
+    x: number,
+    z: number,
+    width?: number,
+    height?: number,
+    depth?: number,
+  ): void;
+  registerUpdate(this: void, fn: (world: WorldState, dt: number, t: number) => void): void;
+  registerHandTarget(this: void, stationId: string, node: T.Object3D): void;
+  registerInlet(this: void, stationId: string, node: T.Object3D): void;
+  /** Register resources that can be detached from the scene before teardown. */
+  registerDisposableGeo(this: void, geo: T.BufferGeometry): void;
+  registerDisposableMat(this: void, mat: T.Material): void;
+  /** Charge in [0, 1], including partial pours and the showcase preview. */
+  computeCharge(
+    this: void,
+    world: WorldState,
+    station: StationState,
+    spec: LevelStationSpec,
+  ): number;
+  tintMixtureFluid(
+    this: void,
+    fluid: ReturnType<LabModels["fluid"]>,
+    station: StationState,
+    preview: boolean,
+    product: string,
+  ): void;
+  buildAuxiliaryPanels(
+    this: void,
+    base: T.Group,
+    spec: LevelStationSpec,
+    stationPos: [number, number],
+    style?: "dial" | "keys",
+  ): void;
+}
+
+export interface BayRenderPlugin {
+  readonly id: BayPresetId;
+  readonly roomTheme: BayRoomTheme;
+  /** World-space camera clearance above unusually tall processors. */
+  readonly cameraClearance?: Record<string, number>;
+  mountRoomProps(ctx: BayRenderContext): void;
+  /** Base is on the counter with tray, pick box and status LED already mounted.
+   * Anchor and pos are adjusted world coordinates. Return false for fallback.
+   * When handled, call updateCommon once per tick even while a model loads. */
+  buildProcessorStation(
+    ctx: BayRenderContext,
+    spec: LevelStationSpec,
+    base: T.Group,
+    anchor: T.Vector3,
+    pos: [number, number],
+    updateCommon: (st: StationState, dt: number, t: number) => void,
+  ): boolean;
+  /** Called after the shared conveyor and delivery arm are mounted. */
+  mountExtraChoreography?(ctx: BayRenderContext): void;
+}

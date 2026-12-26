@@ -9,8 +9,21 @@ import type {
   StationState,
   WorldState,
 } from "../engine/types.ts";
-import { borosilicate, group, LabModels, liquids, sampleRack, hornTip } from "./labModels.ts";
-import { ORGANIC_DISCIPLINE } from "../content/disciplines/organic.ts";
+import {
+  borosilicate,
+  group,
+  LabModels,
+  liquids,
+  sampleRack,
+  hornTip,
+  makeSample,
+  disposeResources,
+  getSamplesForDiscipline,
+  sampleProfile,
+} from "./labModels.ts";
+import { getDiscipline } from "../content/disciplines/index.ts";
+import { getBayPlugin } from "./bays/index.ts";
+import type { BayRenderContext, BayRenderPlugin, JointRig, BayRoomTheme } from "./bays/types.ts";
 
 import {
   buildEpoxyCounterMaps,
@@ -28,15 +41,6 @@ export type PickResult3D =
   | { kind: "station"; stationId: string }
   | { kind: "floor"; x: number; y: number }
   | null;
-
-interface JointRig {
-  node: T.Object3D;
-  restPos: T.Vector3;
-  restQuat: T.Quaternion;
-  axis: T.Vector3;
-  type: "revolute" | "continuous" | "prismatic";
-  current: number;
-}
 
 interface Flight {
   mesh: T.Group;
@@ -91,12 +95,39 @@ function captureJoint(
   };
 }
 
+function collectResources(
+  root: T.Object3D,
+  geometries: Set<T.BufferGeometry>,
+  materials: Set<T.Material>,
+) {
+  root.traverse((obj) => {
+    if (obj instanceof T.Light) obj.dispose();
+    if (obj instanceof T.InstancedMesh) obj.dispose();
+    if (obj instanceof T.SkinnedMesh) obj.skeleton.dispose();
+    if (
+      obj instanceof T.Mesh ||
+      obj instanceof T.Line ||
+      obj instanceof T.Points ||
+      obj instanceof T.Sprite
+    ) {
+      geometries.add(obj.geometry);
+      if (Array.isArray(obj.material)) {
+        for (const mat of obj.material) materials.add(mat);
+      } else materials.add(obj.material);
+    }
+  });
+}
+
 /**
  * Native-resolution WebGL2 laboratory renderer with image-based lighting.
  * Supports seamless switching between Showcase Orbit, GTA-style Third-Person Follow Cam,
  * and Free-3D Tactical Orbit Cam — with drag-to-orbit, scroll-to-zoom, and 3D Raycasting.
  */
 export class SciFiLabRenderer {
+  private readonly plugin: BayRenderPlugin | undefined;
+  private readonly bay: BayRenderContext;
+  private readonly theme: BayRoomTheme;
+  private readonly sampleIds: string[];
   private readonly renderer: T.WebGLRenderer;
   private readonly scene = new T.Scene();
   private readonly camera = new T.PerspectiveCamera(46, 1.6, 0.12, 95);
@@ -184,6 +215,7 @@ export class SciFiLabRenderer {
 
   // Choreographed 6-Axis LabReplica Robot Arm state
   private robotBeltFlaskAnchor?: T.Group;
+  private deliveryId?: string;
   private robotStatusLedMat?: T.MeshStandardMaterial;
   private robotQueue: string[] = [];
   private resetRobotArm?: () => void;
@@ -194,6 +226,12 @@ export class SciFiLabRenderer {
     private readonly level: LevelDefinition,
     world: WorldState,
   ) {
+    const discipline = getDiscipline(level.disciplineId)!;
+    this.sampleIds = getSamplesForDiscipline(discipline.id);
+    const preset = level.lab?.bayPreset;
+    this.plugin = preset && getBayPlugin(preset);
+    this.theme = this.plugin?.roomTheme ?? {};
+    const theme = this.theme;
     this.renderer = new T.WebGLRenderer({
       canvas,
       context,
@@ -206,8 +244,8 @@ export class SciFiLabRenderer {
     this.renderer.toneMapping = T.NeutralToneMapping;
     this.renderer.toneMappingExposure = 0.96;
 
-    this.scene.background = new T.Color("#cfd8e0");
-    this.scene.fog = new T.Fog("#d4dde4", 28, 72);
+    this.scene.background = new T.Color(theme.skyColor ?? level.theme.skyColor);
+    this.scene.fog = new T.Fog(theme.fogColor ?? level.theme.skyColor, 28, 72);
 
     // Architectural studio + sunlit window HDR environment reflections
     const pmrem = new T.PMREMGenerator(this.renderer);
@@ -220,13 +258,16 @@ export class SciFiLabRenderer {
     sunPanel.rotation.set(0, Math.PI / 3, 0);
     roomEnv.add(sunPanel);
     this.envMap = pmrem.fromScene(roomEnv, 0.015);
+    roomEnv.traverse((obj) => {
+      if (obj instanceof T.InstancedMesh) obj.dispose();
+    });
     roomEnv.dispose();
     pmrem.dispose();
     this.scene.environment = this.envMap.texture;
-    this.scene.environmentIntensity = 0.32;
+    this.scene.environmentIntensity = theme.environmentIntensity ?? 0.32;
 
     // Grounded 3-layer architectural daylight lighting
-    this.sunLight = new T.DirectionalLight("#fff2dd", 2.15);
+    this.sunLight = new T.DirectionalLight(theme.sunColor ?? "#fff2dd", theme.sunIntensity ?? 2.15);
     this.sunLight.position.set(-7.5, 12.5, -6.0);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -242,12 +283,24 @@ export class SciFiLabRenderer {
     this.sunLight.shadow.normalBias = 0.006;
     this.sunLight.shadow.bias = -0.00009;
 
-    this.fillLight = new T.DirectionalLight("#d6e6f7", 0.58);
+    this.fillLight = new T.DirectionalLight(
+      theme.fillColor ?? level.theme.skyColor,
+      theme.fillIntensity ?? 0.58,
+    );
     this.fillLight.position.set(6.5, 7.0, 6.0);
 
-    this.hemiLight = new T.HemisphereLight("#f2f6fb", "#b6afa4", 0.52);
+    this.hemiLight = new T.HemisphereLight(
+      theme.hemiColor ?? level.theme.floorPrimary,
+      theme.groundColor ?? level.theme.floorSecondary,
+      theme.hemiIntensity ?? 0.52,
+    );
     this.scene.add(this.sunLight, this.fillLight, this.hemiLight);
-    const bounce = new T.PointLight("#f3faff", 6.3, 7, 2);
+    const bounce = new T.PointLight(
+      theme.bounceColor ?? "#f3faff",
+      theme.bounceIntensity ?? 6.3,
+      7,
+      2,
+    );
     bounce.position.set(0, 3.68, 0.46);
     this.scene.add(bounce);
 
@@ -255,12 +308,34 @@ export class SciFiLabRenderer {
     this.floorMaps = buildPorcelainFloorMaps(level);
     this.epoxyMaps = buildEpoxyCounterMaps();
     this.windowTex = buildWindowBackdropTexture();
-    this.buildRealisticLabRoom();
+    const southWall = this.buildRealisticLabRoom();
+    this.bay = {
+      scene: this.scene,
+      southWall,
+      models: this.models,
+      vfx: this.vfx,
+      level,
+      discipline,
+      loadGlbInto: this.loadGlbInto.bind(this),
+      captureJoint,
+      setJointValue,
+      createSpillTray: this.createSpillTray.bind(this),
+      addStationPickBox: this.addStationPickBox.bind(this),
+      registerUpdate: (fn) => this.updates.push(fn),
+      registerHandTarget: (id, node) => this.handTargets.set(id, node),
+      registerInlet: (id, node) => this.inlets.set(id, node),
+      registerDisposableGeo: (geo) => this.disposableGeos.push(geo),
+      registerDisposableMat: (mat) => this.disposableMats.push(mat),
+      computeCharge: this.computeCharge.bind(this),
+      tintMixtureFluid: this.tintMixtureFluid.bind(this),
+      buildAuxiliaryPanels: this.buildAuxiliaryPanels.bind(this),
+    };
+    this.plugin?.mountRoomProps(this.bay);
 
     // Subtle matte architectural ring highlighting active guided bench
     const guideGeo = new T.RingGeometry(0.62, 0.69, 48);
     const guideMat = new T.MeshBasicMaterial({
-      color: "#1b8a7a",
+      color: theme.guideColor ?? level.theme.accentColor,
       transparent: true,
       opacity: 0.76,
       side: T.DoubleSide,
@@ -283,7 +358,7 @@ export class SciFiLabRenderer {
       this.mountResearcher(id, world.players.find((p) => p.id === id)?.characterId ?? "calico");
       const stream = this.makeStream();
       this.activePours.push({ playerId: id, stationId: "", item: "", age: 1, duration: 1, stream });
-      const rack = sampleRack(this.models, this.scene);
+      const rack = sampleRack(this.models, this.scene, this.sampleIds);
       for (const [item, mesh] of rack) {
         if (!this.throwPool.has(item)) this.throwPool.set(item, []);
         this.throwPool
@@ -292,6 +367,7 @@ export class SciFiLabRenderer {
       }
     }
     this.mountChoreographedRobotArm();
+    this.plugin?.mountExtraChoreography?.(this.bay);
     this.syncResearchers(world, 0);
     this.bindCameraControls();
     this.syncViewportSize();
@@ -343,6 +419,14 @@ export class SciFiLabRenderer {
   private bindCameraControls(): void {
     const signal = this.controls.signal;
     let pointerId: number | null = null;
+    signal.addEventListener(
+      "abort",
+      () => {
+        if (pointerId !== null && this.canvas.hasPointerCapture(pointerId))
+          this.canvas.releasePointerCapture(pointerId);
+      },
+      { once: true },
+    );
     let startX = 0;
     let startY = 0;
     let prevX = 0;
@@ -546,11 +630,14 @@ export class SciFiLabRenderer {
     this.camera.updateProjectionMatrix();
   }
 
-  private buildRealisticLabRoom(): void {
+  private buildRealisticLabRoom(): T.Group {
+    const theme = this.theme,
+      palette = this.level.theme;
     const m = this.models;
     const room = group(this.scene);
 
     const floorMat = new T.MeshStandardMaterial({
+      color: theme.floorTint ?? palette.floorPrimary,
       map: this.floorMaps.map,
       roughnessMap: this.floorMaps.roughnessMap,
       bumpMap: this.floorMaps.bumpMap,
@@ -559,6 +646,8 @@ export class SciFiLabRenderer {
       metalness: 0,
     });
     const epoxyMat = new T.MeshPhysicalMaterial({
+      // The baked epoxy is already dark. Normalize the bench hue to retain its grain.
+      color: theme.counterTint ?? new T.Color(palette.benchColor).multiplyScalar(28),
       map: this.epoxyMaps.map,
       roughnessMap: this.epoxyMaps.roughnessMap,
       bumpMap: this.epoxyMaps.bumpMap,
@@ -599,7 +688,7 @@ export class SciFiLabRenderer {
       };
     }
     const cabinetMat = new T.MeshStandardMaterial({
-      color: "#c7c5ba",
+      color: theme.cabinetColor ?? palette.floorSecondary,
       roughness: 0.44,
       metalness: 0.04,
     });
@@ -614,16 +703,15 @@ export class SciFiLabRenderer {
       metalness: 0.88,
     });
     const wallMat = new T.MeshStandardMaterial({
-      color: "#d0d4d4",
+      color: theme.wallColor ?? palette.wallColor,
       roughness: 0.72,
       metalness: 0.02,
     });
     const sideWallMat = wallMat.clone();
     sideWallMat.map = buildWallLightMap();
-    sideWallMat.addEventListener("dispose", () => sideWallMat.map?.dispose());
     this.disposableMats.push(sideWallMat);
     const frameDarkMat = new T.MeshStandardMaterial({
-      color: "#262b32",
+      color: theme.trimColor ?? palette.accentColor,
       roughness: 0.36,
       metalness: 0.48,
     });
@@ -636,7 +724,10 @@ export class SciFiLabRenderer {
       opacity: 0.26,
       depthWrite: false,
     });
-    const backdropMat = new T.MeshBasicMaterial({ map: this.windowTex });
+    const backdropMat = new T.MeshBasicMaterial({
+      map: this.windowTex,
+      color: theme.windowTint ?? palette.skyColor,
+    });
     backdropMat.color.multiplyScalar(1.52);
     const wallSegment = (x: number, z: number, distance: number) => {
       const wall = group(room);
@@ -656,7 +747,13 @@ export class SciFiLabRenderer {
     );
 
     // Porcelain tiled floor
-    m.box(room, floorMat, 0, -0.06, 0, 16, 0.12, 12);
+    const floor = m.box(room, floorMat, 0, -0.06, 0, 16, 0.12, 12);
+    // Three shares one internal depth material across ordinary sun-shadow
+    // casters. Capture it on the first pass so its shader is released too.
+    floor.onBeforeShadow = (_r, _scene, _camera, _shadow, _geo, depth) => {
+      this.disposableMats.push(depth);
+      floor.onBeforeShadow = () => {};
+    };
 
     const buildCabinetBench = (
       x: number,
@@ -759,7 +856,6 @@ export class SciFiLabRenderer {
       const sx = s * 5.45;
       m.box(room, steelMat, sx, 0.985, 3.55, 0.96, 0.03, 0.78, 0.02);
       m.box(room, "#58636d", sx, 1.002, 3.55, 0.82, 0.02, 0.64, 0.015);
-      this.loadGlbInto(group(room, sx, 1.0, 3.94), "tap.glb", 0.58, Math.PI);
       m.tube(room, steelMat, sx, 1.015, 3.58, 0.047, 0.005);
       m.tube(room, recessMat, sx, 1.019, 3.58, 0.033, 0.004);
 
@@ -786,18 +882,10 @@ export class SciFiLabRenderer {
         m.mountProp!(group(run, at, 1.706, 0.21), "reagent_set");
       }
       m.bake(run);
-      this.loadGlbInto(
-        group(room, s * 4.91, counterHeight, -1.74),
-        "rack.glb",
-        0.31,
-        (-s * Math.PI) / 2,
-      );
-      this.loadGlbInto(group(room, s * 1.85, counterHeight, -3.71), "balance.glb", 0.57, -s * 0.2);
     }
     const south = wallSegment(0, 1, 5.12);
     m.box(south, wallMat, 0, 1.99, 5.38, 13.4, 4, 0.21);
     for (const sign of [-1, 1]) {
-      this.loadGlbInto(group(south, sign * 5.48, 0, 4.826), "refrigerator.glb", 2.34, Math.PI);
       m.box(south, frameDarkMat, sign * 2.84, 2.08, 5.21, 3.41, 1.64, 0.096, 0.012);
       for (let pane = -1; pane <= 1; pane++) {
         m.box(south, "#465f69", sign * 2.84 + pane * 1.112, 2.08, 5.147, 1.078, 1.53, 0.026);
@@ -846,16 +934,7 @@ export class SciFiLabRenderer {
     grid.traverse((o) => {
       o.castShadow = false;
     });
-    // Corner workstations
-    for (const s of [-1, 1]) {
-      const hoodSlot = group(room, s * 5.42, counterHeight, -3.52);
-      this.loadGlbInto(hoodSlot, "fume_hood.glb", 1.52, s < 0 ? 0.35 : -0.35);
-    }
-
-    // Architectural lab potted plant + realistic rolling laboratory stool
-    const plant = group(room, -5.55, counterHeight, 1.95);
-    this.loadGlbInto(plant, "plant.glb", 0.87);
-    this.loadGlbInto(group(room, 3.99, 0, 1.84), "stool.glb", 0.61, -0.36);
+    return south;
   }
 
   private loadGlbInto(
@@ -865,18 +944,18 @@ export class SciFiLabRenderer {
     rotY = 0,
     onLoaded?: (root: T.Group) => void,
     yOffset = 0,
+    contactShadow = true,
   ): void {
     const url = `${import.meta.env.BASE_URL}models/${file}`;
     let source = this.glbSources.get(url);
     if (!source) {
       source = this.loader.loadAsync(url).then((gltf) => {
         if (this.disposed) {
-          gltf.scene.traverse((obj) => {
-            if (!(obj instanceof T.Mesh)) return;
-            obj.geometry.dispose();
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const mat of mats) mat.dispose();
-          });
+          // A switch may finish before the browser decodes embedded textures.
+          const geos = new Set<T.BufferGeometry>(),
+            mats = new Set<T.Material>();
+          collectResources(gltf.scene, geos, mats);
+          disposeResources(geos, mats);
           return gltf.scene;
         }
         const finishes = new Map<T.Material, T.Material>();
@@ -939,7 +1018,7 @@ export class SciFiLabRenderer {
                   );
               };
             } else if (name.startsWith("prism")) {
-              mat.color.lerp(this.lightColor.set(liquids.crystal!), 0.44);
+              mat.color.lerp(this.lightColor.set("#dff4ff"), 0.44);
               mat.transparent = true;
               mat.opacity = 0.79;
               mat.envMapIntensity = 2.1;
@@ -997,6 +1076,7 @@ export class SciFiLabRenderer {
         const root = template.clone(true);
         if (targetHeight === null) {
           parent.add(root);
+          onLoaded?.(root);
           return;
         }
         root.rotation.y = rotY;
@@ -1011,7 +1091,7 @@ export class SciFiLabRenderer {
         root.position.set(-center.x, yOffset - scaledBox.min.y, -center.z);
 
         parent.add(root);
-        if (file !== "robot_arm.glb" && file !== "extractor.glb") {
+        if (contactShadow) {
           const shade = this.models.contact(
             parent,
             0,
@@ -1036,6 +1116,13 @@ export class SciFiLabRenderer {
     const box = new T.Mesh(geo, mat);
     box.position.set(x, counterHeight + h * 0.5, z);
     box.userData.stationId = stationId;
+    const spec = this.level.stations.find((st) => st.id === stationId);
+    box.userData.clearance =
+      spec?.kind === "deliver"
+        ? 2.47
+        : spec?.kind === "extinguisher"
+          ? 2.22
+          : this.plugin?.cameraClearance?.[spec?.stationType ?? ""];
     this.scene.add(box);
     this.stationPickMeshes.push(box);
   }
@@ -1054,13 +1141,14 @@ export class SciFiLabRenderer {
   private buildRealisticStation(spec: LevelStationSpec, [x, z]: [number, number]): void {
     const m = this.models;
     const base = group(this.scene, x, counterHeight, z);
-    if (spec.stationType === "extractor" || spec.stationType === "stirrer") {
+    const sideBench = Math.abs(x) > 4.5;
+    if (sideBench) {
       x -= Math.sign(x) * 0.58;
       base.position.x = x;
     }
     const anchor = base.getWorldPosition(new T.Vector3());
     this.stationAnchors.set(spec.id, anchor);
-    const accent = spec.tint ?? "#288f86";
+    const accent = spec.tint ?? this.level.theme.accentColor;
 
     this.addStationPickBox(spec.id, x, z, spec.kind === "deliver" ? 1.65 : 1.3, 1.45, 1.25);
 
@@ -1072,13 +1160,19 @@ export class SciFiLabRenderer {
     }
 
     if (spec.kind === "source") {
-      const liquidColor = liquids[spec.providesItem!] ?? accent;
+      const item = spec.providesItem!;
+      const liquidColor = liquids[item] ?? accent;
       this.createSpillTray(base, 1.24, 0.88, liquidColor);
 
       for (const bx of [-0.3, 0.3]) {
         const bottleSlot = group(base, bx, 0.035, -0.06);
         this.loadGlbInto(bottleSlot, "reagent_bottle.glb", 0.56, bx < 0 ? 0.2 : -0.35);
         m.tube(bottleSlot, liquidColor, 0, 0.381, 0, 0.132, 0.014);
+      }
+      if (!sampleProfile(item).flask) {
+        const sample = makeSample(m, group(base, 0, 0.036, 0.183), item);
+        sample.rotation.y = 0.4;
+        return;
       }
       const flaskSlot = group(base, 0, 0.036, 0.183);
       this.loadGlbInto(flaskSlot, "cork.glb", 0.077);
@@ -1108,6 +1202,7 @@ export class SciFiLabRenderer {
       m.mountProp!(belt, "conveyor");
       for (const sign of [-1, 1]) m.box(belt, ledMat, sign * 0.566, 0.214, 0, 0.019, 0.005, 0.46);
       m.contact(belt, 0, 0, 1.69, 0.85);
+      this.deliveryId = spec.id;
       this.robotBeltFlaskAnchor = group(belt, 0, 0.181, 0);
       return;
     }
@@ -1151,16 +1246,17 @@ export class SciFiLabRenderer {
         this.createSpillTray(base, 1.02, 0.86, "#2c7a8c");
         // Removable deep seat on the staging mat.
         const seat = group(base, 0, 0.037, 0);
-        this.loadGlbInto(seat, "cork.glb", 0.106);
-        const stashMap = sampleRack(m, base);
+        const hasSeat = this.sampleIds.some((id) => sampleProfile(id).flask);
+        if (hasSeat) this.loadGlbInto(seat, "cork.glb", 0.106);
+        const stashMap = sampleRack(m, base, this.sampleIds);
         for (const [id, sample] of stashMap) {
           sample.scale.setScalar(1.38);
-          sample.position.y = id === "crystal" || id === "extinguisher" ? 0.037 : 0.11;
+          sample.position.y = sampleProfile(id).flask ? 0.11 : 0.037;
         }
         this.updates.push((w, _dt, t) => {
           const st = w.stations[spec.id];
           if (!st) return;
-          seat.visible = st.stash !== "crystal" && st.stash !== "extinguisher";
+          seat.visible = hasSeat && (!st.stash || !!sampleProfile(st.stash).flask);
           for (const [id, obj] of stashMap) {
             obj.visible = id === st.stash;
             if (obj.visible) obj.rotation.y = Math.sin(t * 0.8) * 0.15;
@@ -1171,8 +1267,8 @@ export class SciFiLabRenderer {
     }
 
     // PROCESSORS: Authentic LabReplica Instruments with Close-Up Mechanical Animations
-    const trayW = spec.stationType === "extractor" || spec.stationType === "stirrer" ? 0.98 : 1.24;
-    const trayD = spec.stationType === "extractor" || spec.stationType === "stirrer" ? 0.92 : 1.04;
+    const trayW = sideBench ? 0.98 : 1.24;
+    const trayD = sideBench ? 0.92 : 1.04;
     this.createSpillTray(base, trayW, trayD, accent);
 
     const statusLedMat = new T.MeshStandardMaterial({
@@ -1212,56 +1308,108 @@ export class SciFiLabRenderer {
       }
     };
 
-    // All attachments below use the GLB's metric coordinate system. They
-    // inherit the same scale, orientation and carriage motion as the glass.
-    const station = spec.id;
-    const control = (node: T.Object3D | undefined) => {
-      if (node) this.handTargets.set(station, node);
-    };
-    const inlet = (node: T.Object3D) => this.inlets.set(station, node);
-    const charge = (w: WorldState, st: StationState) => {
-      if (w.mode === "ready") return 0.83;
-      if (!st.left && !st.input.length && !st.ready) return 0;
-      const double = spec.stationType === "photoreactor" || spec.stationType === "stirrer";
-      const target = double && !st.left && !st.ready ? 0.5 : 1;
-      let pending = 0;
-      for (const p of this.activePours) {
-        if (p.stationId === station && p.age < p.duration)
-          pending += 1 - smooth(p.age / p.duration, 0.31, 0.82);
+    const pos: [number, number] = [x, z];
+    if (
+      this.plugin?.buildProcessorStation(this.bay, spec, base, anchor, pos, updateProcessorCommon)
+    )
+      return;
+
+    // An unregistered instrument still has working controls, inlet, reaction and status.
+    this.buildAuxiliaryPanels(base, spec, pos);
+    const body = group(base);
+    body.rotation.y = sideBench ? (-Math.sign(x) * Math.PI) / 2 : 0;
+    m.box(body, "#354151", 0, 0.14, 0, 0.8, 0.2, 0.69, 0.045);
+    m.box(body, m.steel, 0, 0.247, 0, 0.77, 0.025, 0.66, 0.01);
+    m.box(body, accent, 0, 0.17, 0.346, 0.37, 0.048, 0.009);
+    const dial = group(body, 0.27, 0.15, 0.36);
+    m.tube(dial, m.steel, 0, 0, 0, 0.056, 0.05).rotation.x = Math.PI / 2;
+    m.box(dial, "#17222a", 0, 0.026, 0.026, 0.01, 0.048, 0.003);
+    this.handTargets.set(spec.id, dial);
+    m.tube(body, m.glass, 0, 0.5, 0, 0.22, 0.48);
+    for (const y of [0.28, 0.74]) m.ring(body, m.steel, 0, y, 0, 0.22, 0.02);
+    this.inlets.set(spec.id, group(body, 0, 0.75, 0));
+    const fluid = m.fluid(body, accent, () => 0.207);
+    const product = Object.values(this.bay.discipline.recipes).find(
+      (r) => r.stationType === spec.stationType,
+    )?.output;
+    this.updates.push((world, dt, t) => {
+      const st = world.stations[spec.id];
+      if (!st) return;
+      updateProcessorCommon(st, dt, t);
+      dial.rotation.z = -1.6 * st.heat - 0.34 * st.taps;
+      if (product) this.tintMixtureFluid(fluid, st, world.mode === "ready", product);
+      fluid.fill(0.28, 0.28 + 0.38 * this.computeCharge(world, st, spec));
+    });
+  }
+
+  private computeCharge(w: WorldState, st: StationState, spec: LevelStationSpec): number {
+    if (w.mode === "ready") return 0.83;
+    if (!st.left && !st.input.length && !st.ready) return 0;
+    const recipes = this.bay.discipline.recipes;
+    let recipe = recipes[st.activeRecipeId ?? st.out];
+    if (!recipe) {
+      for (const key in recipes) {
+        const candidate = recipes[key]!;
+        if (candidate.stationType === spec.stationType && candidate.inputs.includes(st.input[0]!)) {
+          recipe = candidate;
+          break;
+        }
       }
-      return Math.max(0, target - pending * (double ? 0.5 : 1));
-    };
-    // Inputs stay in the simulation until collection. Weight each by how
-    // much has actually left the corresponding hand, in either pour order.
-    const mixture = new T.Color(),
-      second = new T.Color();
-    const poured = (item: string) => {
-      for (const pour of this.activePours)
-        if (pour.stationId === station && pour.item === item && pour.age < pour.duration)
-          return smooth(pour.age / pour.duration, 0.31, 0.82);
-      return 1;
-    };
-    const react = (
-      fluid: ReturnType<LabModels["fluid"]>,
-      st: StationState,
-      preview: boolean,
-      product: string,
-    ) => {
-      const recipe = ORGANIC_DISCIPLINE.recipes[product]!;
-      const first = st.input[0] ?? recipe.inputs[0]!;
-      const next = st.input[1] ?? (preview ? recipe.inputs[1] : undefined);
-      mixture.set(liquids[first]!);
-      const progress = st.ready ? 1 : preview ? 0.62 : st.left > 0 ? 1 - st.left / st.duration : 0;
-      let converted = st.ready ? 1 : 0;
-      if (next) {
-        const a = poured(first),
-          b = poured(next);
-        mixture.lerp(second.set(liquids[next]!), b / Math.max(0.001, a + b));
-        converted = Math.min(a, b) * (0.34 + 0.66 * smooth(progress, 0.03, 0.96));
-      }
-      const glow = product === "photoglow" ? 0.54 * converted : 0;
-      fluid.tint(mixture, liquids[st.out || product]!, converted, 0.16 + glow);
-    };
+    }
+    const count = recipe?.inputs.length || 1;
+    const target = st.left || st.ready ? 1 : Math.min(1, st.input.length / count);
+    let pending = 0;
+    for (const p of this.activePours) {
+      if (p.stationId === st.id && p.age < p.duration)
+        pending += 1 - smooth(p.age / p.duration, 0.31, 0.82);
+    }
+    return Math.max(0, target - pending / count);
+  }
+
+  // Inputs remain until collection. Weight each by how much has left the hand.
+  private poured(station: string, item: string) {
+    for (const pour of this.activePours)
+      if (pour.stationId === station && pour.item === item && pour.age < pour.duration)
+        return smooth(pour.age / pour.duration, 0.31, 0.82);
+    return 1;
+  }
+
+  private readonly mixture = new T.Color();
+  private readonly second = new T.Color();
+  private tintMixtureFluid(
+    fluid: ReturnType<LabModels["fluid"]>,
+    st: StationState,
+    preview: boolean,
+    product: string,
+  ) {
+    const recipe = this.bay.discipline.recipes[product];
+    if (!recipe) return;
+    const first = st.input[0] ?? recipe.inputs[0]!;
+    const next = st.input[1] ?? (preview ? recipe.inputs[1] : undefined);
+    const mixture = this.mixture.set(liquids[first]!);
+    const progress = st.ready ? 1 : preview ? 0.62 : st.left > 0 ? 1 - st.left / st.duration : 0;
+    let converted = recipe.inputs.length === 1 ? progress : st.ready ? 1 : 0;
+    if (next) {
+      const a = this.poured(st.id, first),
+        b = this.poured(st.id, next);
+      mixture.lerp(this.second.set(liquids[next]!), b / Math.max(0.001, a + b));
+      converted = Math.min(a, b) * (0.34 + 0.66 * smooth(progress, 0.03, 0.96));
+    }
+    const glow = (sampleProfile(product).glow ?? 0) * converted;
+    fluid.tint(mixture, liquids[st.out || product]!, converted, 0.16 + glow);
+  }
+
+  private buildAuxiliaryPanels(
+    base: T.Group,
+    spec: LevelStationSpec,
+    [x, z]: [number, number],
+    style: "dial" | "keys" = this.bay.discipline.stationSkills[spec.stationType ?? ""]?.kind ===
+    "hold"
+      ? "dial"
+      : "keys",
+  ) {
+    const station = spec.id,
+      m = this.models;
     // Auxiliary controls on the rear and side docks keep the operator
     // from reaching through an enclosure to touch its front panel.
     if (spec.docks.length > 1) {
@@ -1272,7 +1420,7 @@ export class SciFiLabRenderer {
         m.box(pad, "#3c444b", 0, 0.041, 0, 0.27, 0.082, 0.115, 0.011);
         m.box(pad, m.steel, 0, 0.084, 0, 0.256, 0.008, 0.105, 0.003);
         const keys: T.Object3D[] = [];
-        if (spec.stationType === "rotavap") {
+        if (style === "dial") {
           const dial = group(pad, 0, 0.102, 0);
           m.tube(dial, "#292e32", 0, 0, 0, 0.043, 0.039);
           m.box(dial, "#e8e8dd", 0, 0.02, 0.024, 0.005, 0.002, 0.025);
@@ -1304,310 +1452,6 @@ export class SciFiLabRenderer {
           });
       });
     }
-    const instrument = (
-      file: string,
-      height: number,
-      rotation: number,
-      setup: (
-        root: T.Group,
-      ) => (st: StationState, dt: number, t: number, amount: number, preview: boolean) => void,
-      y = 0.036,
-    ) => {
-      let animate: ReturnType<typeof setup> | undefined;
-      this.loadGlbInto(
-        base,
-        file + ".glb",
-        height,
-        rotation,
-        (root) => {
-          animate = setup(root);
-        },
-        y,
-      );
-      this.updates.push((w, dt, t) => {
-        const st = w.stations[station];
-        if (!st) return;
-        updateProcessorCommon(st, dt, t);
-        animate?.(st, dt, t, charge(w, st), w.mode === "ready");
-      });
-    };
-    if (spec.stationType === "rotavap") {
-      instrument("rotavap", 1.28, 0, (root) => {
-        const lift = captureJoint(root, "head_link", [0, 1, 0], "prismatic");
-        const spindle = captureJoint(root, "spindle_link", [0.8, -0.6, 0], "continuous");
-        const dial = captureJoint(root, "speed_link", [0, 0, 1], "continuous");
-        if (dial) control(group(dial.node, 0, 0, 0.031));
-        const carriage = group(lift!.node, 0.033, -0.302, 0.111);
-        const bath = group(root, 0.123, 0.172, 0.024);
-        // Water surrounds the bulb. Composite it before the sample so the
-        // bath surface never paints over the submerged reaction.
-        const water = m.solution("#85a8b6");
-        water.opacity = 0.46;
-        m.tube(bath, water, 0, 0, 0, 0.13, 0.003).renderOrder = 0;
-        const bulb = group(carriage, 0.1548, 0.1634, 0.036);
-        const film = m.fluid(bulb, liquids.extract!, (y) =>
-          Math.sqrt(Math.max(0, 0.055 ** 2 - y * y)),
-        );
-        const receiver = group(carriage, -0.151, 0.163, 0.036);
-        const distillate = m.fluid(receiver, liquids.extract!, (y) =>
-          Math.sqrt(Math.max(0, 0.069 ** 2 - y * y)),
-        );
-        m.graduations(bulb, -0.028, 0.028, (y) => Math.sqrt(0.058 ** 2 - y * y));
-        m.graduations(receiver, -0.036, 0.036, (y) => Math.sqrt(0.072 ** 2 - y * y));
-        const precipitate = group(bulb, 0, -0.046, 0);
-        m.mountProp!(precipitate, "quartz");
-        // A charging funnel feeds the evaporator through the head adapter.
-        const feed = group(carriage, 0.032, 0.291, 0.106);
-        m.lathe(feed, m.glass, [
-          [0.006, 0],
-          [0.006, 0.031],
-          [0.037, 0.065],
-          [0.037, 0.071],
-          [0.034, 0.071],
-          [0.034, 0.066],
-          [0.004, 0.031],
-          [0.004, 0],
-        ]);
-        m.ring(feed, m.lip, 0, 0.071, 0, 0.036, 0.002);
-        m.tube(feed, m.steel, 0, 0.004, -0.034, 0.006, 0.073).rotation.x = Math.PI / 2;
-        inlet(group(feed, 0, 0.071, 0));
-        const beads = Array.from({ length: 13 }, (_, i) => {
-          const a = i * 2.4;
-          return m.oval(
-            carriage,
-            m.glass,
-            -0.151 + 0.044 * Math.sin(a),
-            0.49,
-            0.036 + 0.044 * Math.cos(a),
-            0.0028,
-            0.005,
-            0.0028,
-          );
-        });
-        let angle = 0,
-          rpm = 0;
-        return (st, dt, t, amount, preview) => {
-          const busy = st.left > 0;
-          rpm = T.MathUtils.damp(rpm, busy ? 4 + st.heat * 10 : preview ? 2.4 : 0, 5, dt);
-          angle += rpm * dt;
-          const pct = st.ready ? 1 : busy ? 1 - st.left / st.duration : preview ? 0.42 : 0;
-          setJointValue(spindle, angle);
-          // Stay immersed in the heated bath while processing or awaiting collection
-          // (so dry-bath burnout is physically consistent); lift once collected or on fire.
-          setJointValue(lift, busy || (st.ready && !st.onFire) ? 0.024 : 0.067, dt, 4);
-          setJointValue(dial, busy ? 0.76 + st.heat * 1.75 : 0, dt, 9);
-          film.mesh.rotation.set(
-            0.024 * rpm * Math.cos(angle),
-            0,
-            0.037 * rpm + 0.074 * Math.sin(angle) * Math.min(1, rpm),
-          );
-          const feedColor = liquids[st.input[0] ?? "extract"]!;
-          const crystal = liquids[st.out || "crystal"]!;
-          const growth = smooth(pct, 0.52, 1);
-          film.tint(feedColor, crystal, growth ** 2);
-          film.fill(-0.054, -0.054 + 0.077 * amount * (1 - 0.94 * pct));
-          precipitate.visible = growth > 0;
-          precipitate.scale.setScalar(0.2 * growth);
-          // Condensed solvent in the receiving flask is clear colorless distillate,
-          // while solute concentrates and crystallizes inside the evaporating bulb.
-          distillate.tint("#dceaf0", "#eef6fa", 0.5, 0.04);
-          distillate.fill(-0.068, -0.068 + 0.059 * pct);
-          for (const [i, bead] of beads.entries()) {
-            bead.visible = busy || preview;
-            bead.position.y = 0.65 - 0.237 * ((t * (0.18 + 0.032 * (i % 4)) + i * 0.381) % 1) ** 2;
-          }
-          if (busy || preview)
-            this.vfx.emitSteam(
-              station,
-              x + 0.23,
-              counterHeight + 0.39,
-              z,
-              dt,
-              busy ? 0.65 + st.heat : 0.18,
-            );
-        };
-      });
-    } else if (spec.stationType === "photoreactor") {
-      const light = new T.PointLight("#7360e8", 0, 0.78, 2);
-      base.add(light);
-      const lamp = new T.MeshStandardMaterial({
-        color: "#212536",
-        emissive: "#5858da",
-        emissiveIntensity: 0,
-      });
-      this.disposableMats.push(lamp);
-      instrument("photoreactor", 0.84, 0, (root) => {
-        const head = captureJoint(root, "crosshead_link", [0, 1, 0], "prismatic");
-        const keys = ["outlet", "left", "right"].map((key) =>
-          captureJoint(root, key + "_link", [1, 0, 0], "revolute"),
-        );
-        const vial = group(head!.node, 0.018, -0.125, 0.069);
-        m.lathe(vial, m.glass, [
-          [0, 0],
-          [0.026, 0],
-          [0.031, 0.006],
-          [0.031, 0.088],
-          [0.029, 0.088],
-          [0.029, 0.006],
-          [0, 0.003],
-        ]);
-        m.ring(vial, m.lip, 0, 0.087, 0, 0.031, 0.002);
-        m.ring(vial, m.steel, 0, 0.017, 0, 0.032, 0.002);
-        inlet(group(vial, -0.017, 0.088, 0.012));
-        m.graduations(vial, 0.024, 0.08, () => 0.031);
-        const solution = m.fluid(vial, liquids.photoglow!, () => 0.028);
-        m.ring(root, lamp, 0, 0.355, 0, 0.081, 0.006);
-        m.tube(root, lamp, 0, 0.299, 0, 0.087, 0.003);
-        root.add(light);
-        light.position.set(0, 0.371, 0);
-        let previous = 0,
-          pulse = 0;
-        return (st, dt, _t, amount, preview) => {
-          const busy = st.left > 0 && amount > 0.94;
-          if (st.taps !== previous) pulse = 1;
-          previous = st.taps;
-          pulse *= Math.exp(-dt * 8);
-          control(keys[T.MathUtils.clamp(st.taps - 1, 0, 2)]?.node);
-          setJointValue(head, busy ? -0.025 : 0.014, dt, 6);
-          react(solution, st, preview, "photoglow");
-          solution.fill(0.004, 0.004 + amount * 0.062);
-          keys.forEach((key, i) =>
-            setJointValue(
-              key,
-              ((busy || st.ready) && i < st.taps) || (preview && i === 0) ? 0.17 : -0.17,
-              dt,
-              26,
-            ),
-          );
-          light.intensity = busy ? 0.33 + pulse * 0.33 : preview ? 0.085 : 0;
-          lamp.emissiveIntensity = busy ? 2.1 + pulse : preview ? 0.72 : 0;
-        };
-      });
-    } else if (spec.stationType === "stirrer") {
-      instrument("stirrer", 1.19, -Math.PI / 2, (root) => {
-        const dials = ["control1_link", "control2_link"].map((key) =>
-          captureJoint(root, key, [0, 0.894, 0.447], "revolute"),
-        );
-        control(dials[1]?.node);
-        const beaker = group(root, 0, 0.149, -0.031);
-        m.lathe(beaker, m.glass, [
-          [0, 0],
-          [0.048, 0],
-          [0.051, 0.003],
-          [0.051, 0.098],
-          [0.049, 0.098],
-          [0.049, 0.004],
-          [0, 0.004],
-        ]);
-        m.ring(beaker, m.lip, 0, 0.098, 0, 0.051, 0.002);
-        m.graduations(beaker, 0.012, 0.085, () => 0.051);
-        m.ring(beaker, m.lip, 0, 0.003, 0, 0.05, 0.0012);
-        inlet(group(beaker, 0, 0.098, 0.023));
-        const liquid = m.fluid(beaker, liquids.ester!, () => 0.048);
-        const stirBar = m.box(beaker, "#fbfcff", 0, 0.011, 0, 0.052, 0.011, 0.012, 0.005);
-        const orbit = group(beaker);
-        const bubbles = Array.from({ length: 11 }, (_, i) =>
-          m.oval(orbit, m.glass, 0.039 * Math.sin(i * 2.4), 0, 0.039 * Math.cos(i * 2.4), 0.0015),
-        );
-        let speed = 0;
-        return (st, dt, t, amount, preview) => {
-          const busy = st.left > 0;
-          speed = T.MathUtils.damp(speed, busy ? 13 + st.taps * 5 : preview ? 5 : 0, 4.8, dt);
-          stirBar.rotation.y += dt * speed;
-          orbit.rotation.y += dt * speed * 0.4;
-          orbit.visible = speed > 0.5;
-          const h = amount * 0.078;
-          react(liquid, st, preview, "ester");
-          liquid.fill(0.005, 0.005 + h, Math.min(0.72, speed * 0.035) * h);
-          bubbles.forEach((b, i) => (b.position.y = 0.006 + h * ((t * 0.88 + i * 0.618) % 1)));
-          setJointValue(dials[0], busy ? 1.15 : 0, dt, 8);
-          setJointValue(dials[1], busy ? 0.58 + st.taps * 0.3 : 0, dt, 12);
-          if (busy) this.vfx.emitSteam(station, x, counterHeight + 0.66, z, dt, 0.56);
-        };
-      });
-    } else if (spec.stationType === "extractor") {
-      // Raise both rails above the collection beaker, leaving a clear drip gap.
-      const deck = group(base);
-      m.contact(deck, 0, 0, 0.53, 0.53).position.y = 0.037;
-      for (const side of [-1, 1])
-        m.box(deck, m.steel, 0, 0.116, side * 0.223, 0.24, 0.16, 0.101, 0.01);
-      instrument(
-        "extractor",
-        0.78,
-        Math.PI / 2,
-        (root) => {
-          const valve = captureJoint(root, "stopcock_link", [1, 0, 0], "revolute");
-          if (valve) control(group(valve.node, 0.028, 0, 0.013));
-          inlet(group(root, 0, 0.297, 0.006));
-          const wall = [
-            [0.071, 0.002],
-            [0.086, 0.004],
-            [0.123, 0.014],
-            [0.17, 0.027],
-            [0.189, 0.0312],
-            [0.204, 0.0326],
-            [0.215, 0.0319],
-            [0.224, 0.0287],
-            [0.236, 0.022],
-            [0.245, 0.012],
-          ] as const;
-          function radius(y: number) {
-            const i = wall.findIndex((row) => row[0] >= y);
-            if (i <= 0) return 0.002;
-            const a = wall[i - 1]!,
-              b = wall[i]!;
-            return mix(a[1], b[1], (y - a[0]) / (b[0] - a[0])) * 0.988;
-          }
-          m.graduations(root, 0.135, 0.219, (y) => radius(y) + 0.0021, -0.52);
-          m.ring(root, m.lip, 0, 0.298, 0, 0.014, 0.0013);
-          // Upper waste aqueous phase separates pale & translucent while the denser
-          // emerald organic phase settles below and drains cleanly through the stopcock.
-          const upper = m.fluid(root, "#c4d0cc", radius);
-          const lower = m.fluid(root, liquids.crude!, radius);
-          const drop = m.oval(root, m.solution(liquids.extract!), 0, 0, 0, 0.0038, 0.006, 0.0038);
-          const cup = group(root, 0, -0.063, 0);
-          m.lathe(cup, m.glass, [
-            [0, 0],
-            [0.031, 0],
-            [0.033, 0.003],
-            [0.033, 0.038],
-            [0.031, 0.038],
-            [0.031, 0.004],
-            [0, 0.003],
-          ]);
-          m.ring(cup, m.lip, 0, 0.038, 0, 0.032, 0.0015);
-          m.graduations(cup, 0.007, 0.033, () => 0.033);
-          const collected = m.fluid(cup, liquids.extract!, () => 0.03);
-          return (st, dt, t, amount, preview) => {
-            const busy = st.left > 0;
-            const pct = preview
-              ? 0.42
-              : st.ready
-                ? 1
-                : busy
-                  ? smooth(1 - st.left / st.duration, 0.14, 0.99)
-                  : 0;
-            const drain = preview || (busy && amount > 0.92);
-            setJointValue(valve, drain ? 1.53 : 0, dt, 11);
-            const boundary = 0.072 + amount * 0.121 * (1 - pct ** 1.8);
-            const feed = liquids[st.input[0] ?? "crude"]!;
-            const product = liquids[st.out || "extract"]!;
-            const split = smooth(pct, 0, 0.42);
-            lower.tint(feed, product, split);
-            upper.tint(feed, "#c4d0cc", split);
-            collected.tint(product);
-            lower.fill(0.072, boundary);
-            upper.fill(boundary, 0.072 + amount * (0.158 - 0.033 * pct));
-            collected.fill(0.003, 0.003 + pct * 0.028);
-            const u = (t * 3.7) % 1;
-            drop.visible = drain;
-            drop.position.y = 0.007 - (0.067 - 0.028 * pct) * u ** 2;
-            drop.scale.y = 0.004 + 0.003 * u;
-          };
-        },
-        0.196,
-      );
-    }
   }
 
   private mountChoreographedRobotArm(): void {
@@ -1636,102 +1480,130 @@ export class SciFiLabRenderer {
     m.mountProp!(chute, "chute");
     chute.rotation.y = Math.PI;
     m.contact(chute, 0, 0, 0.9, 0.86);
-    const stock = sampleRack(m, this.scene);
-    this.loadGlbInto(shoulder, "robot_arm.glb", 1.3, 0, (root) => {
-      // Retain the source origin at the centre of the flange mounting bolt circle.
-      root.scale.setScalar(scale);
-      root.position.set(0, 0, 0);
-      root.rotation.y = -0.11783345;
-      const joint = (name: string, x: number, y: number, z: number, slider = false) =>
-        captureJoint(root, name + "_link", [x, y, z], slider ? "prismatic" : "revolute");
-      const turret = joint("turret", 0, 1, 0);
-      const upper = joint("upper", 0.4987417, 0.01, 0.866693);
-      const fore = joint("fore", 0.4987417, 0.01, 0.866693);
-      const roll = joint("roll", 0.2573992, 0.01146, 0.9662372);
-      const pitch = joint("pitch", 0.97386, 0.0490188, 0.2217971);
-      const tool = joint("tool", axis.x, axis.y, axis.z);
-      const front = joint("jawfront", 0.0009346, 0.0094149, -0.999955, true);
-      const rear = joint("jawrear", -0.0009346, -0.0094149, 0.999955, true);
-      if (!tool) return;
-      const grip = new T.Object3D();
-      grip.position.copy(axis).multiplyScalar(-0.21);
-      tool.node.add(grip);
-      const wristUp = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), axis);
-      let timer = -1,
-        idle = 0;
-      let flask: T.Group | undefined;
-      this.resetRobotArm = () => {
-        timer = -1;
-        idle = 0;
-        if (flask) {
-          flask.visible = false;
-          flask = undefined;
-        }
-      };
-      this.updates.push((world, dt) => {
-        if (timer < 0) {
-          idle += dt;
-          const item =
-            this.robotQueue.shift() ??
-            (world.mode === "ready" && idle > 1.15 ? "extract" : undefined);
-          if (item) {
-            timer = 0;
-            idle = 0;
-            // Crystals use a necked transport flask for the same jaw contact.
-            flask = stock.get(item === "crystal" ? "dispatchCrystal" : item)!;
-            flask.scale.setScalar(flaskScale);
-            flask.visible = true;
-            flask.position.copy(pickup);
-            flask.quaternion.identity();
+    const products = this.level.products.map((item) => sampleProfile(item).dispatch ?? item);
+    const stock = sampleRack(m, this.scene, products);
+    // The gripper closes on a fixed 78 mm diameter neck. A lifting frame
+    // puts plates, billets and narrow tubes at that same calibrated pickup.
+    for (const [id, sample] of stock) {
+      const profile = sampleProfile(id);
+      if (profile.flask) continue;
+      const frame = group(this.scene);
+      frame.visible = false;
+      m.box(frame, "#303e4d", 0, 0.012, 0, 0.366, 0.024, 0.296, 0.009);
+      for (const s of [-1, 1]) m.box(frame, m.steel, s * 0.174, 0.174, 0, 0.014, 0.32, 0.028);
+      m.box(frame, m.steel, 0, 0.334, 0, 0.362, 0.018, 0.028);
+      m.tube(frame, m.steel, 0, neck, 0, 0.039, 0.1);
+      m.ring(frame, this.level.theme.accentColor, 0, neck + 0.044, 0, 0.042, 0.006);
+      frame.add(sample);
+      sample.scale.setScalar(Math.min(0.77, 0.286 / profile.mouth));
+      sample.position.y = 0.024;
+      sample.visible = true;
+      stock.set(id, frame);
+    }
+    this.loadGlbInto(
+      shoulder,
+      "robot_arm.glb",
+      1.3,
+      0,
+      (root) => {
+        // Retain the source origin at the centre of the flange mounting bolt circle.
+        root.scale.setScalar(scale);
+        root.position.set(0, 0, 0);
+        root.rotation.y = -0.11783345;
+        const joint = (name: string, x: number, y: number, z: number, slider = false) =>
+          captureJoint(root, name + "_link", [x, y, z], slider ? "prismatic" : "revolute");
+        const turret = joint("turret", 0, 1, 0);
+        const upper = joint("upper", 0.4987417, 0.01, 0.866693);
+        const fore = joint("fore", 0.4987417, 0.01, 0.866693);
+        const roll = joint("roll", 0.2573992, 0.01146, 0.9662372);
+        const pitch = joint("pitch", 0.97386, 0.0490188, 0.2217971);
+        const tool = joint("tool", axis.x, axis.y, axis.z);
+        const front = joint("jawfront", 0.0009346, 0.0094149, -0.999955, true);
+        const rear = joint("jawrear", -0.0009346, -0.0094149, 0.999955, true);
+        if (!tool) return;
+        const grip = new T.Object3D();
+        grip.position.copy(axis).multiplyScalar(-0.21);
+        tool.node.add(grip);
+        const wristUp = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), axis);
+        let timer = -1,
+          idle = 0;
+        let flask: T.Group | undefined;
+        this.resetRobotArm = () => {
+          timer = -1;
+          idle = 0;
+          if (flask) {
+            flask.visible = false;
+            flask = undefined;
           }
-        }
-        if (timer >= 0) timer += dt;
-        const c = timer;
-        const lift =
-          1 -
-          smooth(c, 0.04, 0.56) +
-          smooth(c, 0.79, 1.19) -
-          0.5 * smooth(c, 1.96, 2.22) +
-          0.5 * smooth(c, 2.47, 2.79);
-        const swing = smooth(c, 1.18, 1.98) - smooth(c, 2.75, 3.52);
-        const closure = smooth(c, 0.56, 0.77) - smooth(c, 2.23, 2.44);
-        if (this.robotStatusLedMat) this.robotStatusLedMat.emissiveIntensity = c < 0 ? 0.15 : 0.86;
-        // Calibrated inverse poses for a vertical tool at 290 and 410 mm.
-        // Both turret endpoints lie on the same circle about the shoulder.
-        setJointValue(turret, mix(-0.42, 0.36, swing));
-        setJointValue(upper, -0.025 * lift);
-        setJointValue(fore, mix(0.088546, -0.220622, lift));
-        setJointValue(roll, mix(0.038159, 0.316064, lift));
-        setJointValue(pitch, mix(-0.065702, 0.032408, lift));
-        setJointValue(tool, 0.31 - 0.62 * swing);
-        setJointValue(front, closure * clampTravel);
-        setJointValue(rear, closure * clampTravel);
-        if (!flask) return;
-        if (c >= 0.77 && c <= 2.23) {
-          grip.getWorldQuaternion(flask.quaternion).multiply(wristUp);
-          grip
-            .getWorldPosition(flask.position)
-            .add(this.a.set(0, -neck * flaskScale, 0).applyQuaternion(flask.quaternion));
-        } else if (c > 2.23) {
-          // Keep the flask full-sized as it drops into the chute. Occlude it
-          // at counter height even when viewing the opening from above.
-          if (c <= 2.47) {
+        };
+        this.updates.push((world, dt) => {
+          if (timer < 0) {
+            idle += dt;
+            const item =
+              this.robotQueue.shift() ??
+              (world.mode === "ready" && idle > 1.15 ? this.level.products[0] : undefined);
+            if (item) {
+              flask = stock.get(sampleProfile(item).dispatch ?? item);
+              if (!flask) return;
+              timer = 0;
+              idle = 0;
+              flask.scale.setScalar(flaskScale);
+              flask.visible = true;
+              flask.position.copy(pickup);
+              flask.quaternion.identity();
+            }
+          }
+          if (timer >= 0) timer += dt;
+          const c = timer;
+          const lift =
+            1 -
+            smooth(c, 0.04, 0.56) +
+            smooth(c, 0.79, 1.19) -
+            0.5 * smooth(c, 1.96, 2.22) +
+            0.5 * smooth(c, 2.47, 2.79);
+          const swing = smooth(c, 1.18, 1.98) - smooth(c, 2.75, 3.52);
+          const closure = smooth(c, 0.56, 0.77) - smooth(c, 2.23, 2.44);
+          if (this.robotStatusLedMat)
+            this.robotStatusLedMat.emissiveIntensity = c < 0 ? 0.15 : 0.86;
+          // Calibrated inverse poses for a vertical tool at 290 and 410 mm.
+          // Both turret endpoints lie on the same circle about the shoulder.
+          setJointValue(turret, mix(-0.42, 0.36, swing));
+          setJointValue(upper, -0.025 * lift);
+          setJointValue(fore, mix(0.088546, -0.220622, lift));
+          setJointValue(roll, mix(0.038159, 0.316064, lift));
+          setJointValue(pitch, mix(-0.065702, 0.032408, lift));
+          setJointValue(tool, 0.31 - 0.62 * swing);
+          setJointValue(front, closure * clampTravel);
+          setJointValue(rear, closure * clampTravel);
+          if (!flask) return;
+          if (c >= 0.77 && c <= 2.23) {
             grip.getWorldQuaternion(flask.quaternion).multiply(wristUp);
             grip
               .getWorldPosition(flask.position)
               .add(this.a.set(0, -neck * flaskScale, 0).applyQuaternion(flask.quaternion));
-            flask.position.y -= 4.905 * (c - 2.23) ** 2;
-          } else {
-            flask.position.y = counterHeight + 0.3 - 4.905 * (c - 2.23) ** 2;
+          } else if (c > 2.23) {
+            // Keep the flask full-sized as it drops into the chute. Occlude it
+            // at counter height even when viewing the opening from above.
+            if (c <= 2.47) {
+              grip.getWorldQuaternion(flask.quaternion).multiply(wristUp);
+              grip
+                .getWorldPosition(flask.position)
+                .add(this.a.set(0, -neck * flaskScale, 0).applyQuaternion(flask.quaternion));
+              flask.position.y -= 4.905 * (c - 2.23) ** 2;
+            } else {
+              flask.position.y = counterHeight + 0.3 - 4.905 * (c - 2.23) ** 2;
+            }
+            flask.visible = flask.position.y + 0.47 * flaskScale > counterHeight;
           }
-          flask.visible = flask.position.y + 0.47 * flaskScale > counterHeight;
-        }
-        if (c >= 3.52) {
-          timer = -1;
-          flask = undefined;
-        }
-      });
-    });
+          if (c >= 3.52) {
+            timer = -1;
+            flask = undefined;
+          }
+        });
+      },
+      0,
+      false,
+    );
   }
 
   private makeStream() {
@@ -1776,7 +1648,7 @@ export class SciFiLabRenderer {
       pour.age += dt;
       stream.visible = !!load && !!target && u > 0.29 && u < 0.84;
       if (!stream.visible || !load || !target) continue;
-      const start = load.localToWorld(this.a.set(0, 0.455, 0.032));
+      const start = load.localToWorld(this.a.set(0, sampleProfile(pour.item).mouth, 0.032));
       const end = target.getWorldPosition(this.b);
       end.y -= 0.026;
       const position = stream.geometry.getAttribute("position");
@@ -1801,7 +1673,7 @@ export class SciFiLabRenderer {
 
   private mountResearcher(id: "p1" | "p2", characterId: string): void {
     const m = this.models;
-    const actor = researcher(m, this.scene, characterId);
+    const actor = researcher(m, this.scene, characterId, this.sampleIds);
     m.contact(actor.root, 0, 0.04, 1.05, 0.86);
 
     const marker = group(actor.root);
@@ -2008,7 +1880,9 @@ export class SciFiLabRenderer {
       const v = (u - 0.34) / 0.66;
       const destination = item.targetStationId;
       const port =
-        destination === "deliver" ? this.robotBeltFlaskAnchor : this.inlets.get(destination ?? "");
+        destination === this.deliveryId
+          ? this.robotBeltFlaskAnchor
+          : this.inlets.get(destination ?? "");
       const end =
         port?.getWorldPosition(this.a) ??
         this.a.set(item.to.x, destination ? 1.07 : 0.05, item.to.y);
@@ -2080,14 +1954,7 @@ export class SciFiLabRenderer {
         const influence = 1 - smooth(lateral, 0.21, 0.85);
         if (!influence) continue;
         const id = obstacle.userData.stationId;
-        const top =
-          id === "rotavap" || id === "deliver"
-            ? 2.47
-            : id === "extinguisher" || id === "stirrer"
-              ? 2.22
-              : this.inlets.has(id)
-                ? 2.01
-                : 1.61;
+        const top = obstacle.userData.clearance ?? (this.inlets.has(id) ? 2.01 : 1.61);
         const clear = this.currentLookAt.y + (top - this.currentLookAt.y) / Math.max(0.19, along);
         desiredPos.y = Math.max(desiredPos.y, mix(desiredPos.y, Math.min(3.65, clear), influence));
       }
@@ -2128,10 +1995,19 @@ export class SciFiLabRenderer {
       this.fillLight.color.lerp(this.lightColor.set("#9ab6d8"), Math.min(1, dt * 1.4));
       this.hemiLight.groundColor.lerp(this.lightColor.set("#b58c6d"), Math.min(1, dt * 1.4));
     } else {
-      this.sunLight.color.lerp(this.lightColor.set("#fff2dd"), Math.min(1, dt * 2));
+      this.sunLight.color.lerp(
+        this.lightColor.set(this.theme.sunColor ?? "#fff2dd"),
+        Math.min(1, dt * 2),
+      );
       this.sunLight.position.lerp(this.a.set(-7.5, 12.5, -6.0), Math.min(1, dt * 2));
-      this.fillLight.color.lerp(this.lightColor.set("#d6e6f7"), Math.min(1, dt * 2));
-      this.hemiLight.groundColor.lerp(this.lightColor.set("#b6afa4"), Math.min(1, dt * 2));
+      this.fillLight.color.lerp(
+        this.lightColor.set(this.theme.fillColor ?? this.level.theme.skyColor),
+        Math.min(1, dt * 2),
+      );
+      this.hemiLight.groundColor.lerp(
+        this.lightColor.set(this.theme.groundColor ?? this.level.theme.floorSecondary),
+        Math.min(1, dt * 2),
+      );
     }
 
     const guideId = world.mode === "running" ? world.guidance.targetStationId : "";
@@ -2155,24 +2031,41 @@ export class SciFiLabRenderer {
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     this.controls.abort();
     this.resizeObserver.disconnect();
     this.glbSources.clear();
-    this.sunLight.shadow.dispose();
     this.vfx.dispose();
+    this.scene.environment = null;
     this.envMap.dispose();
-    this.floorMaps.dispose();
-    this.epoxyMaps.dispose();
-    this.windowTex.dispose();
-    for (const g of new Set(this.disposableGeos)) g.dispose();
-    for (const mat of new Set(this.disposableMats)) mat.dispose();
-    for (const p of this.activePours) {
-      p.stream.removeFromParent();
-      p.stream.geometry.dispose();
-      p.stream.material.dispose();
-    }
-    this.models.dispose();
+    const geometries = new Set(this.disposableGeos);
+    const materials = new Set(this.disposableMats);
+    // Also covers plugin meshes, pour streams, wall/epoxy/floor maps, hidden
+    // samples and finishes that were cloned after the GLB was mounted.
+    collectResources(this.scene, geometries, materials);
+    this.models.dispose(geometries, materials);
+    this.scene.clear();
+    this.disposableGeos.length = this.disposableMats.length = this.updates.length = 0;
+    this.stationPickMeshes.length = this.cutaways.length = this.activePours.length = 0;
+    this.mountedPlayers.clear();
+    this.thrownMeshes.clear();
+    this.throwPool.clear();
+    this.spillMeshes.clear();
+    this.fireLights.clear();
+    this.stationAnchors.clear();
+    this.handTargets.clear();
+    this.inlets.clear();
+    this.remotePanels.clear();
+    this.resetRobotArm = undefined;
+    // StageRenderer immediately reuses this canvas and its WebGL2 context.
+    // Context loss is asynchronous and would invalidate the incoming room.
+    this.renderer.resetState();
+    // Three's state reset leaves the previous 2D texture upload flags set.
+    // WebGL2 rejects these flags when the next renderer creates 3D textures.
+    const gl = this.renderer.getContext();
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     this.renderer.dispose();
   }
 }

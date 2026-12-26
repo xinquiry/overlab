@@ -1,4 +1,5 @@
 import * as T from "three";
+import { DISCIPLINES, getDiscipline } from "../content/disciplines/index.ts";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -367,6 +368,21 @@ export class LabModels {
     return m;
   }
 
+  // One shared geometry per rack design, including the complete 8 x 12 array.
+  wells(parent: T.Group, paint: T.Material) {
+    const geometry = this.geo("96-wells", () => {
+      const well = new T.CylinderGeometry(0.011, 0.009, 0.012, 10);
+      const parts = Array.from({ length: 96 }, (_, i) =>
+        well.clone().translate(((i % 12) - 5.5) * 0.031, 0.072, (Math.floor(i / 12) - 3.5) * 0.031),
+      );
+      const merged = mergeGeometries(parts);
+      for (const part of parts) part.dispose();
+      well.dispose();
+      return merged;
+    });
+    this.mesh(parent, geometry, paint, 0, 0, 0);
+  }
+
   // Bake static subassemblies into one draw per finish. Moving joints stay separate.
   bake(node: T.Group) {
     const batches = new Map<T.Material, T.BufferGeometry[]>();
@@ -408,35 +424,104 @@ export class LabModels {
       this.mesh(node, g, mat, 0, 0, 0);
     }
   }
-  dispose() {
-    this.shadowMap?.dispose();
-    for (const g of this.geometries.values()) g.dispose();
+  /** Include cached resources even if a baked batch replaced its source meshes. */
+  dispose(geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()) {
+    for (const g of this.geometries.values()) geometries.add(g);
     for (const mat of [...this.paints.values(), this.solid, this.glass, this.lip, this.steel])
-      mat.dispose();
+      materials.add(mat);
+    this.geometries.clear();
+    this.paints.clear();
+    disposeResources(geometries, materials);
   }
 }
 
-export const liquids: Record<string, string> = {
-  crude: "#247a8c",
-  catalyst: "#7b46c4",
-  amber: "#d98218",
-  extract: "#19a88e",
-  photoglow: "#7e4ce8",
-  crystal: "#dff4ff",
-  ester: "#e59a1a",
-};
+/** GLB clones and procedural meshes often share finishes, maps and image data. */
+export function disposeResources(geometries: Set<T.BufferGeometry>, materials: Set<T.Material>) {
+  const textures = new Set<T.Texture>();
+  const images = new Set<ImageBitmap>();
+  for (const geometry of geometries) geometry.dispose();
+  for (const material of materials) {
+    for (const value of Object.values(material)) {
+      if (value instanceof T.Texture && !value.isRenderTargetTexture) textures.add(value);
+    }
+    if (material instanceof T.ShaderMaterial) {
+      for (const { value } of Object.values(material.uniforms)) {
+        if (value instanceof T.Texture && !value.isRenderTargetTexture) textures.add(value);
+      }
+    }
+    material.dispose();
+  }
+  for (const texture of textures) {
+    if (typeof ImageBitmap !== "undefined" && texture.image instanceof ImageBitmap)
+      images.add(texture.image);
+    texture.dispose();
+  }
+  for (const image of images) image.close();
+}
 
-export const organicSamples = [
-  "crude",
-  "catalyst",
-  "amber",
-  "extract",
-  "photoglow",
-  "crystal",
-  "ester",
-  "dispatchCrystal",
-  "extinguisher",
-];
+// Liquid colours come from the same definitions as simulation transfers.
+// Solids can have a different finish from the recipe card.
+export const liquids: Record<string, string> = {
+  crystal: "#dff4ff",
+  pellet: "#059669",
+  extinguisher: "#c4382f",
+};
+for (const discipline of Object.values(DISCIPLINES)) {
+  for (const item of Object.values(discipline.items)) {
+    liquids[item.id] ??=
+      item.pourColor ?? discipline.recipes[item.id]?.color ?? discipline.accentColor;
+  }
+}
+liquids.dispatchCrystal = liquids.crystal!;
+
+export function getSamplesForDiscipline(disciplineId: string): string[] {
+  const ids = Object.keys(getDiscipline(disciplineId)?.items ?? {}).filter(
+    (id) => id !== "extinguisher",
+  );
+  if (disciplineId === "organic") ids.push("dispatchCrystal");
+  ids.push("extinguisher");
+  return ids;
+}
+
+export const organicSamples = getSamplesForDiscipline("organic");
+export const allSampleIds = [...new Set(Object.keys(DISCIPLINES).flatMap(getSamplesForDiscipline))];
+
+// Left support and right grip positions (x, y), plus the pour origin, in metres.
+interface SampleProfile {
+  grip: [number, number, number, number];
+  mouth: number;
+  flask?: boolean;
+  glow?: number;
+  dispatch?: string;
+}
+const flask: SampleProfile = { grip: [-0.168, 0.102, 0.067, 0.366], mouth: 0.455, flask: true };
+const plate: SampleProfile = { grip: [-0.221, 0.04, 0.221, 0.04], mouth: 0.08 };
+const vial: SampleProfile = { grip: [-0.116, 0.088, 0.085, 0.352], mouth: 0.455 };
+const profiles: Record<string, SampleProfile> = {
+  "": flask,
+  extinguisher: vial,
+  photoglow: { ...flask, glow: 0.54 },
+  crystal: { grip: [-0.197, 0.041, 0.197, 0.041], mouth: 0.06, dispatch: "dispatchCrystal" },
+  precursor: { grip: [-0.161, 0.092, 0.161, 0.092], mouth: 0.28 },
+  ln2: { grip: [-0.148, 0.112, 0.1, 0.366], mouth: 0.455 },
+  ceramic: { grip: [-0.18, 0.04, 0.18, 0.04], mouth: 0.16, glow: 0.37 },
+  doped_ingot: { grip: [-0.18, 0.064, 0.18, 0.064], mouth: 0.145 },
+  superconductor: { grip: [-0.181, 0.039, 0.181, 0.039], mouth: 0.23, glow: 0.34 },
+  quantum_crystal: { grip: [-0.134, 0.123, 0.128, 0.213], mouth: 0.39, glow: 0.52 },
+  cell_stock: { grip: [-0.161, 0.1, 0.081, 0.349], mouth: 0.455 },
+  primer: { grip: [-0.075, 0.14, 0.081, 0.344], mouth: 0.455 },
+  pellet: { grip: [-0.089, 0.132, 0.086, 0.344], mouth: 0.455 },
+  buffer: { grip: [-0.142, 0.091, 0.094, 0.371], mouth: 0.455 },
+  aliquot: plate,
+  amplicon: { ...plate, glow: 0.58 },
+  fluor_assay: { ...plate, glow: 0.48 },
+  solvent_d: { grip: [-0.151, 0.115, 0.076, 0.36], mouth: 0.455 },
+  ir_profile: { grip: [-0.201, 0.027, 0.201, 0.027], mouth: 0.057, glow: 0.45 },
+  nmr_spectrum: { grip: [-0.057, 0.131, 0.056, 0.384], mouth: 0.56 },
+};
+export function sampleProfile(id: string): SampleProfile {
+  return profiles[id] ?? (organicSamples.includes(id) ? flask : vial);
+}
 
 export function sampleRack(m: LabModels, parent: T.Object3D, items = organicSamples) {
   const rack = new Map<string, T.Group>();
@@ -456,7 +541,7 @@ export const hornTip = new T.Vector3(-0.11, 0.545, 0.379);
 
 export function makeSample(m: LabModels, p: T.Object3D, id: string) {
   const sample = group(p);
-  const color = liquids[id === "dispatchCrystal" ? "crystal" : id] ?? "#adc5d1";
+  const color = liquids[id] ?? "#adc5d1";
   if (id === "crystal") {
     const dish = group(sample);
     dish.scale.setScalar(4.25);
@@ -466,7 +551,7 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
     m.mountProp?.(group(sample, 0, 0.006, 0), "quartz");
   } else if (id === "extinguisher" && m.mountProp) {
     m.mountProp(sample, id);
-  } else if (organicSamples.includes(id) && id !== "extinguisher") {
+  } else if (sampleProfile(id).flask) {
     const vessel = group(sample);
     vessel.scale.setScalar(flaskScale);
     m.flask(vessel);
@@ -480,6 +565,8 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
       fluid.fill(-0.142, 0.041);
       sample.userData.solution = fluid;
     }
+  } else if (sampleBuilders[id]) {
+    sampleBuilders[id](m, sample, color, id);
   } else {
     m.tube(sample, m.glass, 0, 0.21, 0, 0.162, 0.42);
     m.tube(sample, color, 0, 0.147, 0, 0.15, 0.27);
@@ -488,4 +575,360 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
   }
   if (!m.mountProp) m.bake(sample);
   return sample;
+}
+
+// Shared shapes keep their geometry and finishes in the room-local LabModels cache.
+type SampleBuilder = (m: LabModels, sample: T.Group, color: string, id: string) => void;
+const sampleBuilders: Record<string, SampleBuilder> = {
+  precursor: makeCrucible,
+  ln2: makeDewar,
+  ceramic: makeBillet,
+  doped_ingot: makeIngot,
+  superconductor: makeCrystal,
+  quantum_crystal: makeCrystal,
+  cell_stock: makeCultureFlask,
+  solvent_d: makeCultureFlask,
+  primer: makeMicrotube,
+  pellet: makeMicrotube,
+  buffer: makeBufferBottle,
+  aliquot: makeMicroplate,
+  amplicon: makeMicroplate,
+  fluor_assay: makeOpticalSlide,
+  ir_profile: makeOpticalSlide,
+  nmr_spectrum: makeNmrTube,
+  dopant: makeVial,
+  raw_sample: makeVial,
+  standard: makeVial,
+  fraction: makeVial,
+  gc_report: makeVial,
+};
+
+function makeCrucible(m: LabModels, sample: T.Group, color: string) {
+  m.lathe(sample, "#efe3d5", [
+    [0, 0],
+    [0.102, 0],
+    [0.15, 0.208],
+    [0.156, 0.22],
+    [0.156, 0.229],
+    [0.138, 0.229],
+    [0.13, 0.184],
+    [0, 0.184],
+  ]);
+  m.ring(sample, "#a7907c", 0, 0.013, 0, 0.103, 0.007);
+  const oxide = m.finish("oxide", { color, roughness: 0.97, flatShading: true });
+  m.lathe(
+    sample,
+    oxide,
+    [
+      [0.13, 0.185],
+      [0.136, 0.216],
+      [0.069, 0.264],
+      [0.022, 0.297],
+      [0, 0.302],
+    ],
+    18,
+  );
+}
+
+function makeDewar(m: LabModels, sample: T.Group, color: string) {
+  const frost = m.finish("dewar", {
+    color: "#b7d6e5",
+    metalness: 0.73,
+    roughness: 0.38,
+    clearcoat: 0.3,
+  });
+  m.lathe(sample, frost, [
+    [0, 0],
+    [0.109, 0],
+    [0.126, 0.024],
+    [0.126, 0.297],
+    [0.117, 0.321],
+    [0.069, 0.353],
+    [0.069, 0.43],
+    [0, 0.43],
+  ]);
+  m.tube(sample, "#253f53", 0, 0.029, 0, 0.13, 0.051);
+  m.tube(sample, color, 0, 0.22, 0, 0.127, 0.072);
+  m.tube(sample, m.steel, 0, 0.401, 0, 0.093, 0.061);
+  m.ring(sample, m.light("#b3f3ff"), 0, 0.377, 0, 0.091, 0.008);
+  m.tube(sample, color, 0, 0.444, 0, 0.08, 0.022);
+}
+
+function makeBillet(m: LabModels, sample: T.Group, color: string, id: string) {
+  m.box(sample, "#e4dccc", 0, 0.02, 0, 0.344, 0.04, 0.324, 0.011);
+  const kiln = m.finish(id, {
+    color,
+    roughness: 0.75,
+    emissive: color,
+    emissiveIntensity: 0.54,
+    flatShading: true,
+  });
+  m.lathe(
+    sample,
+    kiln,
+    [
+      [0, 0.04],
+      [0.14, 0.04],
+      [0.16, 0.058],
+      [0.16, 0.139],
+      [0.147, 0.156],
+      [0, 0.156],
+    ],
+    6,
+  );
+  m.lathe(
+    sample,
+    m.light("#ffb454"),
+    [
+      [0.161, 0.061],
+      [0.161, 0.07],
+    ],
+    6,
+  );
+}
+
+function makeIngot(m: LabModels, sample: T.Group, color: string, id: string) {
+  const alloy = m.finish(id, {
+    color,
+    roughness: 0.32,
+    metalness: 0.84,
+    anisotropy: 0.75,
+    envMapIntensity: 1.95,
+    flatShading: true,
+  });
+  const billet = m.lathe(
+    sample,
+    alloy,
+    [
+      [0, 0],
+      [0.15, 0],
+      [0.165, 0.016],
+      [0.122, 0.135],
+      [0.11, 0.145],
+      [0, 0.145],
+    ],
+    4,
+  );
+  billet.rotation.y = Math.PI / 4;
+  billet.scale.z = 0.83;
+  billet.scale.x = 1.49;
+  for (const x of [-0.061, -0.041, 0.068])
+    m.box(sample, "#79d6b5", x, 0.146, 0, 0.005, 0.003, 0.079);
+}
+
+function makeCrystal(m: LabModels, sample: T.Group, color: string, id: string) {
+  const disc = id === "superconductor";
+  const facet = m.finish(id, {
+    color,
+    roughness: 0.11,
+    clearcoat: 1,
+    transparent: true,
+    opacity: 0.69,
+    flatShading: true,
+    emissive: color,
+    emissiveIntensity: 0.29,
+    depthWrite: false,
+    side: T.DoubleSide,
+  });
+  if (disc) {
+    m.tube(sample, "#1e2b3c", 0, 0.038, 0, 0.166, 0.076);
+    m.ring(sample, m.steel, 0, 0.054, 0, 0.164, 0.006);
+    m.ring(sample, m.light(color), 0, 0.079, 0, 0.106, 0.005);
+    m.lathe(
+      sample,
+      facet,
+      [
+        [0, 0.128],
+        [0.115, 0.128],
+        [0.149, 0.152],
+        [0.149, 0.197],
+        [0.114, 0.228],
+        [0, 0.228],
+      ],
+      12,
+    );
+    m.tube(sample, m.light("#adf6ff"), 0, 0.176, 0, 0.108, 0.04);
+  } else {
+    m.lathe(
+      sample,
+      facet,
+      [
+        [0, 0],
+        [0.078, 0],
+        [0.128, 0.094],
+        [0.122, 0.282],
+        [0.051, 0.366],
+        [0, 0.394],
+      ],
+      7,
+    );
+    m.lathe(
+      sample,
+      m.light("#debaff"),
+      [
+        [0, 0.044],
+        [0.066, 0.124],
+        [0.058, 0.246],
+        [0, 0.34],
+      ],
+      5,
+    );
+  }
+}
+
+function makeCultureFlask(m: LabModels, sample: T.Group, color: string, id: string) {
+  const culture = id === "cell_stock";
+  const vessel = group(sample);
+  if (culture) vessel.scale.z = 0.68;
+  m.lathe(vessel, m.glass, [
+    [0, 0],
+    [0.124, 0],
+    [0.145, 0.026],
+    [0.142, 0.167],
+    [0.056, 0.302],
+    [0.056, 0.428],
+    [0, 0.428],
+  ]);
+  m.lathe(vessel, m.solution(color), [
+    [0, 0.009],
+    [0.117, 0.009],
+    [0.136, 0.03],
+    [0.134, 0.163],
+    [0.108, 0.203],
+    [0, 0.203],
+  ]).renderOrder = 1;
+  m.ring(vessel, m.lip, 0, 0.021, 0, 0.14, 0.006);
+  m.tube(vessel, culture ? "#19596c" : m.steel, 0, 0.418, 0, 0.074, 0.074);
+  m.ring(vessel, color, 0, 0.397, 0, 0.074, 0.005);
+  m.graduations(vessel, 0.035, 0.153, () => 0.145);
+}
+
+function makeMicrotube(m: LabModels, sample: T.Group, color: string, id: string) {
+  const centrifuge = id === "pellet";
+  const r = centrifuge ? 0.079 : 0.064;
+  m.lathe(sample, m.glass, [
+    [0, 0],
+    [0.016, 0],
+    [r, 0.14],
+    [r, 0.417],
+    [0, 0.417],
+  ]);
+  if (centrifuge) {
+    m.lathe(sample, color, [
+      [0, 0.006],
+      [0.013, 0.006],
+      [0.033, 0.058],
+      [0, 0.063],
+    ]);
+    m.lathe(
+      sample,
+      m.finish("supernatant", {
+        color: "#d8fff0",
+        transparent: true,
+        opacity: 0.29,
+        roughness: 0.09,
+        depthWrite: false,
+        clearcoat: 0.8,
+      }),
+      [
+        [0.033, 0.061],
+        [0.073, 0.145],
+        [0.073, 0.267],
+        [0, 0.267],
+      ],
+    ).renderOrder = 1;
+  } else {
+    m.lathe(sample, m.solution(color), [
+      [0, 0.008],
+      [0.013, 0.008],
+      [0.058, 0.144],
+      [0.058, 0.24],
+      [0, 0.24],
+    ]).renderOrder = 1;
+    m.box(sample, "#b9edfc", 0, 0.42, -0.086, 0.046, 0.019, 0.071, 0.007);
+  }
+  m.graduations(sample, 0.16, 0.366, () => r);
+  m.tube(sample, centrifuge ? "#205478" : "#bcf2fb", 0, 0.428, 0, r + 0.013, 0.054);
+  m.ring(sample, color, 0, 0.409, 0, r + 0.013, 0.005);
+}
+
+function makeBufferBottle(m: LabModels, sample: T.Group, color: string) {
+  m.box(sample, m.glass, 0, 0.161, 0, 0.248, 0.322, 0.216, 0.031);
+  m.box(sample, m.solution(color), 0, 0.119, 0, 0.228, 0.218, 0.196, 0.022).renderOrder = 1;
+  m.tube(sample, m.lip, 0, 0.346, 0, 0.073, 0.063);
+  m.tube(sample, "#43366f", 0, 0.413, 0, 0.086, 0.084);
+  m.ring(sample, color, 0, 0.381, 0, 0.086, 0.006);
+  m.box(sample, "#f8f9fe", 0, 0.173, 0.109, 0.151, 0.075, 0.002);
+  m.box(sample, color, 0, 0.193, 0.111, 0.126, 0.012, 0.002);
+}
+
+function makeMicroplate(m: LabModels, sample: T.Group, color: string, id: string) {
+  const pcr = id === "amplicon";
+  m.box(sample, pcr ? "#214063" : "#d8eeec", 0, 0.033, 0, 0.418, 0.066, 0.29, 0.014);
+  m.box(sample, pcr ? "#11314e" : "#4d727a", 0, 0.065, 0, 0.38, 0.007, 0.255, 0.004);
+  m.wells(
+    sample,
+    m.finish(id, { color, emissive: color, emissiveIntensity: pcr ? 1.8 : 0.32, clearcoat: 0.8 }),
+  );
+  m.box(sample, pcr ? m.light(color) : color, 0, 0.035, 0.145, 0.346, 0.011, 0.003);
+}
+
+function makeOpticalSlide(m: LabModels, sample: T.Group, color: string, id: string) {
+  const gel = id === "fluor_assay";
+  m.box(sample, "#172539", 0, 0.025, 0, gel ? 0.418 : 0.38, 0.05, gel ? 0.276 : 0.175, 0.012);
+  if (gel) {
+    m.box(sample, "#071127", 0, 0.052, 0, 0.367, 0.006, 0.238);
+    for (let lane = 0; lane < 7; lane++) {
+      for (let band = 0; band < 3; band++) {
+        const z = (band - 1) * 0.072 + 0.023 * Math.sin(lane * 3.7 + band);
+        m.box(
+          sample,
+          m.light((lane + band) % 3 ? color : "#22d3ee"),
+          (lane - 3) * 0.049,
+          0.057,
+          z,
+          0.032,
+          0.004,
+          0.011,
+        );
+      }
+    }
+  } else {
+    m.box(sample, m.steel, 0, 0.052, 0, 0.143, 0.009, 0.143, 0.006);
+    m.box(sample, m.light(color), 0, 0.059, 0, 0.085, 0.008, 0.085).rotation.y = Math.PI / 4;
+    for (const x of [-0.148, 0.148]) m.tube(sample, m.steel, x, 0.051, 0, 0.013, 0.006);
+  }
+}
+
+function makeNmrTube(m: LabModels, sample: T.Group, color: string) {
+  m.tube(sample, m.glass, 0, 0.276, 0, 0.037, 0.493);
+  m.oval(sample, m.glass, 0, 0.035, 0, 0.037, 0.035, 0.037);
+  m.tube(sample, m.solution(color), 0, 0.16, 0, 0.032, 0.284).renderOrder = 1;
+  m.tube(sample, "#273651", 0, 0.52, 0, 0.049, 0.08);
+  m.ring(sample, color, 0, 0.488, 0, 0.049, 0.004);
+}
+
+function makeVial(m: LabModels, sample: T.Group, color: string, id: string) {
+  const crimp = id === "raw_sample" || id === "gc_report";
+  const r = id === "standard" ? 0.076 : id === "gc_report" ? 0.112 : 0.098;
+  const neck = id === "fraction" ? r : r * 0.68;
+  m.lathe(sample, m.glass, [
+    [0, 0],
+    [r - 0.01, 0],
+    [r, 0.012],
+    [r, 0.317],
+    [neck, 0.349],
+    [neck, 0.41],
+    [0, 0.41],
+  ]);
+  m.tube(sample, m.solution(color), 0, 0.131, 0, r - 0.007, 0.236).renderOrder = 1;
+  m.ring(sample, m.lip, 0, 0.012, 0, r, 0.005);
+  m.graduations(sample, 0.045, 0.291, () => r);
+  m.tube(sample, crimp ? m.steel : "#1f2b3b", 0, 0.418, 0, neck + 0.012, 0.074);
+  m.tube(sample, crimp ? "#273347" : color, 0, 0.455, 0, neck * 0.62, 0.003);
+  m.ring(sample, crimp ? m.steel : color, 0, 0.388, 0, neck + 0.012, 0.005);
+  if (id === "gc_report") {
+    m.tube(sample, m.steel, 0, 0.077, 0, r + 0.005, 0.154);
+    m.tube(sample, m.light(color), 0, 0.124, 0, r + 0.006, 0.026);
+  }
 }
