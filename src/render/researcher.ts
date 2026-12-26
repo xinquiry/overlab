@@ -1,6 +1,6 @@
 import * as T from "three";
 import { getCharacter } from "../content/characters/index.ts";
-import type { PlayerState } from "../engine/types.ts";
+import type { PlayerState, SkillConfig } from "../engine/types.ts";
 import { group, LabModels, makeSample, sampleRack, sampleProfile, hornTip } from "./labModels.ts";
 
 // Cross sections and patches are specified in millimetres. The last channel
@@ -289,10 +289,21 @@ function makeHead(m: LabModels, body: T.Group, accent: T.MeshPhysicalMaterial) {
   return { head, readout, indicator };
 }
 
-export type ResearchAction =
-  | { kind: "pour" | "throw"; target: T.Vector3; progress: number; item: string }
-  | { kind: "adjust"; target: T.Vector3; progress: number; twist: number }
-  | { kind: "spray"; target: T.Vector3; progress: number };
+/** A persistent pose per player, including modifiers that can overlap an interaction. */
+export interface ResearchAction {
+  kind: "idle" | "insert" | "pour" | "throw" | "adjust" | "spray";
+  target: T.Vector3;
+  item: string;
+  progress: number;
+  twist: number;
+  insertPulse: number;
+  assistPulse: number;
+  assistKind: SkillConfig["kind"];
+  holdingHeat: number;
+  skatingTilt: { x: number; z: number };
+  freshGlow: number;
+  freshColor: string;
+}
 
 export function researcher(m: LabModels, parent: T.Object3D, id: string, items?: string[]) {
   const root = group(parent);
@@ -720,6 +731,8 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     return { leg, knee, arm, elbow, palm, fingers, s };
   });
   const load = group(hip, 0, 0.035, 0.47);
+  const glow = new T.PointLight(0xffffff, 0, 0.8, 1.5);
+  load.add(glow);
   const samples = m.mountProp ? sampleRack(m, load, items) : new Map<string, T.Group>();
   const upper = new T.Quaternion(),
     lower = new T.Quaternion(),
@@ -772,14 +785,14 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
   let oriented = false,
     stunAge = 0;
   const offset = new T.Vector3();
-  function update(p: PlayerState, t: number, dt: number, action?: ResearchAction) {
+  function update(p: PlayerState, t: number, dt: number, action: ResearchAction) {
     if (characterId !== p.characterId) {
       characterId = p.characterId;
       accent.color.set(getCharacter(characterId).accentColor);
       indicator.color.copy(accent.color);
       indicator.emissive.copy(accent.color);
     }
-    const aim = action?.target;
+    const aim = action.kind === "idle" ? undefined : action.target;
     const yaw = aim ? Math.atan2(aim.x - p.x, aim.z - p.y) : (p.face * Math.PI) / 4;
     const turn = Math.atan2(Math.sin(yaw - root.rotation.y), Math.cos(yaw - root.rotation.y));
     if (p.stun && !stunAge && oriented)
@@ -791,17 +804,23 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     offset.multiplyScalar(Math.exp(-dt * 13));
     root.position.set(p.x, 0, p.y).add(offset);
     root.rotation.y =
-      oriented && dt > 0 && action?.kind !== "spray"
-        ? root.rotation.y + turn * (1 - Math.exp(-dt * (action ? 32 : 20)))
+      oriented && dt > 0 && action.kind !== "spray"
+        ? root.rotation.y + turn * (1 - Math.exp(-dt * (aim ? 32 : 20)))
         : yaw;
     oriented = true;
     const phase = (p.walk * Math.PI) / 2,
       running = p.dash > 0;
-    const stride = Math.sin(phase) * (running ? 0.82 : 0.54);
-    const u = action?.progress ?? 0;
-    const pour = action?.kind === "pour";
-    const throwing = action?.kind === "throw";
-    const spray = action?.kind === "spray";
+    const { progress: u, insertPulse, assistPulse, holdingHeat, skatingTilt } = action;
+    const placing = action.kind === "insert";
+    const skid = Math.hypot(skatingTilt.x, skatingTilt.z);
+    const sideways =
+      Math.cos(root.rotation.y) * skatingTilt.x - Math.sin(root.rotation.y) * skatingTilt.z;
+    const stride = Math.sin(phase) * (running ? 0.82 : 0.54) * (1 - 0.68 * skid);
+    const tremor = holdingHeat ** 3 * Math.sin(t * 54);
+    const snap = assistPulse * (action.assistKind === "mash" ? 1 : 0.62);
+    const pour = action.kind === "pour";
+    const throwing = action.kind === "throw";
+    const spray = action.kind === "spray";
     const wind = throwing ? Math.sin(Math.PI * Math.min(1, u / 0.34)) : 0;
     const swing = throwing
       ? T.MathUtils.smoothstep(u, 0.17, 0.34) * (1 - T.MathUtils.smoothstep(u, 0.43, 0.9))
@@ -812,10 +831,10 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     const reach =
       t < p.reach ? Math.sin(Math.PI * T.MathUtils.clamp((p.reach - t) / 0.24, 0, 1)) : 0;
     const work =
-      action?.kind === "adjust"
+      action.kind === "adjust"
         ? u
-        : pour
-          ? Math.sin(Math.PI * u) ** 0.6
+        : pour || placing
+          ? insertPulse
           : spray
             ? 1
             : throwing
@@ -823,15 +842,23 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
               : reach * 0.65;
     const recoil = p.stun ? Math.sin(Math.min(1, stunAge / 0.34) * Math.PI) : 0;
     const stagger = p.stun ? Math.min(1, p.stun * 4) : 0;
-    const adjust = action?.kind === "adjust" ? work : 0;
+    const adjust = action.kind === "adjust" ? work : 0;
     const reachDistance = aim ? Math.hypot(aim.x - p.x, aim.z - p.y) : 0;
     const extend = adjust * T.MathUtils.smoothstep(reachDistance, 0.56, 0.86);
-    const lean = work * (pour ? 0.085 : spray ? 0.163 : aim && aim.y > 1.68 ? 0.29 : 0.42);
+    const lean =
+      work * (pour ? 0.21 : placing ? 0.32 : spray ? 0.163 : aim && aim.y > 1.68 ? 0.29 : 0.42) +
+      0.095 * snap +
+      0.014 * tremor +
+      0.16 * skid;
     hem.rotation.x = lean * 0.08;
     hem.scale.z = 1 + Math.abs(stride) * 0.39;
     hip.position.set(
       0.039 * stride,
-      0.96 - (p.walk ? 0.047 * Math.abs(stride) : -0.004 * Math.sin(t * 3)) - 0.08 * stagger,
+      0.96 -
+        (p.walk ? 0.047 * Math.abs(stride) : -0.004 * Math.sin(t * 3)) -
+        0.08 * stagger -
+        0.066 * skid -
+        0.025 * holdingHeat,
       work * 0.075 + 0.075 * extend - 0.081 * recoil,
     );
     body.rotation.set(
@@ -842,7 +869,7 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
         0.21 * wind +
         0.17 * swing,
       -0.078 * stride + 0.47 * wind - 0.37 * swing + 0.6 * extend,
-      0.036 * stride + stagger * 0.16 * Math.sin(stunAge * 12) - 0.16 * extend,
+      0.32 * sideways + 0.036 * stride + stagger * 0.16 * Math.sin(stunAge * 12) - 0.16 * extend,
     );
     head.rotation.set(
       0.045 +
@@ -856,8 +883,10 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     const blink = Math.pow(Math.max(0, Math.cos(t * 1.73 + 1.9)), 180);
     readout.scale.y = p.stun ? 0.24 : 1 - 0.84 * blink;
     indicator.emissiveIntensity = p.stun ? 0.09 : 0.45 + 0.52 * work + 0.22 * swing;
-    const item = pour || (throwing && u < 0.34) ? action.item : p.hand;
-    const carry = !!item && (pour || throwing || spray || t >= p.showHandAt);
+    const item = placing || pour || (throwing && u < 0.34) ? action.item : p.hand;
+    // The moving sample owns the mesh until the transfer completes. Keep
+    // solving both wrists against the hand socket throughout the handoff.
+    const carry = !!item && (placing || pour || throwing || spray || t >= p.showHandAt);
     const profile = sampleProfile(item);
     const extinguisher = item === "extinguisher";
     for (const sample of samples.values()) sample.visible = false;
@@ -903,6 +932,10 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
         T.MathUtils.smoothstep(u, 0, 0.29) * (1 - T.MathUtils.smoothstep(u, 0.84, 1)),
       );
       load.rotation.x = angle;
+    } else if (placing) {
+      load.position.y += 0.128 * insertPulse;
+      load.position.z += 0.223 * insertPulse;
+      load.rotation.x = 0.22 * insertPulse;
     } else if (throwing) {
       load.position.set(
         -0.25 * wind,
@@ -911,22 +944,29 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
       );
       load.rotation.x = -0.69 * wind + 0.46 * swing;
     }
-    if (carry) {
+    glow.intensity = carry && !placing && !pour ? 0.37 * action.freshGlow : 0;
+    if (glow.intensity) {
+      glow.position.set(0, profile.mouth * 0.6 + 0.11, 0.08);
+      glow.color.set(action.freshColor);
+    }
+    if (carry && !placing && !pour) {
       if (!samples.has(item)) samples.set(item, makeSample(m, load, item));
       const sample = samples.get(item)!;
       sample.visible = true;
       const liquid = sample.userData.solution as ReturnType<LabModels["fluid"]> | undefined;
       if (liquid) {
         liquid.mesh.quaternion.copy(load.quaternion).invert();
-        liquid.fill(-0.142, 0.041 - (pour ? 0.183 * T.MathUtils.smoothstep(u, 0.32, 0.8) : 0));
+        liquid.fill(-0.142, 0.041);
       }
     }
     for (const limb of limbs) {
       const { leg, knee, arm, elbow, palm, s } = limb;
       const bend =
-        (p.walk ? Math.max(0, -s * Math.cos(phase)) * (running ? 1.1 : 0.72) : 0) +
+        (p.walk ? Math.max(0, -s * Math.cos(phase)) * (running ? 1.1 : 0.72) * (1 - skid) : 0) +
+        0.44 * skid +
         stagger * (0.68 + 0.28 * s);
       leg.rotation.x = -stride * s - bend * 0.44 + recoil * s * 0.24;
+      leg.rotation.z = s * skid * 0.117;
       knee.rotation.x = bend;
       arm.rotation.set(
         stride * s - 0.13 - work * 0.38 - stagger * 1.13,
@@ -936,7 +976,7 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
       elbow.rotation.set(-0.23 - (running ? 0.69 : 0) - stagger * 1.22, 0, 0);
       palm.rotation.set(0, 0, 0);
       palm.position.set(0, -0.343, 0);
-      limb.fingers.rotation.z = -s * (carry ? 1.03 : action?.kind === "adjust" ? 0.58 : 0.08);
+      limb.fingers.rotation.z = -s * (carry ? 1.03 : action.kind === "adjust" ? 0.58 : 0.08);
       if (carry || throwing) {
         if (extinguisher) {
           if (s < 0) grip.set(hornTip.x - 0.056, hornTip.y - 0.041, 0.211);
@@ -955,10 +995,16 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
         grip.set(s < 0 ? lx : rx, s < 0 ? ly : ry, 0);
         if (ly !== ry) limb.fingers.rotation.z = -s * (s < 0 ? 0.06 : 0.62);
         reachHand(limb, load.localToWorld(grip), carry ? 1 : swing, tilt * 0.38);
-      } else if (action?.kind === "adjust") {
+      } else if (action.kind === "adjust") {
         const hand = point.copy(action.target);
-        if (s > 0) root.localToWorld(hand.set(0.31, 1.053, 0.355));
-        reachHand(limb, hand, work, s < 0 ? action.twist : 0);
+        if (s > 0) {
+          if (holdingHeat > 0 || (assistPulse && action.assistKind === "hold")) {
+            hand.x += 0.16 * Math.cos(root.rotation.y);
+            hand.z -= 0.16 * Math.sin(root.rotation.y);
+            hand.y -= 0.07;
+          } else root.localToWorld(hand.set(0.31, 1.053, 0.355));
+        } else hand.y += 0.013 * tremor - 0.064 * snap;
+        reachHand(limb, hand, work, s < 0 ? action.twist + 0.074 * tremor : -0.28 * holdingHeat);
       }
     }
   }

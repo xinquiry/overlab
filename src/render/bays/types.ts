@@ -23,6 +23,8 @@ export interface JointRig {
 /** Optional overrides of the level palette and daylight rig. Floor, counter
  * and window tints multiply the existing textures (white preserves them). */
 export interface BayRoomTheme {
+  darkMode?: boolean;
+  windowNight?: boolean;
   sunColor?: string;
   sunIntensity?: number;
   fillColor?: string;
@@ -97,6 +99,14 @@ export interface BayRenderContext {
     depth?: number,
   ): void;
   registerUpdate(this: void, fn: (world: WorldState, dt: number, t: number) => void): void;
+  /** Live, renderer-owned values. Read without mutating, including the world anchor. */
+  getStationImpulse(
+    this: void,
+    stationId: string,
+  ): { insert: number; assist: number; quench: number };
+  getStationAnchor(this: void, stationId: string): T.Vector3 | undefined;
+  /** May become available after the station GLB loads. Sample its world position each tick. */
+  getStationInlet(this: void, stationId: string): T.Object3D | undefined;
   registerHandTarget(this: void, stationId: string, node: T.Object3D): void;
   registerInlet(this: void, stationId: string, node: T.Object3D): void;
   /** Register resources that can be detached from the scene before teardown. */

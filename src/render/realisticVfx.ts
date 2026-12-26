@@ -114,7 +114,7 @@ function wetFilm(geometry: T.BufferGeometry) {
 }
 
 function makeSoftCloudTexture(
-  kind: "smoke" | "fire" | "spark" | "scorch" | "tongue" | "glint",
+  kind: "smoke" | "fire" | "spark" | "scorch" | "tongue" | "glint" | "ice" | "drop",
 ): T.CanvasTexture {
   const size = kind === "fire" || kind === "smoke" || kind === "tongue" ? 256 : 128;
   const c = document.createElement("canvas");
@@ -122,7 +122,32 @@ function makeSoftCloudTexture(
   const ctx = c.getContext("2d")!;
   const half = size / 2;
 
-  if (kind === "glint") {
+  if (kind === "ice") {
+    const facet = ctx.createLinearGradient(0, 0, size, 0);
+    facet.addColorStop(0, "#b4f1ff");
+    facet.addColorStop(0.49, "#ffffff");
+    facet.addColorStop(0.5, "#4ba2df");
+    facet.addColorStop(1, "#deffff");
+    ctx.fillStyle = facet;
+    ctx.beginPath();
+    ctx.moveTo(half, 3);
+    ctx.lineTo(size - 15, half);
+    ctx.lineTo(half, size - 3);
+    ctx.lineTo(15, half);
+    ctx.fill();
+  } else if (kind === "drop") {
+    const lens = ctx.createRadialGradient(half, half, 2, half, half, half);
+    lens.addColorStop(0, "#ffffff86");
+    lens.addColorStop(0.62, "#ffffffcc");
+    lens.addColorStop(0.74, "#99bada");
+    lens.addColorStop(0.79, "#ffffff00");
+    ctx.fillStyle = lens;
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(half * 0.74, half * 0.7, 12, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === "glint") {
     const g = ctx.createRadialGradient(half, half, 0, half, half, half);
     g.addColorStop(0, "#ffffff");
     g.addColorStop(0.15, "#ffffffef");
@@ -240,6 +265,8 @@ export class RealisticVfxSystem {
   private readonly smokeTex = makeSoftCloudTexture("smoke");
   private readonly tongueTex = makeSoftCloudTexture("tongue");
   private readonly fireTex = makeSoftCloudTexture("fire");
+  private readonly iceTex = makeSoftCloudTexture("ice");
+  private readonly dropTex = makeSoftCloudTexture("drop");
   private readonly glintTex = makeSoftCloudTexture("glint");
   private readonly sparkTex = makeSoftCloudTexture("spark");
   private readonly scorchTex = makeSoftCloudTexture("scorch");
@@ -341,27 +368,28 @@ export class RealisticVfxSystem {
         }),
       ),
   );
-  private readonly spareWaves: ShockwaveRing["mesh"][] = Array.from(
-    { length: 4 },
-    () =>
-      new T.Mesh(
-        this.shockGeo,
-        new T.MeshBasicMaterial({
-          color: "#fff0d4",
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.65,
-          side: T.DoubleSide,
-          depthWrite: false,
-        }),
-      ),
-  );
+  private waveIndex = 0;
+  private readonly shockwaves: ShockwaveRing[] = Array.from({ length: 12 }, () => {
+    const mesh = new T.Mesh(
+      this.shockGeo,
+      new T.MeshBasicMaterial({
+        color: "#fff0d4",
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.65,
+        side: T.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.visible = false;
+    return { mesh, mat: mesh.material, age: 0, duration: 0, maxRadius: 0 };
+  });
   private readonly standby = new T.Group();
   private readonly puffs: PuffSprite[] = [];
   private readonly debris: DebrisPiece[] = [];
   private readonly pooledFlashes: T.PointLight[] = [];
   private flashIdx = 0;
-  private readonly shockwaves: ShockwaveRing[] = [];
   private readonly scorches: ScorchDecal[] = [];
 
   private fireSpawnAccum = new Map<string, number>();
@@ -387,10 +415,10 @@ export class RealisticVfxSystem {
       ...this.films,
       ...this.spareFoam,
       ...this.spareScorches,
-      ...this.spareWaves,
       this.spareShards[0]!,
       this.spareSparks[0]!,
     );
+    for (const wave of this.shockwaves) this.scene.add(wave.mesh);
     for (const p of this.spareSprites) this.scene.add(p.sprite);
     const pos = this.shockGeo.getAttribute("position");
     const rgba = new T.BufferAttribute(new Float32Array(4 * pos.count), 4);
@@ -420,6 +448,8 @@ export class RealisticVfxSystem {
       this.smokeTex,
       this.sparkTex,
       this.glintTex,
+      this.iceTex,
+      this.dropTex,
       this.scorchTex,
     ])
       renderer.initTexture(texture);
@@ -550,14 +580,7 @@ export class RealisticVfxSystem {
     this.addFlash(x, y + 0.5, z, "#ffe2ad", 116);
 
     // 2. Rapidly expanding translucent blast shockwave ring
-    const sw = this.spareWaves.pop() ?? this.shockwaves.shift()!.mesh;
-    const swMat = sw.material;
-    swMat.opacity = 0.65;
-    sw.rotation.x = -Math.PI / 2;
-    sw.position.set(x, y + 0.12, z);
-    sw.scale.setScalar(0.18);
-    this.scene.add(sw);
-    this.shockwaves.push({ mesh: sw, mat: swMat, age: 0, duration: 0.32, maxRadius: 3.4 });
+    this.wave(x, y + 0.12, z, 0xfff0d4, 0.32, 3.4);
 
     this.addPuff({
       x,
@@ -836,6 +859,7 @@ export class RealisticVfxSystem {
   }
 
   // Separate clocks let a station run several emitters under the same stable ID.
+  private readonly skidClock = new Map<string, number>();
   private readonly mistClock = new Map<string, number>();
   private readonly heatClock = new Map<string, number>();
   private readonly bioClock = new Map<string, number>();
@@ -977,6 +1001,135 @@ export class RealisticVfxSystem {
       }
       if (Math.random() < 0.28) this.addFlash(x, y, z, tint, 0.28 * Math.min(2, intensity));
     }
+  }
+
+  private wave(
+    x: number,
+    y: number,
+    z: number,
+    color: T.ColorRepresentation,
+    duration: number,
+    radius: number,
+  ) {
+    const wave = this.shockwaves[this.waveIndex++ % this.shockwaves.length]!;
+    wave.age = 0;
+    wave.duration = duration;
+    wave.maxRadius = radius;
+    wave.mesh.position.set(x, y, z);
+    wave.mesh.scale.setScalar(0.18);
+    wave.mat.opacity = 0.65;
+    wave.mat.color.set(color);
+    wave.mesh.visible = true;
+  }
+
+  // Keep the sprite records mounted, including during rapid two-player mash inputs.
+  private scatter(
+    x: number,
+    y: number,
+    z: number,
+    color: T.ColorRepresentation,
+    count: number,
+    kind: "drop" | "spark" | "pulse" | "frost" | "skid",
+  ) {
+    const drop = kind === "drop",
+      pulse = kind === "pulse",
+      skid = kind === "skid";
+    const frost = skid || kind === "frost";
+    const size = skid ? 0.046 : drop ? 0.052 : frost ? 0.072 : 0.113;
+    const speed = pulse ? 2.65 : skid ? 0.62 : drop ? 1.12 : 1.75;
+    for (let i = 0; i < count; i++) {
+      const p = this.beginPuff(
+        frost ? this.iceTex : drop ? this.dropTex : this.glintTex,
+        x,
+        y,
+        z,
+        size,
+        1,
+        drop ? color : 0xffffff,
+        color,
+        !drop && !frost,
+      );
+      if (!p) return;
+      const angle = i * 2.4 + Math.random() * 0.42;
+      const v = speed * (0.55 + Math.random() * 0.65);
+      p.vx = Math.cos(angle) * v;
+      p.vz = Math.sin(angle) * v;
+      p.vy = pulse
+        ? Math.random() * 0.6
+        : (skid ? 0.54 : kind === "frost" ? 2.4 : 1.18) * (0.8 + Math.random());
+      p.drag = pulse ? 2.9 : 1.6;
+      p.gravity = pulse ? 0 : skid ? -6 : -10;
+      p.maxAge = (skid ? 0.19 : kind === "frost" ? 0.53 : 0.32) * (0.7 + Math.random() * 0.45);
+      p.endScale = 0.013;
+      p.aspect = drop ? 1.46 : pulse ? 2.8 : 2;
+      p.spin = (Math.random() - 0.5) * 12;
+    }
+  }
+
+  triggerInsertionSplash(x: number, y: number, z: number, color: string, isLiquid: boolean): void {
+    const tint = this.emissionColor.set(color).multiplyScalar(2.25);
+    this.addFlash(x, y + 0.1, z, tint, 1.25);
+    this.scatter(x, y, z, tint, isLiquid ? 16 : 10, isLiquid ? "drop" : "spark");
+    if (isLiquid) {
+      this.wave(x, y + 0.009, z, tint, 0.21, 0.16);
+      this.scatter(x, y, z, 0xe0faff, 5, "spark");
+    }
+  }
+
+  triggerAssistPulse(x: number, y: number, z: number, color: string): void {
+    const tint = this.emissionColor.set(color).multiplyScalar(3);
+    this.wave(x, y + 0.05, z, tint, 0.29, 0.55);
+    this.addFlash(x, y + 0.16, z, tint, 1.7);
+    this.scatter(x, y + 0.06, z, tint, 18, "pulse");
+  }
+
+  triggerThermalQuench(x: number, y: number, z: number): void {
+    this.addFlash(x, y + 0.29, z, 0xc8faff, 13);
+    this.wave(x, y, z, 0x84faff, 0.38, 0.86);
+    this.scatter(x, y, z, 0x62cdff, 28, "frost");
+    for (let i = 0; i < 25; i++) {
+      const p = this.beginPuff(this.smokeTex, x, y, z, 0.18, 0.72, 0xffffff, 0x99e8ff);
+      if (!p) break;
+      p.vx = Math.sin(i * 2.4) * 1.35;
+      p.vz = Math.cos(i * 2.4) * 1.35;
+      p.vy = 0.45 + Math.random() * 2.28;
+      p.gravity = -0.66;
+      p.drag = 1.9;
+      p.maxAge = 0.67 + Math.random() * 0.67;
+      p.endScale = 0.68 + Math.random() * 0.65;
+    }
+  }
+
+  triggerAirShowerBurst(x: number, y: number, z: number): void {
+    this.addFlash(x, y - 0.1, z, 0x7cffff, 4);
+    for (let i = 0; i < 48; i++) {
+      const jet = i < 16;
+      const p = this.beginPuff(
+        jet ? this.glintTex : this.smokeTex,
+        x + (i % 2 ? 0.21 : -0.21),
+        y,
+        z + ((Math.floor(i / 2) % 8) - 3.5) * 0.14,
+        jet ? 0.059 : 0.15,
+        jet ? 0.92 : 0.39,
+        0xbcffff,
+        0x6adaff,
+        jet,
+      );
+      if (!p) break;
+      p.aspect = jet ? 13 : 2.3;
+      p.mat.rotation = 0;
+      p.spin = 0;
+      p.vx = p.vz = 0;
+      p.vy = jet ? -6.8 : -2.2 - Math.random() * 3.4;
+      p.gravity = -2;
+      p.drag = 0;
+      p.maxAge = jet ? 0.34 : 0.65;
+      p.endScale = jet ? 0.095 : 0.46;
+    }
+  }
+
+  emitIceSkidSparks(id: string, x: number, z: number, dt: number): void {
+    this.scatter(x, 0.065, z, 0x68dfff, this.emissionCount(this.skidClock, id, dt, 42), "skid");
   }
 
   triggerIgnition(x: number, y: number, z: number) {
@@ -1239,13 +1392,11 @@ export class RealisticVfxSystem {
     }
 
     // Update shockwave rings
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
-      const s = this.shockwaves[i]!;
+    for (const s of this.shockwaves) {
+      if (!s.mesh.visible) continue;
       s.age += dt;
       if (s.age >= s.duration) {
-        s.mesh.removeFromParent();
-        this.spareWaves.push(s.mesh);
-        this.shockwaves.splice(i, 1);
+        s.mesh.visible = false;
         continue;
       }
       const u = s.age / s.duration;
@@ -1288,11 +1439,7 @@ export class RealisticVfxSystem {
       if (d.mesh.geometry === this.shardGeo) this.spareShards.push(d.mesh);
       else this.spareSparks.push(d.mesh);
     }
-    while (this.shockwaves.length > 0) {
-      const s = this.shockwaves.pop()!;
-      s.mesh.removeFromParent();
-      this.spareWaves.push(s.mesh);
-    }
+    for (const wave of this.shockwaves) wave.mesh.visible = false;
     while (this.scorches.length > 0) {
       const sc = this.scorches.pop()!;
       sc.mesh.removeFromParent();
@@ -1302,6 +1449,7 @@ export class RealisticVfxSystem {
       light.intensity = 0;
     }
     this.fireSpawnAccum.clear();
+    this.skidClock.clear();
     this.mistClock.clear();
     this.heatClock.clear();
     this.bioClock.clear();
@@ -1316,7 +1464,11 @@ export class RealisticVfxSystem {
       film.removeFromParent();
       film.material.dispose();
     }
-    for (const mesh of [...this.spareWaves, ...this.spareScorches]) mesh.material.dispose();
+    for (const wave of this.shockwaves) {
+      wave.mesh.removeFromParent();
+      wave.mat.dispose();
+    }
+    for (const mesh of this.spareScorches) mesh.material.dispose();
     for (const f of this.spareFoam) f.dispose();
     for (const p of this.spareSprites) {
       p.sprite.removeFromParent();
@@ -1324,6 +1476,8 @@ export class RealisticVfxSystem {
     }
     this.spareSprites[0]?.sprite.geometry.dispose();
     this.glintTex.dispose();
+    this.dropTex.dispose();
+    this.iceTex.dispose();
     this.foamMat.dispose();
     this.foamGeo.dispose();
     this.smokeTex.dispose();

@@ -48,19 +48,95 @@ interface Flight {
   rotation: T.Quaternion;
 }
 
-interface ActivePour3D {
+interface Insertion {
+  rack: Map<string, T.Group>;
+  mesh?: T.Group;
+  start: T.Vector3;
+  rotation: T.Quaternion;
+  picking: boolean;
+  pouring: boolean;
+  liquid: boolean;
+  quench: boolean;
+  color: string;
   playerId: "p1" | "p2";
   item: string;
   stationId: string;
-  stream: T.Mesh<T.PlaneGeometry, T.MeshPhysicalMaterial>;
+  stream?: T.Mesh<T.PlaneGeometry, T.MeshPhysicalMaterial>;
   age: number;
   duration: number;
 }
 
+const arcDuration = 0.3;
 const sprayDuration = 0.68;
 const rotationStep = new T.Quaternion();
 const smooth = T.MathUtils.smoothstep;
 const mix = T.MathUtils.lerp;
+
+function roomTheme(level: LevelDefinition, base: BayRoomTheme): BayRoomTheme {
+  const bio = level.lab?.bayPreset === "bio";
+  if (!bio && level.lab?.bayPreset !== "robot" && !base.darkMode && !base.windowNight) return base;
+  // Older bay plugins supply a daylight palette. A night-aware plugin can
+  // override the twilight defaults without reintroducing daylight glare.
+  const overrides = base.darkMode || base.windowNight ? base : {};
+  return {
+    ...base,
+    sunColor: bio ? "#aa9bff" : "#92baff",
+    fillColor: bio ? "#76ffef" : "#7fcbff",
+    hemiColor: "#bccbff",
+    groundColor: level.theme.floorSecondary,
+    bounceColor: bio ? "#47fff2" : "#65baff",
+    environmentIntensity: 0.19,
+    wallColor: level.theme.wallColor,
+    cabinetColor: bio ? "#355461" : "#364460",
+    floorTint: bio ? "#546086" : "#485878",
+    skyColor: level.theme.skyColor,
+    fogColor: level.theme.skyColor,
+    windowTint: "#ffffff",
+    ...overrides,
+    darkMode: true,
+    windowNight: true,
+    sunIntensity: Math.min(base.sunIntensity ?? 0.83, 0.83),
+    hemiIntensity: Math.min(base.hemiIntensity ?? 0.34, 0.34),
+    fillIntensity: Math.min(base.fillIntensity ?? 0.47, 0.47),
+    bounceIntensity: Math.min(base.bounceIntensity ?? 3.8, 3.8),
+  };
+}
+
+function nightSkyline(bio: boolean) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 2048;
+  canvas.height = 640;
+  const ctx = canvas.getContext("2d")!;
+  const sky = ctx.createLinearGradient(0, 0, 0, 440);
+  sky.addColorStop(0, "#030920");
+  sky.addColorStop(0.5, bio ? "#322c70" : "#112652");
+  sky.addColorStop(1, bio ? "#619fb2" : "#ac6991");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let layer = 0; layer < 2; layer++) {
+    for (let i = 0; i < 52; i++) {
+      const x = i * 41 - 18 * layer;
+      const roof = Math.round(
+        335 + 69 * layer + 79 * Math.sin(i * 7.73 + layer) + 38 * Math.cos(i * 3.66),
+      );
+      const width = 24 + ((i * 11) % 23);
+      ctx.fillStyle = layer ? "#08152b" : "#203357";
+      ctx.fillRect(x, roof, width, 640 - roof);
+      ctx.fillRect(x + 5, roof - 7, width * 0.55, 8);
+      for (let row = roof + 4; row < 640; row += 8) {
+        for (let col = x + 3; col < x + width - 4; col += 6) {
+          const light = Math.sin(row * 5.6 + col * 31.1 + i * row);
+          if (light < 0.34) continue;
+          ctx.fillStyle = light > 0.97 ? "#ffca84" : layer ? "#81dfff" : "#678ec4";
+          ctx.fillRect(col, row, 3, 3);
+        }
+      }
+    }
+  }
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  return texture;
+}
 
 function setJointValue(rig: JointRig | undefined, value: number, dt = 0, smooth = 0): void {
   if (!rig) return;
@@ -158,6 +234,11 @@ export class SciFiLabRenderer {
   private ceilingGroup!: T.Group;
 
   private readonly updates: ((world: WorldState, dt: number, t: number) => void)[] = [];
+  private readonly showerFlashes = new Map<string, number>();
+  private readonly stationImpulses = new Map<
+    string,
+    ReturnType<BayRenderContext["getStationImpulse"]>
+  >();
   private readonly stationAnchors = new Map<string, T.Vector3>();
   private readonly stationPickMeshes: T.Object3D[] = [];
   private readonly mountedPlayers = new Map<
@@ -165,6 +246,10 @@ export class SciFiLabRenderer {
     {
       actor: ReturnType<typeof researcher>;
       marker: T.Group;
+      action: ResearchAction;
+      assistStation: string;
+      pick: Insertion;
+      put: Insertion;
     }
   >();
   private readonly fireLights = new Map<string, T.PointLight>();
@@ -182,7 +267,8 @@ export class SciFiLabRenderer {
     p2: { target: new T.Vector3(), remaining: 0 },
   };
   private readonly clearedStations: T.Vector3[] = [];
-  private readonly activePours: ActivePour3D[] = [];
+  private readonly activeInsertions: Insertion[] = [];
+  private readonly activePours: Insertion[] = [];
   private readonly guideMarker: T.Mesh;
   private readonly disposableGeos: T.BufferGeometry[] = [];
   private readonly disposableMats: T.Material[] = [];
@@ -230,7 +316,7 @@ export class SciFiLabRenderer {
     this.sampleIds = getSamplesForDiscipline(discipline.id);
     const preset = level.lab?.bayPreset;
     this.plugin = preset && getBayPlugin(preset);
-    this.theme = this.plugin?.roomTheme ?? {};
+    this.theme = roomTheme(level, this.plugin?.roomTheme ?? {});
     const theme = this.theme;
     this.renderer = new T.WebGLRenderer({
       canvas,
@@ -252,7 +338,11 @@ export class SciFiLabRenderer {
     const roomEnv = new RoomEnvironment();
     const sunPanel = new T.Mesh(
       new T.PlaneGeometry(10, 5),
-      new T.MeshLambertMaterial({ color: 0, emissive: 0xfff3de, emissiveIntensity: 16 }),
+      new T.MeshLambertMaterial({
+        color: 0,
+        emissive: theme.darkMode ? 0x8baaff : 0xfff3de,
+        emissiveIntensity: theme.darkMode ? 4 : 16,
+      }),
     );
     sunPanel.position.set(-14, 10, -8);
     sunPanel.rotation.set(0, Math.PI / 3, 0);
@@ -307,8 +397,13 @@ export class SciFiLabRenderer {
     this.vfx = new RealisticVfxSystem(this.scene);
     this.floorMaps = buildPorcelainFloorMaps(level);
     this.epoxyMaps = buildEpoxyCounterMaps();
-    this.windowTex = buildWindowBackdropTexture();
+    this.windowTex = theme.windowNight
+      ? nightSkyline(preset === "bio")
+      : buildWindowBackdropTexture();
     const southWall = this.buildRealisticLabRoom();
+    for (const spec of level.stations)
+      this.stationImpulses.set(spec.id, { insert: 0, assist: 0, quench: 0 });
+    const idle = Object.freeze({ insert: 0, assist: 0, quench: 0 });
     this.bay = {
       scene: this.scene,
       southWall,
@@ -322,6 +417,9 @@ export class SciFiLabRenderer {
       createSpillTray: this.createSpillTray.bind(this),
       addStationPickBox: this.addStationPickBox.bind(this),
       registerUpdate: (fn) => this.updates.push(fn),
+      getStationImpulse: (id) => this.stationImpulses.get(id) ?? idle,
+      getStationAnchor: (id) => this.stationAnchors.get(id),
+      getStationInlet: (id) => this.inlets.get(id),
       registerHandTarget: (id, node) => this.handTargets.set(id, node),
       registerInlet: (id, node) => this.inlets.set(id, node),
       registerDisposableGeo: (geo) => this.disposableGeos.push(geo),
@@ -356,8 +454,6 @@ export class SciFiLabRenderer {
     for (const id of ["p1", "p2"] as const) {
       // Warm both rigs even if the next round switches from solo to co-op.
       this.mountResearcher(id, world.players.find((p) => p.id === id)?.characterId ?? "calico");
-      const stream = this.makeStream();
-      this.activePours.push({ playerId: id, stationId: "", item: "", age: 1, duration: 1, stream });
       const rack = sampleRack(this.models, this.scene, this.sampleIds);
       for (const [item, mesh] of rack) {
         if (!this.throwPool.has(item)) this.throwPool.set(item, []);
@@ -533,10 +629,16 @@ export class SciFiLabRenderer {
   /** Clear transient 3D VFX, pours, sprays, spills, thrown flasks, shake, and robot cycle on replay. */
   reset(world: WorldState): void {
     this.vfx.clear();
-    for (const pour of this.activePours) {
-      pour.age = pour.duration;
-      pour.stream.visible = false;
+    for (const key of this.showerFlashes.keys()) this.showerFlashes.set(key, 0);
+    for (const impulse of this.stationImpulses.values())
+      impulse.insert = impulse.assist = impulse.quench = 0;
+    for (const slot of this.activeInsertions) {
+      if (slot.mesh) slot.mesh.visible = false;
+      slot.mesh = undefined;
+      slot.age = slot.duration;
+      if (slot.stream) slot.stream.visible = false;
     }
+    for (const { action } of this.mountedPlayers.values()) action.assistPulse = 0;
     this.sprays.p1.remaining = 0;
     this.sprays.p2.remaining = 0;
     this.clearedStations.length = 0;
@@ -728,7 +830,7 @@ export class SciFiLabRenderer {
       map: this.windowTex,
       color: theme.windowTint ?? palette.skyColor,
     });
-    backdropMat.color.multiplyScalar(1.52);
+    if (!theme.windowNight) backdropMat.color.multiplyScalar(1.52);
     const wallSegment = (x: number, z: number, distance: number) => {
       const wall = group(room);
       this.cutaways.push({ wall, normal: new T.Vector3(x, 0, z), distance });
@@ -786,7 +888,17 @@ export class SciFiLabRenderer {
             [0.762, 0.18, 0.762],
             [0.409, 0.508, 0.593],
           ] as const) {
-            m.box(front, "#dfded5", cx, cy, d * 0.5 - 0.023, step - 0.01, height, 0.029, 0.005);
+            m.box(
+              front,
+              theme.darkMode ? cabinetMat : "#dfded5",
+              cx,
+              cy,
+              d * 0.5 - 0.023,
+              step - 0.01,
+              height,
+              0.029,
+              0.005,
+            );
             const span = step * 0.37;
             m.box(front, steelMat, cx, handle, d * 0.5 + 0.025, span, 0.017, 0.018, 0.006);
             for (const end of [-1, 1])
@@ -821,6 +933,11 @@ export class SciFiLabRenderer {
       );
     }
 
+    if (this.level.iceZones?.length) this.mountThermalFloor(room);
+    if (this.level.lab?.bayPreset === "bio" || this.level.airShowers?.length)
+      this.mountCleanroom(room);
+    if (this.level.lab?.bayPreset === "robot") this.mountHubRings(room);
+
     const windows = wallSegment(0, -1, 4.58);
     // Rear panoramic curtain-wall windows with realistic exterior campus sky panorama
     m.box(windows, wallMat, 0, 0.72, -4.85, 13.6, 1.48, 0.32);
@@ -843,12 +960,20 @@ export class SciFiLabRenderer {
       }
     }
 
+    const strip = m.light(this.level.lab?.bayPreset === "bio" ? "#997dff" : "#378aff");
+    if (theme.darkMode) {
+      for (const y of [1.44, 3.44]) m.box(windows, strip, 0, y, -4.6, 12.9, 0.033, 0.045);
+    }
+
     // Side architectural walls + stainless steel sinks + overhead wall exhaust ducts
     for (const s of [-1, 1]) {
       const side = group(wallSegment(s, 0, 6.35), s * 6.72, 0, 0);
       m.box(side, sideWallMat, 0, 1.95, 0, 0.45, 4.0, 10.7);
       m.box(side, "#c9cdd2", -s * 0.23, 1.04, 0, 0.04, 0.12, 10.5);
       m.box(side, steelMat, -s * 0.26, 1.62, 0, 0.035, 0.045, 10.5);
+      if (theme.darkMode) {
+        for (const y of [1.03, 3.61]) m.box(side, strip, -s * 0.29, y, 0, 0.05, 0.044, 10);
+      }
       // Stainless exhaust duct running along high upper wall
       m.tube(side, steelMat, -s * 0.42, 3.25, 0, 0.16, 10.5).rotation.x = Math.PI / 2;
 
@@ -872,7 +997,17 @@ export class SciFiLabRenderer {
         if (Math.abs(i) > 1) continue;
         m.box(run, cabinetMat, u, 2.55, 0.23, 1.226, 0.73, 0.45, 0.012);
         for (const sign of [-1, 1]) {
-          m.box(run, "#e1e2db", u + sign * 0.305, 2.55, 0.459, 0.603, 0.717, 0.025, 0.006);
+          m.box(
+            run,
+            theme.darkMode ? cabinetMat : "#e1e2db",
+            u + sign * 0.305,
+            2.55,
+            0.459,
+            0.603,
+            0.717,
+            0.025,
+            0.006,
+          );
           m.box(run, steelMat, u + sign * 0.052, 2.39, 0.484, 0.013, 0.182, 0.03, 0.004);
         }
       }
@@ -900,7 +1035,7 @@ export class SciFiLabRenderer {
     // Smart architectural ceiling (visible in Third-Person view, automatically hides in high Orbit view!)
     this.ceilingGroup = group(room, 0, 3.92, 0);
     const ceilMat = new T.MeshStandardMaterial({
-      color: "#eceee9",
+      color: theme.darkMode ? "#202b42" : "#eceee9",
       roughness: 0.82,
       side: T.DoubleSide,
     });
@@ -918,7 +1053,10 @@ export class SciFiLabRenderer {
       for (let i = -6; i <= 6; i++)
         m.box(grid, recessMat, x, -0.051, i * 0.042, 0.655, 0.007, 0.021);
     }
-    ledTrofferMat.color.multiplyScalar(4);
+    if (theme.darkMode) {
+      ledTrofferMat.color.set(this.level.lab?.bayPreset === "bio" ? "#81c4ff" : "#76aaff");
+      for (const x of [-5.5, -2.6, 2.6, 5.5]) m.box(grid, strip, x, -0.03, 0, 0.065, 0.04, 9.2);
+    } else ledTrofferMat.color.multiplyScalar(4);
     for (const cx of [-3.6, 0, 3.6]) {
       for (const cz of [-2.2, 1.6]) {
         m.box(grid, steelMat, cx, -0.013, cz, 1.56, 0.024, 0.78);
@@ -935,6 +1073,238 @@ export class SciFiLabRenderer {
       o.castShadow = false;
     });
     return south;
+  }
+
+  private mountThermalFloor(room: T.Group) {
+    const m = this.models;
+    const frost = document.createElement("canvas");
+    frost.width = frost.height = 768;
+    const ice = frost.getContext("2d")!;
+    const tint = ice.createRadialGradient(385, 380, 35, 385, 380, 470);
+    tint.addColorStop(0, "#52bbeb");
+    tint.addColorStop(0.75, "#86dcfc");
+    tint.addColorStop(1, "#efffff");
+    ice.fillStyle = tint;
+    ice.fillRect(0, 0, 768, 768);
+    // Fine intersecting skate cuts and a chipped, opaque frost line around the rim.
+    for (let i = 0; i < 310; i++) {
+      ice.strokeStyle = i % 3 ? "#ffffff45" : "#389acf33";
+      ice.beginPath();
+      ice.arc(
+        384 + 480 * Math.sin(i * 47),
+        384 + 460 * Math.cos(i * 23),
+        140 + ((i * 61) % 450),
+        i,
+        i + 1.12,
+      );
+      ice.stroke();
+    }
+    for (let edge = 0; edge < 4; edge++) {
+      ice.fillStyle = "#ffffff63";
+      for (let i = 0; i < 768; i++)
+        ice.fillRect(i, 0, 2, 9 + 34 * Math.sin(i * 0.064) ** 2 * Math.cos(i * 2.22) ** 2);
+      ice.translate(768, 0);
+      ice.rotate(Math.PI / 2);
+    }
+    const map = new T.CanvasTexture(frost);
+    map.colorSpace = T.SRGBColorSpace;
+    const sheet = m.finish("cryo-rink", {
+      map,
+      color: "#cbfaff",
+      bumpMap: map,
+      bumpScale: 0.004,
+      transparent: true,
+      opacity: 0.81,
+      depthWrite: false,
+      roughness: 0.17,
+      clearcoat: 1,
+      clearcoatRoughness: 0.055,
+      envMapIntensity: 1.5,
+    });
+    const rim = m.finish("cryo-edge", {
+      color: "#76edff",
+      emissive: "#0ebaff",
+      emissiveIntensity: 2.25,
+    });
+    for (const zone of this.level.iceZones ?? []) {
+      const w = zone.maxX - zone.minX,
+        d = zone.maxY - zone.minY;
+      const x = zone.minX + w / 2,
+        z = zone.minY + d / 2;
+      const rink = group(room, x, 0.008, z);
+      const surface = m.surface(rink, sheet, new T.PlaneGeometry(w, d));
+      surface.rotation.x = -Math.PI / 2;
+      surface.renderOrder = -1;
+      for (const side of [-1, 1]) {
+        m.box(rink, "#207798", (side * w) / 2, 0, 0, 0.083, 0.009, d);
+        m.box(rink, "#207798", 0, 0, (side * d) / 2, w, 0.009, 0.083);
+        m.box(rink, rim, (side * w) / 2, 0.005, 0, 0.04, 0.012, d);
+        m.box(rink, rim, 0, 0.005, (side * d) / 2, w, 0.012, 0.04);
+        const key = zone.id + side;
+        this.updates.push((_world, dt, t) => {
+          this.vfx.emitCryoMist(
+            key,
+            x + side * w * 0.48,
+            0.14,
+            z + Math.sin(t * 0.91 + side) * d * 0.45,
+            dt,
+            0.48,
+          );
+        });
+      }
+    }
+
+    // Print directly on the porcelain diffuse map so the enamel inherits its grout and reflections.
+    const floor = this.floorMaps.map.image as HTMLCanvasElement;
+    const ctx = floor.getContext("2d")!;
+    ctx.save();
+    ctx.setTransform(floor.width / 16, 0, 0, floor.height / 12, floor.width / 2, floor.height / 2);
+    const west = this.level.bounds.minX,
+      width = -west - 0.3;
+    ctx.fillStyle = "#ef60276b";
+    ctx.fillRect(west, -2.3, width, 4.6);
+    ctx.strokeStyle = "#ff6114";
+    ctx.lineWidth = 0.045;
+    ctx.strokeRect(west, -2.3, width, 4.6);
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(west + width / 2, 1.88 * side);
+      if (side < 0) ctx.rotate(Math.PI);
+      ctx.fillStyle = "#522e22";
+      ctx.fillRect(-width / 2, -0.19, width, 0.38);
+      ctx.fillStyle = "#ffab2c";
+      ctx.font = "900 0.27px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("HOT ZONE", 0, 0.1, width * 0.52);
+      ctx.transform(1, 0, -0.45, 1, 0, 0);
+      for (const sign of [-1, 1])
+        for (let i = 1; i < 5; i++)
+          ctx.fillRect(sign * (width / 2 - 0.18 * i) - 0.043, -0.19, 0.086, 0.38);
+      ctx.restore();
+    }
+    ctx.restore();
+    this.floorMaps.map.needsUpdate = true;
+  }
+
+  private mountCleanroom(room: T.Group) {
+    const m = this.models;
+    const glass = borosilicate("#73ecff", 0.24, 0.11);
+    glass.emissive.set("#167582");
+    glass.emissiveIntensity = 0.46;
+    this.disposableMats.push(glass);
+    const trim = m.light("#48ffdb");
+    const tray = this.level.lab?.positions.tray;
+    const frame = group(room);
+    for (const o of this.level.obstacles) {
+      if (o.id !== "north-partition" && o.id !== "south-partition") continue;
+      const x = (o.minX + o.maxX) / 2;
+      const panel = (start: number, end: number, bottom: number) => {
+        const top = 2.57,
+          mid = (start + end) / 2;
+        m.box(frame, glass, x, (bottom + top) / 2, mid, 0.042, top - bottom, end - start);
+        m.box(frame, m.steel, x, bottom, mid, 0.092, 0.054, end - start);
+        m.box(frame, m.steel, x, top, mid, 0.112, 0.078, end - start);
+        m.box(frame, trim, x, top - 0.05, mid, 0.113, 0.022, end - start);
+        for (const z of [start, end])
+          m.box(frame, m.steel, x, (bottom + top) / 2, z, 0.079, top - bottom, 0.048);
+      };
+      if (tray && tray[1] > o.minY && tray[1] < o.maxY) {
+        const z = tray[1];
+        panel(o.minY, z - 0.47, counterHeight);
+        panel(z + 0.47, o.maxY, counterHeight);
+        panel(z - 0.47, z + 0.47, 1.94);
+        for (const side of [-1, 1]) {
+          m.box(frame, m.steel, x, 1.94, z + side * 0.455, 0.85, 0.067, 0.07);
+          m.box(frame, m.steel, x + side * 0.39, 1.94, z, 0.055, 0.066, 0.91);
+          m.box(frame, trim, x + side * 0.42, 1.94, z, 0.012, 0.026, 0.91);
+        }
+      } else panel(o.minY, o.maxY, counterHeight);
+    }
+    m.bake(frame);
+
+    for (const shower of this.level.airShowers ?? []) {
+      const w = shower.maxX - shower.minX,
+        d = shower.maxY - shower.minY;
+      const portal = group(room, shower.minX + w / 2, 0, shower.minY + d / 2);
+      const light = m.finish("nozzles-" + shower.id, { color: "#80ffff", emissive: "#27dfff" });
+      for (const side of [-1, 1]) {
+        for (const z of [-d / 2, d / 2]) {
+          m.box(portal, m.steel, side * (w / 2 - 0.09), 1.18, z, 0.09, 2.36, 0.086, 0.019);
+          m.box(portal, light, side * (w / 2 - 0.046), 1.2, z, 0.015, 2.25, 0.03);
+        }
+        m.box(portal, m.steel, side * (w / 2 - 0.09), 2.43, 0, 0.18, 0.16, d + 0.13, 0.024);
+        m.box(portal, light, side * (w / 2 - 0.09), 2.349, 0, 0.11, 0.014, d);
+        m.box(portal, light, (side * w) / 2, 2.43, 0, 0.014, 0.057, d);
+        m.box(portal, light, side * (w / 2 - 0.09), 0.006, 0, 0.036, 0.01, d);
+        for (let i = -3; i <= 3; i++)
+          m.tube(portal, m.steel, side * (w / 2 - 0.09), 2.33, (i * d) / 8, 0.035, 0.042);
+      }
+      // A glazed centre keeps the operator visible from above.
+      m.box(portal, glass, 0, 2.46, 0, w - 0.36, 0.035, d);
+      for (const z of [-d / 2, d / 2]) m.box(portal, m.steel, 0, 2.43, z, w - 0.36, 0.14, 0.12);
+      m.bake(portal);
+      const wash = new T.PointLight("#39fcff", 0, 3);
+      wash.position.y = 2.26;
+      portal.add(wash);
+      this.showerFlashes.set(shower.id, 0);
+      this.updates.push((_world, dt) => {
+        const pulse = this.showerFlashes.get(shower.id)!;
+        light.emissiveIntensity = 0.7 + 6 * pulse;
+        wash.intensity = 0.5 + 4 * pulse;
+        this.showerFlashes.set(shower.id, Math.max(0, pulse - dt / 0.57));
+      });
+    }
+  }
+
+  private mountHubRings(room: T.Group) {
+    const m = this.models,
+      hub = this.level.obstacles[0];
+    if (!hub) return;
+    const rings = group(room, (hub.minX + hub.maxX) / 2, 0.007, (hub.minY + hub.maxY) / 2);
+    const radius = Math.hypot(hub.maxX - hub.minX, hub.maxY - hub.minY) / 2;
+    const cobalt = m.finish("hub-cobalt", {
+      color: "#205aff",
+      emissive: "#145eff",
+      emissiveIntensity: 2.1,
+    });
+    const amber = m.finish("hub-amber", {
+      color: "#ff9324",
+      emissive: "#ff8314",
+      emissiveIntensity: 1.4,
+    });
+    m.ring(rings, cobalt, 0, 0, 0, radius, 0.024);
+    m.ring(rings, amber, 0, 0, 0, radius + 0.19, 0.012);
+    for (let i = 0; i < 60; i++) {
+      const a = (i * Math.PI) / 30,
+        r = radius + 0.094;
+      m.box(
+        rings,
+        i % 5 ? cobalt : amber,
+        r * Math.sin(a),
+        0,
+        r * Math.cos(a),
+        0.022,
+        0.007,
+        i % 5 ? 0.043 : 0.107,
+      ).rotation.y = a;
+    }
+    m.bake(rings);
+    const boost = new T.PointLight("#36e7ff", 0, 8);
+    boost.position.set(0, 3.23, 0);
+    rings.add(boost);
+    this.updates.push((w, dt, t) => {
+      const alert = w.powerOverload,
+        fast = w.overclockUntil > w.elapsed;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 7.8);
+      const fade = 1 - Math.exp(-dt * 9);
+      boost.color.lerp(this.lightColor.setHex(alert ? 0xff3813 : 0x2beaff), fade);
+      boost.intensity = mix(boost.intensity, alert ? 5 + pulse * 12 : fast ? 9 : 0, fade);
+      cobalt.emissive.lerp(
+        this.lightColor.setHex(alert ? 0xff3111 : fast ? 0x00ddff : 0x145eff),
+        fade,
+      );
+      amber.emissiveIntensity = alert ? 1 + 4 * pulse : 1.4;
+    });
   }
 
   private loadGlbInto(
@@ -1122,7 +1492,9 @@ export class SciFiLabRenderer {
         ? 2.47
         : spec?.kind === "extinguisher"
           ? 2.22
-          : this.plugin?.cameraClearance?.[spec?.stationType ?? ""];
+          : spec?.kind === "processor"
+            ? this.plugin?.cameraClearance?.[spec.stationType ?? ""]
+            : 1.61;
     this.scene.add(box);
     this.stationPickMeshes.push(box);
   }
@@ -1148,6 +1520,11 @@ export class SciFiLabRenderer {
     }
     const anchor = base.getWorldPosition(new T.Vector3());
     this.stationAnchors.set(spec.id, anchor);
+    const impulse = this.bay.getStationImpulse(spec.id);
+    this.updates.push(() => {
+      const kick = impulse.insert * Math.cos((1 - impulse.insert) * 11) * 0.048;
+      base.scale.set(1 + kick * 0.45, 1 - kick, 1 + kick * 0.45);
+    });
     const accent = spec.tint ?? this.level.theme.accentColor;
 
     this.addStationPickBox(spec.id, x, z, spec.kind === "deliver" ? 1.65 : 1.3, 1.45, 1.25);
@@ -1159,7 +1536,48 @@ export class SciFiLabRenderer {
       this.fireLights.set(spec.id, fireLight);
     }
 
+    if (spec.kind === "breaker") {
+      const graphite = m.finish("breaker", { color: "#263448", metalness: 0.5, roughness: 0.31 });
+      m.box(base, graphite, 0, 0.104, 0, 0.78, 0.208, 0.88, 0.04);
+      m.box(base, m.steel, 0, 0.21, 0, 0.74, 0.036, 0.83, 0.014);
+      const pendant = group(base, 0, 0.31, 0.185);
+      pendant.rotation.x = 0.35;
+      m.box(pendant, graphite, 0, -0.027, 0, 0.57, 0.054, 0.413, 0.019);
+      this.loadGlbInto(pendant, "teach_pendant.glb", 0.145);
+      const beacon = m.finish("breaker-dome", {
+        color: "#0c4151",
+        emissive: "#20faff",
+        clearcoat: 1,
+      });
+      m.tube(base, graphite, 0, 0.29, -0.204, 0.184, 0.132);
+      m.ring(base, m.steel, 0, 0.354, -0.204, 0.163, 0.026);
+      m.ring(base, beacon, 0, 0.277, -0.204, 0.185, 0.012);
+      const dome = m.oval(base, beacon, 0, 0.354, -0.204, 0.143, 0.148, 0.143);
+      const target = group(base, 0, 0.5, -0.204);
+      this.handTargets.set(spec.id, target);
+      this.inlets.set(spec.id, target);
+      const glow = new T.PointLight("#24cfff", 0, 2.45);
+      target.add(glow);
+      this.updates.push((w, dt, t) => {
+        const alert = w.powerOverload,
+          fast = w.overclockUntil > w.elapsed;
+        const blink = Math.sin(t * 15) > 0;
+        beacon.emissive.setHex(alert ? (blink ? 0xff2010 : 0xff870b) : fast ? 0x4affff : 0x06c7dd);
+        beacon.emissiveIntensity =
+          (alert ? (blink ? 4.6 : 0.98) : fast ? 3.2 : 0.82) + 2 * impulse.assist;
+        glow.color.copy(beacon.emissive);
+        glow.intensity = 0.45 * beacon.emissiveIntensity;
+        dome.scale.y = 0.148 - 0.075 * impulse.assist;
+        if (alert) {
+          const pos = target.getWorldPosition(this.a);
+          this.vfx.emitElectricArc(spec.id, pos.x, pos.y, pos.z, dt, "#ff8735", 1.48);
+        }
+      });
+      return;
+    }
+
     if (spec.kind === "source") {
+      this.inlets.set(spec.id, group(base, 0, 0.09, 0.183));
       const item = spec.providesItem!;
       const liquidColor = liquids[item] ?? accent;
       this.createSpillTray(base, 1.24, 0.88, liquidColor);
@@ -1204,6 +1622,7 @@ export class SciFiLabRenderer {
       m.contact(belt, 0, 0, 1.69, 0.85);
       this.deliveryId = spec.id;
       this.robotBeltFlaskAnchor = group(belt, 0, 0.181, 0);
+      this.inlets.set(spec.id, this.robotBeltFlaskAnchor);
       return;
     }
 
@@ -1225,6 +1644,7 @@ export class SciFiLabRenderer {
     if (spec.kind === "bin" || spec.kind === "tray") {
       if (spec.kind === "bin") {
         this.createSpillTray(base, 1.02, 0.86, "#c93b3b");
+        this.inlets.set(spec.id, group(base, 0, 0.74, 0));
         let lid: JointRig | undefined;
         this.loadGlbInto(
           base,
@@ -1248,6 +1668,7 @@ export class SciFiLabRenderer {
         const seat = group(base, 0, 0.037, 0);
         const hasSeat = this.sampleIds.some((id) => sampleProfile(id).flask);
         if (hasSeat) this.loadGlbInto(seat, "cork.glb", 0.106);
+        this.inlets.set(spec.id, seat);
         const stashMap = sampleRack(m, base, this.sampleIds);
         for (const [id, sample] of stashMap) {
           sample.scale.setScalar(1.38);
@@ -1256,9 +1677,10 @@ export class SciFiLabRenderer {
         this.updates.push((w, _dt, t) => {
           const st = w.stations[spec.id];
           if (!st) return;
+          const landing = this.isLanding(spec.id);
           seat.visible = hasSeat && (!st.stash || !!sampleProfile(st.stash).flask);
           for (const [id, obj] of stashMap) {
-            obj.visible = id === st.stash;
+            obj.visible = id === st.stash && !landing;
             if (obj.visible) obj.rotation.y = Math.sin(t * 0.8) * 0.15;
           }
         });
@@ -1360,8 +1782,8 @@ export class SciFiLabRenderer {
     const target = st.left || st.ready ? 1 : Math.min(1, st.input.length / count);
     let pending = 0;
     for (const p of this.activePours) {
-      if (p.stationId === st.id && p.age < p.duration)
-        pending += 1 - smooth(p.age / p.duration, 0.31, 0.82);
+      if (p.stationId === st.id && p.mesh)
+        pending += 1 - smooth(p.age / p.duration, p.pouring ? 0.31 : 0.68, p.pouring ? 0.82 : 1);
     }
     return Math.max(0, target - pending / count);
   }
@@ -1370,7 +1792,11 @@ export class SciFiLabRenderer {
   private poured(station: string, item: string) {
     for (const pour of this.activePours)
       if (pour.stationId === station && pour.item === item && pour.age < pour.duration)
-        return smooth(pour.age / pour.duration, 0.31, 0.82);
+        return smooth(
+          pour.age / pour.duration,
+          pour.pouring ? 0.31 : 0.68,
+          pour.pouring ? 0.82 : 1,
+        );
     return 1;
   }
 
@@ -1538,6 +1964,7 @@ export class SciFiLabRenderer {
         };
         this.updates.push((world, dt) => {
           if (timer < 0) {
+            if (this.deliveryId && this.isLanding(this.deliveryId)) return;
             idle += dt;
             const item =
               this.robotQueue.shift() ??
@@ -1609,9 +2036,10 @@ export class SciFiLabRenderer {
   private makeStream() {
     const mat = new T.MeshPhysicalMaterial({
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.94,
+      emissiveIntensity: 0.66,
       depthWrite: false,
-      roughness: 0.068,
+      roughness: 0.045,
       ior: 1.337,
       clearcoat: 0.86,
       clearcoatRoughness: 0.045,
@@ -1621,40 +2049,145 @@ export class SciFiLabRenderer {
     const stream = new T.Mesh(new T.PlaneGeometry(1, 1, 10, 16), mat);
     (stream.geometry.getAttribute("position") as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
     (stream.geometry.getAttribute("normal") as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
+    this.disposableMats.push(mat);
+    this.disposableGeos.push(stream.geometry);
     stream.visible = false;
     this.scene.add(stream);
     return stream;
   }
 
-  private spawnPourAnimation(event: Extract<SimEvent, { type: "transfer" }>) {
-    const pour = this.activePours.find((p) => p.playerId === event.playerId)!;
-    pour.stream.material.color.set(liquids[event.item] ?? "#288f86");
-    pour.stationId = event.stationId;
-    pour.item = event.item;
-    pour.duration = event.duration;
-    pour.age = 0;
+  private isLanding(id: string) {
+    for (const slot of this.activePours) if (slot.stationId === id && slot.mesh) return true;
+    return false;
+  }
+
+  private inletPosition(id: string, out: T.Vector3) {
+    const inlet = this.inlets.get(id);
+    if (inlet) return inlet.getWorldPosition(out);
+    out.copy(this.stationAnchors.get(id)!);
+    out.y += 0.45;
+    return out;
+  }
+
+  private spawnTransfer(event: Extract<SimEvent, { type: "transfer" }>) {
+    const active = this.mountedPlayers.get(event.playerId);
+    if (!active || !this.stationAnchors.has(event.stationId)) return;
+    const slot = event.picking ? active.pick : active.put;
+    if (slot.mesh) this.finishInsertion(slot);
+    const mesh = slot.rack.get(event.item);
+    if (!mesh) return;
+    const { load } = active.actor;
+    // A very fast second tap may reverse an unfinished pickup.
+    if (!event.picking && active.pick.mesh && active.pick.item === event.item) {
+      active.pick.mesh.getWorldPosition(slot.start);
+      active.pick.mesh.getWorldQuaternion(slot.rotation);
+      this.finishInsertion(active.pick);
+    } else {
+      load.getWorldPosition(slot.start);
+      load.getWorldQuaternion(slot.rotation);
+    }
+    slot.mesh = mesh;
+    slot.item = event.item;
+    slot.stationId = event.stationId;
+    slot.age = 0;
+    slot.quench = false;
+    // Some plates and crystals also define a pourColor for UI feedback.
+    const profile = sampleProfile(event.item);
+    slot.liquid =
+      !!this.bay.discipline.items[event.item]?.pourColor &&
+      (profile.flask || (profile.mouth >= 0.45 && event.item !== "nmr_spectrum"));
+    slot.pouring = event.pouring && !event.picking && slot.liquid;
+    slot.duration = slot.pouring ? Math.max(arcDuration, event.duration) : arcDuration;
+    slot.color = liquids[event.item] ?? this.level.theme.accentColor;
+    if (slot.stream) {
+      slot.stream.material.color.set(slot.color);
+      slot.stream.material.emissive.copy(slot.stream.material.color);
+    }
+    mesh.position.copy(slot.start);
+    mesh.quaternion.copy(slot.rotation);
+    if (event.picking) this.inletPosition(slot.stationId, mesh.position);
+    mesh.visible = true;
+  }
+
+  private finishInsertion(slot: Insertion) {
+    if (!slot.mesh) return;
+    slot.mesh.visible = false;
+    slot.mesh = undefined;
+    if (slot.stream) slot.stream.visible = false;
+    slot.age = slot.duration;
+    if (slot.picking) return;
+    const { x, y, z } = this.inletPosition(slot.stationId, this.a);
+    this.bay.getStationImpulse(slot.stationId).insert = 1;
+    this.vfx.triggerInsertionSplash(x, y, z, slot.color, slot.liquid);
+    if (slot.quench) this.vfx.triggerThermalQuench(x, y, z);
+  }
+
+  private stepInsertions(dt: number) {
+    for (const slot of this.activeInsertions) {
+      if (!slot.mesh) continue;
+      slot.age += dt;
+      if (slot.age >= slot.duration) this.finishInsertion(slot);
+    }
+  }
+
+  private poseInsertions() {
+    for (const slot of this.activeInsertions) {
+      const { mesh, picking, pouring, age, duration, item } = slot;
+      if (!mesh) continue;
+      const load = this.mountedPlayers.get(slot.playerId)!.actor.load;
+      const port = this.inletPosition(slot.stationId, this.b);
+      const u = age / duration;
+      const flight = T.MathUtils.clamp(1 - (duration - age) / arcDuration, 0, 1);
+      // Pickups follow moving hands. Pours stay gripped through the initial lift.
+      if (picking || (pouring && u <= 0.42)) {
+        load.getWorldPosition(slot.start);
+        load.getWorldQuaternion(slot.rotation);
+      }
+      const v = picking ? 1 - flight : flight;
+      const arc = 4 * v * (1 - v);
+      mesh.position.lerpVectors(slot.start, port, v);
+      mesh.position.y += arc * (picking ? 0.32 : pouring ? 0.17 : 0.25);
+      mesh.quaternion.copy(slot.rotation);
+      if (pouring) {
+        // Follow the wrists through the tilt, then send the lip into the inlet
+        // as the hands retract. Even a high inlet must be below the stream.
+        if (u <= 0.76) load.getWorldQuaternion(slot.rotation);
+        mesh.quaternion.copy(slot.rotation);
+        const lip = this.c.set(0, sampleProfile(item).mouth, 0).applyQuaternion(mesh.quaternion);
+        mesh.position.addScaledVector(lip, -v);
+        const lift = smooth(u, 0.19, 0.29) * (1 - smooth(u, 0.79, 1));
+        mesh.position.y = Math.max(
+          mesh.position.y,
+          mix(mesh.position.y, port.y + 0.14 - lip.y, lift),
+        );
+      } else {
+        mesh.rotateX(arc * (picking ? -0.21 : 0.36));
+        mesh.rotateZ(arc * 0.14);
+      }
+      const fluid = mesh.userData.solution as ReturnType<LabModels["fluid"]> | undefined;
+      if (fluid) {
+        fluid.mesh.quaternion.copy(mesh.quaternion).invert();
+        fluid.fill(-0.142, 0.041 - (pouring ? 0.183 * smooth(u, 0.32, 0.8) : 0));
+      }
+    }
   }
 
   private stepPourAnimations(dt: number) {
     for (const pour of this.activePours) {
-      if (pour.age >= pour.duration) {
-        pour.stream.visible = false;
-        continue;
-      }
-      const { stream, playerId, stationId } = pour;
-      const load = this.mountedPlayers.get(playerId)?.actor.load;
-      const target = this.inlets.get(stationId);
+      const { stream, mesh, stationId } = pour;
+      if (!stream) continue;
       const u = pour.age / pour.duration;
-      pour.age += dt;
-      stream.visible = !!load && !!target && u > 0.29 && u < 0.84;
-      if (!stream.visible || !load || !target) continue;
-      const start = load.localToWorld(this.a.set(0, sampleProfile(pour.item).mouth, 0.032));
-      const end = target.getWorldPosition(this.b);
+      stream.visible = !!mesh && pour.pouring && u > 0.29 && u < 0.84;
+      if (!stream.visible || !mesh) continue;
+      const start = mesh.localToWorld(this.a.set(0, sampleProfile(pour.item).mouth, 0.012));
+      const end = this.inletPosition(stationId, this.b);
+      if (u > 0.37)
+        this.vfx.emitBioFluorescence(pour.playerId, end.x, end.y, end.z, dt, pour.color, 2.7);
       end.y -= 0.026;
       const position = stream.geometry.getAttribute("position");
       for (let row = 0; row <= 16; row++) {
         const v = mix(smooth(u, 0.76, 0.84), smooth(u, 0.29, 0.37), row / 16);
-        const radius = 0.016 * (1 - 0.55 * v) * (1 + 0.09 * Math.sin(v * 29 - this.clock * 57));
+        const radius = 0.025 * (1 - 0.44 * v) * (1 + 0.16 * Math.sin(v * 29 - this.clock * 57));
         for (let col = 0; col <= 10; col++) {
           const a = (col * Math.PI) / 5;
           position.setXYZ(
@@ -1684,7 +2217,42 @@ export class SciFiLabRenderer {
       m.box(marker, colHex, s * 0.065, 0.026, 0.46, 0.16, 0.018, 0.046).rotation.y = s * 0.58;
     }
 
-    this.mountedPlayers.set(id, { actor, marker });
+    const action: ResearchAction = {
+      kind: "idle",
+      target: new T.Vector3(),
+      item: "",
+      progress: 0,
+      twist: 0,
+      insertPulse: 0,
+      assistPulse: 0,
+      assistKind: "mash",
+      holdingHeat: 0,
+      skatingTilt: { x: 0, z: 0 },
+      freshGlow: 0,
+      freshColor: "#ffffff",
+    };
+    // Two independent slots allow simultaneous pickup and deposit on a tray swap.
+    const slot = (picking: boolean): Insertion => ({
+      playerId: id,
+      stationId: "",
+      item: "",
+      age: 1,
+      duration: 1,
+      picking,
+      pouring: false,
+      liquid: false,
+      quench: false,
+      color: "",
+      stream: picking ? undefined : this.makeStream(),
+      rack: sampleRack(m, this.scene, this.sampleIds),
+      start: new T.Vector3(),
+      rotation: new T.Quaternion(),
+    });
+    const pick = slot(true),
+      put = slot(false);
+    this.activeInsertions.push(pick, put);
+    this.activePours.push(put);
+    this.mountedPlayers.set(id, { actor, marker, action, assistStation: "", pick, put });
   }
 
   private syncResearchers(world: WorldState, dt: number): void {
@@ -1713,53 +2281,99 @@ export class SciFiLabRenderer {
       spray.remaining = Math.max(0, spray.remaining - dt);
       const active = this.mountedPlayers.get(p.id)!;
       active.actor.root.visible = true;
-      let action: ResearchAction | undefined;
-      const pour = this.activePours.find((a) => a.playerId === p.id && a.age < a.duration);
-      const target = pour && this.inlets.get(pour.stationId);
+      const { action, put, pick, actor } = active;
+      action.kind = "idle";
+      action.progress = action.insertPulse = action.holdingHeat = 0;
+      const speed = Math.hypot(p.vx, p.vy);
+      const skating = p.onIce && speed > 0.12 && !!p.walk;
+      const lean = skating ? 1 / Math.max(5.35, speed) : 0;
+      const damping = dt ? 1 - Math.exp(-dt * 12) : 1;
+      action.skatingTilt.x = mix(action.skatingTilt.x, p.vx * lean, damping);
+      action.skatingTilt.z = mix(action.skatingTilt.z, p.vy * lean, damping);
+      if (skating) {
+        const foot = Math.sin((p.walk * Math.PI) / 2) > 0 ? 0.156 : -0.156;
+        this.vfx.emitIceSkidSparks(
+          p.id,
+          p.x - (0.23 * p.vx - foot * p.vy) / speed,
+          p.y - (0.23 * p.vy + foot * p.vx) / speed,
+          dt,
+        );
+      }
+      const hot = p.hand === this.level.hotQuenchBonus?.hotItem;
+      action.freshGlow =
+        p.hand && !pick.mesh && world.elapsed >= p.showHandAt
+          ? smooth(p.handFreshUntil - world.elapsed, 0, 0.75) *
+            (0.84 + 0.16 * Math.sin(world.elapsed * 8))
+          : 0;
+      action.freshColor = hot ? "#ff5312" : "#1affbb";
+      const transfer = pick.mesh ? pick : put;
       const toss = world.thrownItems.find((it) => it.playerId === p.id);
-      const station = world.stations[p.holdingHeatStation ?? p.nearestStation];
+      const station =
+        world.stations[
+          p.holdingHeatStation ?? (action.assistPulse ? active.assistStation : p.nearestStation)
+        ];
       const knob = station && this.handTargets.get(station.id);
       if (toss) {
-        action = {
-          kind: "throw",
-          target: this.a.set(toss.to.x, 1.2, toss.to.y),
-          item: toss.item,
-          progress: toss.elapsed / toss.duration,
-        };
+        action.kind = "throw";
+        action.target.set(toss.to.x, 1.2, toss.to.y);
+        action.item = toss.item;
+        action.progress = toss.elapsed / toss.duration;
       } else if (spray.remaining > 0 && p.hand === "extinguisher") {
-        action = {
-          kind: "spray",
-          target: spray.target,
-          progress: 1 - spray.remaining / sprayDuration,
-        };
-      } else if (pour && target) {
-        action = {
-          kind: "pour",
-          target: target.getWorldPosition(this.b),
-          item: pour.item,
-          progress: pour.age / pour.duration,
-        };
-      } else if (!p.hand && !p.stun && knob && station && (p.holdingHeatStation || p.bump > 0)) {
-        const press = p.holdingHeatStation ? 1 : Math.sin(Math.PI * smooth(p.bump, 0, 0.27));
-        const button = knob.getWorldPosition(this.a);
+        action.kind = "spray";
+        action.target.copy(spray.target);
+        action.progress = 1 - spray.remaining / sprayDuration;
+      } else if (transfer.mesh) {
+        action.kind = transfer.pouring ? "pour" : "insert";
+        this.inletPosition(transfer.stationId, action.target);
+        action.item = transfer.item;
+        action.progress = transfer.age / transfer.duration;
+        action.insertPulse = Math.sin(Math.PI * action.progress) ** 0.72;
+      } else if (
+        !p.stun &&
+        station &&
+        (action.assistPulse || (!p.hand && (p.holdingHeatStation || (knob && p.bump > 0))))
+      ) {
+        const press = p.holdingHeatStation
+          ? 1
+          : action.assistPulse || Math.sin(Math.PI * smooth(p.bump, 0, 0.27));
+        const button = knob
+          ? knob.getWorldPosition(action.target)
+          : this.inletPosition(station.id, action.target);
         const center = this.stationAnchors.get(station.id)!;
         const operator = this.b.set(p.x - center.x, 0, p.y - center.z).normalize();
-        for (const { pad, keys } of this.remotePanels.get(station.id) ?? []) {
-          if (this.c.copy(pad.position).normalize().dot(operator) > 0.74) {
-            const index = T.MathUtils.clamp(station.taps - 1, 0, keys.length - 1);
-            keys[index]!.getWorldPosition(button);
-            button.y += 0.036;
+        const panels = this.remotePanels.get(station.id);
+        if (panels)
+          for (const { pad, keys } of panels) {
+            if (this.c.copy(pad.position).normalize().dot(operator) > 0.74) {
+              const index = T.MathUtils.clamp(station.taps - 1, 0, keys.length - 1);
+              keys[index]!.getWorldPosition(button);
+              button.y += 0.036;
+            }
           }
-        }
-        action = {
-          kind: "adjust",
-          target: button,
-          progress: Math.min(1, press * 1.6),
-          twist: p.holdingHeatStation ? station.heat * 1.65 : press * 0.84,
-        };
+        action.kind = "adjust";
+        action.holdingHeat = p.holdingHeatStation ? station.heat : 0;
+        action.progress = Math.min(1, press * 1.6);
+        action.twist = p.holdingHeatStation
+          ? station.heat * 1.65
+          : press * (action.assistKind === "mash" ? 0.26 : 1.32);
       }
-      active.actor.update(p, world.elapsed, dt, action);
-      if (action?.kind === "spray") {
+      actor.update(p, world.elapsed, dt, action);
+      action.assistPulse = Math.max(0, action.assistPulse - dt / 0.23);
+      if (action.freshGlow) {
+        const pos = actor.load.localToWorld(this.a.set(0, sampleProfile(p.hand).mouth * 0.55, 0));
+        if (hot) this.vfx.emitFurnaceHeat(p.id, pos.x, pos.y, pos.z, dt, action.freshGlow);
+        else
+          this.vfx.emitBioFluorescence(
+            p.id,
+            pos.x,
+            pos.y,
+            pos.z,
+            dt,
+            action.freshColor,
+            action.freshGlow,
+          );
+      }
+      if (action.kind === "spray") {
         const nozzle = active.actor.load.localToWorld(this.a.copy(hornTip));
         this.vfx.emitJet(p.id, nozzle, action.target, dt);
       }
@@ -1777,12 +2391,61 @@ export class SciFiLabRenderer {
         this.shakeIntensity = Math.max(this.shakeIntensity, ev.intensity * 0.028);
         this.shakeTimer = Math.max(this.shakeTimer, ev.duration);
         this.fovPunch = Math.max(this.fovPunch, ev.intensity * 0.18);
-      } else if (ev.type === "transfer" && ev.pouring && !ev.picking) {
-        this.spawnPourAnimation(ev);
+      } else if (ev.type === "transfer") {
+        this.spawnTransfer(ev);
+      } else if (ev.type === "stationAssist" || ev.type === "powerReset") {
+        const { stationId, playerId } = ev;
+        const actor = this.mountedPlayers.get(playerId);
+        if (actor) {
+          actor.assistStation = stationId;
+          actor.action.assistKind = ev.type === "stationAssist" ? ev.kind : "mash";
+          actor.action.assistPulse = 1;
+        }
+        if (!this.stationAnchors.has(stationId)) continue;
+        const { x, y, z } = this.inletPosition(stationId, this.a);
+        this.bay.getStationImpulse(stationId).assist = 1;
+        const color =
+          ev.type === "powerReset" ? "#27edff" : (ev.color ?? this.level.theme.accentColor);
+        this.vfx.triggerAssistPulse(x, y, z, color);
+        if (ev.type === "powerReset") this.vfx.emitElectricArc(stationId, x, y, z, 0.32, color, 2);
+      } else if (ev.type === "airShower") {
+        for (const s of this.level.airShowers ?? []) {
+          if (ev.x >= s.minX && ev.x <= s.maxX && ev.y >= s.minY && ev.y <= s.maxY)
+            this.showerFlashes.set(s.id, 1);
+        }
+        this.vfx.triggerAirShowerBurst(ev.x, 2.35, ev.y);
+      } else if (ev.type === "thermalQuench") {
+        if (!this.stationAnchors.has(ev.stationId)) continue;
+        this.bay.getStationImpulse(ev.stationId).quench = 1;
+        // Pre-cool the dewar immediately, but don't obscure the incoming billet with steam.
+        const billet = this.activePours.find(
+          (slot) =>
+            slot.mesh &&
+            slot.stationId === ev.stationId &&
+            slot.item === this.level.hotQuenchBonus?.hotItem,
+        );
+        if (billet) billet.quench = true;
+        else {
+          const { x, y, z } = this.inletPosition(ev.stationId, this.a);
+          this.vfx.triggerThermalQuench(x, y, z);
+        }
+      } else if (ev.type === "powerOverload" && ev.active) {
+        // The falling edge is paired with powerReset in the same event batch.
+        const breaker = this.level.stations.find((s) => s.kind === "breaker");
+        if (!breaker) continue;
+        const { x, y, z } = this.inletPosition(breaker.id, this.a);
+        this.bay.getStationImpulse(breaker.id).assist = 1;
+        this.vfx.triggerAssistPulse(x, y, z, "#ff5426");
+        this.vfx.emitElectricArc(breaker.id, x, y, z, 0.36, "#ff8733", 2);
+      } else if (ev.type === "robotHubTransfer") {
+        this.bay.getStationImpulse(ev.fromStationId).assist = 1;
       } else if (ev.type === "hazardTriggered") {
         const pos = this.stationAnchors.get(ev.stationId);
         for (const pour of this.activePours) {
-          if (pour.stationId === ev.stationId) pour.age = pour.duration;
+          if (pour.stationId === ev.stationId) {
+            pour.pouring = false;
+            pour.duration = arcDuration;
+          }
         }
         if (!pos) continue;
         if (ev.kind === "foam") {
@@ -1988,7 +2651,7 @@ export class SciFiLabRenderer {
     this.clock += dt;
 
     // Shift daylight towards the west as the finale starts.
-    const goldenHour = world.finale.active && world.mode === "running";
+    const goldenHour = !this.theme.darkMode && world.finale.active && world.mode === "running";
     if (goldenHour) {
       this.sunLight.color.lerp(this.lightColor.set("#ffb668"), Math.min(1, dt * 1.4));
       this.sunLight.position.lerp(this.a.set(-10.5, 8.2, -5.5), Math.min(1, dt * 1.2));
@@ -2018,10 +2681,19 @@ export class SciFiLabRenderer {
       this.guideMarker.scale.setScalar(1.0 + 0.05 * Math.sin(this.clock * 5));
     }
 
+    this.stepInsertions(dt);
     for (const fn of this.updates) fn(world, dt, this.clock);
+    // All plugin callbacks see the full peak on the first frame, regardless of mount order.
+    const decay = dt / 0.45;
+    for (const impulse of this.stationImpulses.values()) {
+      impulse.insert = Math.max(0, impulse.insert - decay);
+      impulse.assist = Math.max(0, impulse.assist - decay);
+      impulse.quench = Math.max(0, impulse.quench - decay);
+    }
     this.syncResearchers(world, dt);
     this.syncSpills3D(world, dt);
     this.syncThrown3D(world);
+    this.poseInsertions();
     this.stepPourAnimations(dt);
     this.vfx.update(dt);
     this.updateCamera(world, dt);
@@ -2048,12 +2720,15 @@ export class SciFiLabRenderer {
     this.scene.clear();
     this.disposableGeos.length = this.disposableMats.length = this.updates.length = 0;
     this.stationPickMeshes.length = this.cutaways.length = this.activePours.length = 0;
+    this.activeInsertions.length = 0;
     this.mountedPlayers.clear();
     this.thrownMeshes.clear();
     this.throwPool.clear();
     this.spillMeshes.clear();
     this.fireLights.clear();
     this.stationAnchors.clear();
+    this.showerFlashes.clear();
+    this.stationImpulses.clear();
     this.handTargets.clear();
     this.inlets.clear();
     this.remotePanels.clear();
