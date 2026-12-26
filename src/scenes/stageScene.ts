@@ -101,6 +101,7 @@ export class StageScene {
   private readonly helpBtn: HTMLButtonElement;
   private readonly tipEl: HTMLElement;
   private readonly comboEl: HTMLElement;
+  private readonly bayStatusEl: HTMLElement;
   private readonly challengeEl: HTMLElement;
   private readonly shadeEl: HTMLElement;
   private readonly panelEl: HTMLElement;
@@ -134,6 +135,7 @@ export class StageScene {
     this.helpBtn = root.querySelector("#help")!;
     this.tipEl = root.querySelector("#tip")!;
     this.comboEl = root.querySelector("#combo")!;
+    this.bayStatusEl = root.querySelector("#bay-status")!;
     this.challengeEl = root.querySelector("#challenge")!;
     this.shadeEl = root.querySelector("#shade")!;
     this.panelEl = root.querySelector("#panel")!;
@@ -878,22 +880,26 @@ export class StageScene {
 
       const flag = st.onFire
         ? "fire"
-        : showSkill
-          ? "skill"
-          : st.left > 0
-            ? "busy"
-            : st.ready
-              ? `ready:${st.out}:${safetySeconds}`
-              : st.input.length > 0
-                ? `in:${st.input.join(",")}`
-                : st.kind === "tray" && st.stash
-                  ? `stash:${st.stash}`
-                  : "base";
+        : st.kind === "breaker" && this.world.powerOverload
+          ? "overload"
+          : showSkill
+            ? "skill"
+            : st.left > 0
+              ? "busy"
+              : st.ready
+                ? `ready:${st.out}:${safetySeconds}`
+                : st.input.length > 0
+                  ? `in:${st.input.join(",")}`
+                  : st.kind === "tray" && st.stash
+                    ? `stash:${st.stash}`
+                    : "base";
 
       if (flag !== spot.lastFlag) {
         spot.lastFlag = flag;
         if (st.onFire) {
           label.innerHTML = `${svgIcon("flame")}着火！快灭火`;
+        } else if (st.kind === "breaker" && this.world.powerOverload) {
+          label.innerHTML = `${svgIcon("warning")}电网过载！点此复位`;
         } else if (showSkill && skill) {
           label.innerHTML = `${this.skillMarkup(skill)}<small></small>`;
           label.dataset.step = "";
@@ -946,6 +952,54 @@ export class StageScene {
       if (bar) {
         bar.classList.toggle("earned", this.world.score >= (this.level.goals[j] ?? Infinity));
       }
+    }
+
+    const activePlayer =
+      this.world.players.find((p) => p.id === this.world.activePlayerId) ?? this.world.players[0];
+    let statusText = "";
+    let statusClass = "";
+    if (this.world.mode === "running") {
+      if (this.world.powerOverload) {
+        statusText = "⚡ 电网过载 · 仪器降速 50% · 快按中控复位台";
+        statusClass = "overload";
+      } else if (this.world.overclockUntil > this.world.elapsed) {
+        const left = Math.ceil(this.world.overclockUntil - this.world.elapsed);
+        statusText = `⚡ 全舱超频 1.5x · ${left}s`;
+        statusClass = "overclock";
+      } else if (this.world.robotTransfer) {
+        statusText = "🤖 中央机械臂正在协同传料...";
+        statusClass = "overclock";
+      } else if (
+        activePlayer &&
+        this.level.hotQuenchBonus &&
+        activePlayer.hand === this.level.hotQuenchBonus.hotItem &&
+        activePlayer.handFreshUntil > this.world.elapsed
+      ) {
+        const left = Math.ceil(activePlayer.handFreshUntil - this.world.elapsed);
+        statusText = `🔥 陶瓷红温 ${left}s · 急冷入杜瓦 +${this.level.hotQuenchBonus.bonusScore}`;
+        statusClass = "hot";
+      } else if (activePlayer && activePlayer.hasteUntil > this.world.elapsed) {
+        const left = Math.ceil(activePlayer.hasteUntil - this.world.elapsed);
+        statusText = `💨 无菌风淋加速 · ${left}s`;
+        statusClass = "haste";
+      } else if (
+        activePlayer &&
+        this.level.freshnessBonus &&
+        activePlayer.handFreshUntil > this.world.elapsed &&
+        this.level.freshnessBonus.items.includes(activePlayer.hand)
+      ) {
+        const left = Math.ceil(activePlayer.handFreshUntil - this.world.elapsed);
+        statusText = `🧬 活体保鲜 ${left}s · 交付 +${this.level.freshnessBonus.bonusScore}`;
+        statusClass = "haste";
+      } else if (activePlayer?.onIce) {
+        statusText = "❄ 液氮冰面漂移区";
+        statusClass = "ice";
+      }
+    }
+    this.bayStatusEl.hidden = !statusText;
+    if (statusText) {
+      if (this.bayStatusEl.textContent !== statusText) this.bayStatusEl.textContent = statusText;
+      this.bayStatusEl.className = statusClass;
     }
 
     this.comboEl.hidden = this.world.streak < 2;

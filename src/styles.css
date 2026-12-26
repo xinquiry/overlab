@@ -1207,6 +1207,56 @@ kbd {
 
 /* ---------- Combo & Finale Challenge Banner ---------- */
 
+#bay-status {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--sf-ceramic-strong);
+  border: 1px solid var(--sf-border-strong);
+  color: var(--sf-ink);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--sf-shadow);
+  pointer-events: none;
+  z-index: 6;
+}
+
+#bay-status.ice {
+  border-color: rgba(56, 189, 248, 0.7);
+  color: #0369a1;
+}
+
+#bay-status.hot {
+  border-color: rgba(232, 93, 42, 0.75);
+  color: #c2410c;
+}
+
+#bay-status.haste {
+  border-color: rgba(16, 185, 129, 0.75);
+  color: #047857;
+}
+
+#bay-status.overload {
+  background: rgba(196, 56, 47, 0.94);
+  border-color: #fca5a5;
+  color: #ffffff;
+  animation: pop 0.25s ease-out;
+}
+
+#bay-status.overclock {
+  background: rgba(14, 116, 144, 0.94);
+  border-color: #67e8f9;
+  color: #ffffff;
+}
+
 #combo {
   position: absolute;
   top: 66px;

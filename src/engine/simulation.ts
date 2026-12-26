@@ -173,6 +173,12 @@ function createPlayer(id: PlayerId, characterId: string, spawn: Vec2): PlayerSta
     stun: 0,
     dx: 0,
     dy: 0,
+    vx: 0,
+    vy: 0,
+    onIce: false,
+    hasteUntil: 0,
+    lastAirShowerId: "",
+    handFreshUntil: 0,
     hand: "",
     route: [],
     destination: "",
@@ -243,6 +249,10 @@ export function createWorld(
     throwSeq: 0,
     thrownItems: [],
     robotDeliverUntil: 0,
+    powerOverload: false,
+    powerSurgeIn: level.powerSurge?.firstDelaySeconds ?? 0,
+    overclockUntil: 0,
+    robotTransfer: null,
     hazardsTriggered: 0,
     hazardsCleared: 0,
     discoveredAccidents: [],
@@ -443,6 +453,14 @@ export function assistStation(
   if (skill.kind === "window") {
     const value = computeSkillValue(station, skill);
     if (isInSkillZone(value, skill)) {
+      const spec = getStationSpec(level, stationId);
+      events.push({
+        type: "stationAssist",
+        playerId: player.id,
+        stationId,
+        kind: "window",
+        color: spec?.tint,
+      });
       finishProcessor(world, level, discipline, station, true, player, events);
     } else {
       say(world, "等白色指针进入绿区再按", "warn", 0.6, events);
@@ -454,13 +472,20 @@ export function assistStation(
       station.stationType === "plasma" ||
       station.stationType === "ftir";
     const isServo = station.stationType === "pipettor" || station.stationType === "glovebox";
+    const spec = getStationSpec(level, stationId);
     station.taps++;
+    events.push({
+      type: "stationAssist",
+      playerId: player.id,
+      stationId,
+      kind: "mash",
+      color: spec?.tint,
+    });
     if (station.taps >= skill.taps) {
       if (isPhotonOrRf) events.push({ type: "sound", sfx: "laser" });
       else if (isServo) events.push({ type: "sound", sfx: "servo" });
       finishProcessor(world, level, discipline, station, true, player, events);
     } else {
-      const spec = getStationSpec(level, stationId);
       const [ax, ay] = spec?.anchor ?? [800, 400];
       events.push({
         type: "sound",
@@ -518,6 +543,14 @@ export function releaseHoldSkill(
   if (!skill || skill.kind !== "hold") return;
 
   if (isInSkillZone(station.heat, skill)) {
+    const spec = getStationSpec(level, stationId);
+    events.push({
+      type: "stationAssist",
+      playerId: player.id,
+      stationId,
+      kind: "hold",
+      color: spec?.tint,
+    });
     finishProcessor(world, level, discipline, station, true, player, events);
   } else if (station.heat > skill.high && level.hazardsEnabled) {
     const spec = getStationSpec(level, stationId);
@@ -728,6 +761,35 @@ export function interactAtStation(
     return;
   }
 
+  if (station.kind === "breaker") {
+    if (world.powerOverload && level.powerSurge) {
+      world.powerOverload = false;
+      world.powerSurgeIn = level.powerSurge.intervalSeconds;
+      world.overclockUntil = world.elapsed + level.powerSurge.overclockSeconds;
+      const bonus = level.powerSurge.resetBonus;
+      awardScore(world, level, bonus, events);
+      const [ax, ay] = spec.anchor;
+      events.push(
+        { type: "powerReset", playerId: player.id, stationId: station.id, bonus },
+        { type: "powerOverload", active: false },
+        { type: "sound", sfx: "overclock" },
+        { type: "burst", x: ax, y: ay, color: "#38bdf8", count: 26 },
+        { type: "floatText", x: ax, y: ay - 22, text: `+${bonus} 超频抢修！`, color: "#38bdf8" },
+      );
+      say(
+        world,
+        `⚡ 电网抢修完成！+${bonus} 分，全舱超频 ${level.powerSurge.overclockSeconds} 秒！`,
+        "good",
+        2.2,
+        events,
+      );
+    } else {
+      say(world, "当前电网稳态运行；发生过载警报时按此台一键复位并触发超频", "", 1.7, events);
+      events.push({ type: "sound", sfx: "tap" });
+    }
+    return;
+  }
+
   if (station.kind === "extinguisher") {
     if (!player.hand) {
       player.hand = EXTINGUISHER_ITEM_ID;
@@ -765,6 +827,19 @@ export function interactAtStation(
       const produced = station.out;
       emitTransfer(world, discipline, player, produced, station.id, true, station.kind, events);
       player.hand = produced;
+      player.handFreshUntil = 0;
+      if (level.hotQuenchBonus && produced === level.hotQuenchBonus.hotItem) {
+        player.handFreshUntil = world.elapsed + level.hotQuenchBonus.windowSeconds;
+        say(
+          world,
+          `🔥 ${getItemName(discipline, produced)}正处红温！${level.hotQuenchBonus.windowSeconds} 秒内入杜瓦急冷额外 +${level.hotQuenchBonus.bonusScore} 分！`,
+          "good",
+          1.9,
+          events,
+        );
+      } else if (level.freshnessBonus && level.freshnessBonus.items.includes(produced)) {
+        player.handFreshUntil = world.elapsed + level.freshnessBonus.windowSeconds;
+      }
       station.ready = false;
       station.input = [];
       station.activeRecipeId = null;
@@ -844,17 +919,39 @@ export function interactAtStation(
     }
 
     const item = player.hand;
+    const wasHotQuench = Boolean(
+      level.hotQuenchBonus &&
+      item === level.hotQuenchBonus.hotItem &&
+      station.stationType === level.hotQuenchBonus.targetStationType &&
+      player.handFreshUntil > world.elapsed,
+    );
     emitTransfer(world, discipline, player, item, station.id, false, station.kind, events);
     station.input.push(item);
     player.hand = "";
-    events.push({ type: "sound", sfx: "put" });
+    player.handFreshUntil = 0;
+    events.push({ type: "sound", sfx: wasHotQuench ? "quench" : "put" });
+
+    if (wasHotQuench && level.hotQuenchBonus) {
+      const qBonus = level.hotQuenchBonus.bonusScore;
+      awardScore(world, level, qBonus, events);
+      const [ax, ay] = spec.anchor;
+      events.push(
+        { type: "thermalQuench", stationId: station.id, bonus: qBonus },
+        { type: "burst", x: ax, y: ay, color: "#7dd3fc", count: 28 },
+        { type: "floatText", x: ax, y: ay - 22, text: `+${qBonus} 炽热急冷！`, color: "#38bdf8" },
+      );
+      say(world, `🔥❄ 炽热急冷成功！+${qBonus} 分且淬冷提速！`, "good", 1.8, events);
+    }
 
     const doneRecipe = findCompletedRecipe(matching, station.input);
     if (doneRecipe) {
+      const speedMul =
+        wasHotQuench && level.hotQuenchBonus ? level.hotQuenchBonus.speedMultiplier : 1;
+      const dur = doneRecipe.duration / Math.max(1, speedMul);
       station.activeRecipeId = doneRecipe.id;
       station.out = doneRecipe.output;
-      station.duration = doneRecipe.duration;
-      station.left = doneRecipe.duration;
+      station.duration = dur;
+      station.left = dur;
       station.taps = 0;
       station.heat = 0;
     } else {
@@ -933,9 +1030,27 @@ export function interactAtStation(
     }
 
     const item = player.hand;
+    const isFreshDelivery = Boolean(
+      level.freshnessBonus &&
+      level.freshnessBonus.items.includes(item) &&
+      player.handFreshUntil > world.elapsed,
+    );
+    const freshExtra =
+      isFreshDelivery && level.freshnessBonus ? level.freshnessBonus.bonusScore : 0;
     emitTransfer(world, discipline, player, item, station.id, false, station.kind, events);
     player.hand = "";
-    deliverOrder(world, level, discipline, spec, item, targetOrder, 0, events);
+    player.handFreshUntil = 0;
+    deliverOrder(world, level, discipline, spec, item, targetOrder, freshExtra, events);
+    if (freshExtra > 0) {
+      const [ax, ay] = spec.anchor;
+      events.push({
+        type: "floatText",
+        x: ax,
+        y: ay - 44,
+        text: `+${freshExtra} 活体保鲜！`,
+        color: "#34d399",
+      });
+    }
     return;
   }
 
@@ -1356,7 +1471,14 @@ function movePlayer(
   if (inSpill && !player.hand && world.message.until <= world.elapsed) {
     say(world, "地面残液湿滑！空手按空格用吸附棉擦净", "warn", 1.2, events);
   }
-  let speed = inSpill ? 2.55 : 4.52;
+  const onIce = Boolean(
+    level.iceZones?.some(
+      (z) => player.x >= z.minX && player.x <= z.maxX && player.y >= z.minY && player.y <= z.maxY,
+    ),
+  );
+  player.onIce = onIce;
+  const hasteMul = player.hasteUntil > world.elapsed ? 1.28 : 1;
+  let speed = (inSpill ? 2.55 : onIce ? 5.35 : 4.52) * hasteMul;
   let vx = input.moveX;
   let vy = input.moveY;
   const mag = Math.hypot(vx, vy);
@@ -1368,12 +1490,14 @@ function movePlayer(
   if (player.dash > 0) {
     vx = player.dx;
     vy = player.dy;
-    speed = 11.8;
+    speed = 11.8 * hasteMul;
     player.dash = Math.max(0, player.dash - dt);
   }
 
   const prev = { x: player.x, y: player.y };
   if (player.route.length > 0) {
+    player.vx = 0;
+    player.vy = 0;
     const nextPt = player.route[0];
     if (nextPt) {
       const rx = nextPt.x - player.x;
@@ -1394,12 +1518,56 @@ function movePlayer(
         player.y += (ry / d) * speed * dt;
       }
     }
+  } else if (onIce && player.dash <= 0) {
+    // Low-friction liquid-nitrogen frost drift: momentum glide with responsive steering
+    const targetVx = vx * speed;
+    const targetVy = vy * speed;
+    const rate = mag > 0.01 ? 6.4 : 2.35;
+    const blend = 1 - Math.exp(-rate * dt);
+    player.vx += (targetVx - player.vx) * blend;
+    player.vy += (targetVy - player.vy) * blend;
+    if (Math.hypot(player.vx, player.vy) < 0.04 && mag <= 0.01) {
+      player.vx = 0;
+      player.vy = 0;
+    }
+    if (mag > 0.01) faceVector(player, vx, vy);
+    else if (Math.hypot(player.vx, player.vy) > 0.12) faceVector(player, player.vx, player.vy);
+    const nx = clamp(player.x + player.vx * dt, level.bounds.minX, level.bounds.maxX);
+    const ny = clamp(player.y + player.vy * dt, level.bounds.minY, level.bounds.maxY);
+    if (!isBlocked(nx, player.y, level.obstacles)) player.x = nx;
+    else player.vx = 0;
+    if (!isBlocked(player.x, ny, level.obstacles)) player.y = ny;
+    else player.vy = 0;
   } else if (Math.abs(vx) > 0.01 || Math.abs(vy) > 0.01) {
+    player.vx = vx * speed;
+    player.vy = vy * speed;
     faceVector(player, vx, vy);
     const nx = clamp(player.x + vx * speed * dt, level.bounds.minX, level.bounds.maxX);
     const ny = clamp(player.y + vy * speed * dt, level.bounds.minY, level.bounds.maxY);
     if (!isBlocked(nx, player.y, level.obstacles)) player.x = nx;
     if (!isBlocked(player.x, ny, level.obstacles)) player.y = ny;
+  } else {
+    player.vx = 0;
+    player.vy = 0;
+  }
+
+  // Bay 03 Air-Shower Decontamination Gate trigger
+  if (level.airShowers && level.airShowers.length > 0) {
+    const inside = level.airShowers.find(
+      (z) => player.x >= z.minX && player.x <= z.maxX && player.y >= z.minY && player.y <= z.maxY,
+    );
+    if (inside && player.lastAirShowerId !== inside.id) {
+      player.lastAirShowerId = inside.id;
+      player.hasteUntil = world.elapsed + 5.0;
+      const pt = floorToStage(player);
+      events.push(
+        { type: "airShower", playerId: player.id, x: player.x, y: player.y },
+        { type: "sound", sfx: "airshower" },
+        { type: "floatText", x: pt.x, y: pt.y - 40, text: "无菌加速！", color: "#22d3ee" },
+      );
+    } else if (!inside) {
+      player.lastAirShowerId = "";
+    }
   }
 
   const moved = distance(prev, player) > 0.0001;
@@ -1484,6 +1652,17 @@ export function computeGuidance(
       text: "火势已灭，请将 CO₂ 灭火器放回灭火器柜",
       iconKey: player.hand,
     };
+  }
+
+  if (world.powerOverload) {
+    const breakerSpec = level.stations.find((s) => s.kind === "breaker");
+    if (breakerSpec) {
+      return {
+        targetStationId: breakerSpec.id,
+        text: `⚡ 电网过载降速！快按${breakerSpec.label}抢修并触发超频`,
+        iconKey: "",
+      };
+    }
   }
   const localId = player.nearestStation;
   if (localId && canAssistStation(world, player, localId)) {
@@ -1687,7 +1866,131 @@ export function stepWorld(
   }
   world.spills = world.spills.filter((s) => s.remaining > 0);
 
+  // Bay 04: Periodic Power-Overload Surge & Breaker Overclock
+  if (level.powerSurge && !world.powerOverload) {
+    world.powerSurgeIn = Math.max(0, world.powerSurgeIn - dt);
+    if (world.powerSurgeIn === 0) {
+      world.powerOverload = true;
+      events.push(
+        { type: "powerOverload", active: true },
+        { type: "sound", sfx: "overload" },
+        { type: "shake", intensity: 7, duration: 0.25 },
+      );
+      say(world, "⚡ 电网过载！仪器降速 50%，快到中控急停复位台抢修超频！", "danger", 2.8, events);
+    }
+  }
+
+  // Bay 04: Interactive Central Robot Arm Hub Auto-Transfer & Auto-Deliver
+  if (level.robotHub) {
+    if (world.robotTransfer) {
+      world.robotTransfer.elapsed += dt;
+      if (world.robotTransfer.elapsed >= world.robotTransfer.duration) {
+        const transfer = world.robotTransfer;
+        world.robotTransfer = null;
+        const targetSpec = getStationSpec(level, transfer.toStationId);
+        const targetStation = world.stations[transfer.toStationId];
+        if (targetSpec && targetStation) {
+          if (targetSpec.kind === "deliver") {
+            const targetOrder = world.orders.find((o) => o.product === transfer.item);
+            if (targetOrder) {
+              deliverOrder(
+                world,
+                level,
+                discipline,
+                targetSpec,
+                transfer.item,
+                targetOrder,
+                level.robotHub.bonusScore,
+                events,
+              );
+              const [ax, ay] = targetSpec.anchor;
+              events.push({
+                type: "floatText",
+                x: ax,
+                y: ay - 44,
+                text: `+${level.robotHub.bonusScore} 机械臂协同！`,
+                color: "#38bdf8",
+              });
+            }
+          } else if (
+            targetSpec.kind === "processor" &&
+            !targetStation.onFire &&
+            !targetStation.ready &&
+            targetStation.left <= 0
+          ) {
+            const recs = getRecipesForStation(discipline, targetStation.stationType);
+            const matching = canAcceptInput(recs, targetStation.input, transfer.item);
+            if (matching.length > 0) {
+              targetStation.input.push(transfer.item);
+              events.push({ type: "sound", sfx: "servo" });
+              const done = findCompletedRecipe(matching, targetStation.input);
+              if (done) {
+                targetStation.activeRecipeId = done.id;
+                targetStation.out = done.output;
+                targetStation.duration = done.duration;
+                targetStation.left = done.duration;
+                targetStation.taps = 0;
+                targetStation.heat = 0;
+              }
+              say(
+                world,
+                `机械臂已将${getItemName(discipline, transfer.item)}自动送入${targetSpec.label}`,
+                "good",
+                1.5,
+                events,
+              );
+            }
+          }
+        }
+      }
+    } else {
+      const hubTray = world.stations[level.robotHub.trayStationId];
+      if (hubTray?.stash) {
+        const item = hubTray.stash;
+        const deliverSpec = level.stations.find((s) => s.kind === "deliver");
+        const matchesOrder = world.orders.some((o) => o.product === item);
+        let destId = matchesOrder && deliverSpec ? deliverSpec.id : "";
+        if (!destId) {
+          const procSpec = level.stations.find((s) => {
+            if (s.kind !== "processor") return false;
+            const st = world.stations[s.id];
+            if (!st || st.onFire || st.ready || st.left > 0) return false;
+            const recs = getRecipesForStation(discipline, s.stationType);
+            return canAcceptInput(recs, st.input, item).length > 0;
+          });
+          if (procSpec) destId = procSpec.id;
+        }
+        if (destId) {
+          hubTray.stash = "";
+          world.robotTransfer = {
+            item,
+            fromStationId: hubTray.id,
+            toStationId: destId,
+            elapsed: 0,
+            duration: level.robotHub.transferSeconds,
+          };
+          events.push(
+            {
+              type: "robotHubTransfer",
+              item,
+              fromStationId: hubTray.id,
+              toStationId: destId,
+              duration: level.robotHub.transferSeconds,
+            },
+            { type: "sound", sfx: "servo" },
+          );
+        }
+      }
+    }
+  }
+
   // Update processors
+  const procRate =
+    world.powerOverload && level.powerSurge
+      ? level.powerSurge.slowdownFactor
+      : world.overclockUntil > world.elapsed && level.powerSurge
+        ? level.powerSurge.overclockMultiplier
+        : 1;
   for (const spec of level.stations) {
     if (spec.kind !== "processor") continue;
     const station = world.stations[spec.id];
@@ -1715,7 +2018,7 @@ export function stepWorld(
     }
 
     if (station.left <= 0) continue;
-    station.left = Math.max(0, station.left - dt);
+    station.left = Math.max(0, station.left - dt * procRate);
 
     const skill = station.stationType ? discipline.stationSkills[station.stationType] : undefined;
     if (skill?.kind === "hold") {

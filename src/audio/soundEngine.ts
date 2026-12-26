@@ -88,6 +88,24 @@ export class SoundEngine {
       this.playSweep(audio, 280, 760, 0.14, "sine", 0.085);
       return;
     }
+    if (sfx === "airshower") {
+      this.playNoiseSweep(audio, 0.34, 2600, 950, 0.09);
+      this.playSweep(audio, 540, 1080, 0.18, "sine", 0.05);
+      return;
+    }
+    if (sfx === "quench") {
+      this.playNoiseSweep(audio, 0.42, 3200, 420, 0.13);
+      this.playSweep(audio, 880, 1480, 0.22, "triangle", 0.07);
+      return;
+    }
+    if (sfx === "overload") {
+      this.playSweep(audio, 420, 120, 0.36, "sawtooth", 0.09);
+      return;
+    }
+    if (sfx === "overclock") {
+      this.playSweep(audio, 340, 1360, 0.28, "triangle", 0.09);
+      return;
+    }
     if (sfx === "shatter") {
       this.playNoiseSweep(audio, 0.24, 4200, 1100, 0.16);
       this.playSweep(audio, 1680, 640, 0.12, "triangle", 0.07);

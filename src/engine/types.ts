@@ -1,6 +1,13 @@
 export type PlayerId = "p1" | "p2";
 export type ControlMode = "solo" | "solo-dual" | "coop-local";
-export type StationKind = "source" | "processor" | "deliver" | "bin" | "tray" | "extinguisher";
+export type StationKind =
+  | "source"
+  | "processor"
+  | "deliver"
+  | "bin"
+  | "tray"
+  | "extinguisher"
+  | "breaker";
 export type HazardKind = "explosion" | "fire" | "spill" | "foam";
 export type MessageTone = "" | "good" | "warn" | "danger";
 
@@ -10,6 +17,14 @@ export interface Vec2 {
 }
 
 export interface ObstacleRect {
+  id: string;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface FloorZoneRect {
   id: string;
   minX: number;
   maxX: number;
@@ -179,6 +194,39 @@ export interface LevelDefinition {
   wrongInputTriggersHazard: boolean;
   /** Seconds a volatile ready machine can sit on heat before catching fire (0 = disabled) */
   burnoutSeconds: number;
+  /** Bay 02: Cryogenic frost floor zones with low-friction ice-drift skating physics */
+  iceZones?: FloorZoneRect[];
+  /** Bay 02: Delivering a glowing hot intermediate to its quenching station before it cools */
+  hotQuenchBonus?: {
+    hotItem: string;
+    targetStationType: string;
+    windowSeconds: number;
+    bonusScore: number;
+    speedMultiplier: number;
+  };
+  /** Bay 03: Cleanroom air-shower gates granting a sterile speed boost on entry */
+  airShowers?: FloorZoneRect[];
+  /** Bay 03: Bonus score for delivering living bio-samples while cold-chain fresh */
+  freshnessBonus?: {
+    items: string[];
+    windowSeconds: number;
+    bonusScore: number;
+  };
+  /** Bay 04: Central collaborative robot arm auto-transfer from a staging hub pad */
+  robotHub?: {
+    trayStationId: string;
+    transferSeconds: number;
+    bonusScore: number;
+  };
+  /** Bay 04: Periodic power-overload surge resettable at a breaker station for overclock */
+  powerSurge?: {
+    firstDelaySeconds: number;
+    intervalSeconds: number;
+    slowdownFactor: number;
+    overclockSeconds: number;
+    overclockMultiplier: number;
+    resetBonus: number;
+  };
 }
 
 export interface CharacterDefinition {
@@ -204,6 +252,12 @@ export interface PlayerState {
   stun: number;
   dx: number;
   dy: number;
+  vx: number;
+  vy: number;
+  onIce: boolean;
+  hasteUntil: number;
+  lastAirShowerId: string;
+  handFreshUntil: number;
   hand: string;
   route: Vec2[];
   destination: string;
@@ -298,7 +352,11 @@ export type SoundEffectId =
   | "shatter"
   | "laser"
   | "servo"
-  | "foam";
+  | "foam"
+  | "airshower"
+  | "quench"
+  | "overload"
+  | "overclock";
 
 export type SimEvent =
   | { type: "sound"; sfx: SoundEffectId }
@@ -330,7 +388,33 @@ export type SimEvent =
   | { type: "roundEnd"; score: number; stars: number }
   | { type: "foamEruption"; x: number; y: number; color: string }
   | { type: "robotDeliver"; item: string }
-  | { type: "throwLanded"; x: number; y: number; hit: boolean; color: string };
+  | { type: "throwLanded"; x: number; y: number; hit: boolean; color: string }
+  | {
+      type: "stationAssist";
+      playerId: PlayerId;
+      stationId: string;
+      kind: SkillConfig["kind"];
+      color?: string;
+    }
+  | { type: "airShower"; playerId: PlayerId; x: number; y: number }
+  | { type: "thermalQuench"; stationId: string; bonus: number }
+  | { type: "powerOverload"; active: boolean }
+  | { type: "powerReset"; playerId: PlayerId; stationId: string; bonus: number }
+  | {
+      type: "robotHubTransfer";
+      item: string;
+      fromStationId: string;
+      toStationId: string;
+      duration: number;
+    };
+
+export interface RobotTransferState {
+  item: string;
+  fromStationId: string;
+  toStationId: string;
+  elapsed: number;
+  duration: number;
+}
 
 export interface WorldState {
   levelId: string;
@@ -351,6 +435,10 @@ export interface WorldState {
   throwSeq: number;
   thrownItems: ThrownItemState[];
   robotDeliverUntil: number;
+  powerOverload: boolean;
+  powerSurgeIn: number;
+  overclockUntil: number;
+  robotTransfer: RobotTransferState | null;
   hazardsTriggered: number;
   hazardsCleared: number;
   discoveredAccidents: string[];
