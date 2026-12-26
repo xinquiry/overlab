@@ -510,5 +510,891 @@
     "file": "models/reagent_set.glb",
     "size_kb": 289.7,
     "joints": []
+  },
+  "muffle_furnace": {
+    "id": "muffle_furnace_benchtop",
+    "name": "Benchtop Laboratory Muffle Furnace",
+    "dimensions_m": [0.4837, 0.558, 0.5],
+    "file": "models/muffle_furnace.glb",
+    "size_kb": 880.5,
+    "joints": [
+      {
+        "name": "door_open",
+        "child": "door_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0.0, 1.57079633]
+      },
+      {
+        "name": "power_toggle",
+        "child": "rocker_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0.0, 0.31415927]
+      }
+    ]
+  },
+  "cryo_dewar": {
+    "id": "cryo_dewar_liquid_n2",
+    "name": "Twenty-Liter Liquid Nitrogen Dewar",
+    "dimensions_m": [0.3, 0.3, 0.65],
+    "file": "models/cryo_dewar.glb",
+    "size_kb": 1114.7,
+    "joints": [
+      {
+        "name": "CapRotation",
+        "child": "cap_link",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0, 1.6639561481825282]
+      }
+    ]
+  },
+  "glovebox": {
+    "id": "glovebox_dual_port_side_chambers",
+    "name": "Dual-port glovebox with two side transfer chambers",
+    "dimensions_m": [2.24, 1.415, 2.025],
+    "file": "models/glovebox.glb",
+    "size_kb": 976.7,
+    "joints": [
+      {
+        "name": "left_cupboard",
+        "child": "leftcupboard_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 1.68]
+      },
+      {
+        "name": "right_cupboard",
+        "child": "rightcupboard_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 1.68]
+      },
+      {
+        "name": "screen_swivel",
+        "child": "console_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.57]
+      },
+      {
+        "name": "upper_hatch",
+        "child": "maincap_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 1.33]
+      },
+      {
+        "name": "cross_grip",
+        "child": "spinner_link",
+        "type": "continuous",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": null
+      },
+      {
+        "name": "lower_hatch",
+        "child": "smallcap_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 1.12]
+      },
+      {
+        "name": "lower_handle",
+        "child": "latch_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.58, 0.58]
+      },
+      {
+        "name": "side_switch",
+        "child": "isolator_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 1.5]
+      },
+      {
+        "name": "top_knob",
+        "child": "trim_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-1.4, 1.4]
+      }
+    ]
+  },
+  "plasma_cleaner": {
+    "id": "plasma_cleaner_benchtop",
+    "name": "Benchtop RF Plasma Cleaner",
+    "dimensions_m": [0.406, 0.465, 0.235],
+    "file": "models/plasma_cleaner.glb",
+    "size_kb": 1003.0,
+    "joints": [
+      {
+        "name": "chamber_swing",
+        "child": "chamber_door",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 1.57079633]
+      },
+      {
+        "name": "line_turn",
+        "child": "line_handle",
+        "type": "revolute",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 1.57079633]
+      },
+      {
+        "name": "rf_level",
+        "child": "rf_selector",
+        "type": "revolute",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 1.57079633]
+      },
+      {
+        "name": "pump_switch",
+        "child": "pump_rocker",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0, 0.4]
+      },
+      {
+        "name": "power_switch",
+        "child": "power_rocker",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0, 0.4]
+      }
+    ]
+  },
+  "gas_cylinder": {
+    "id": "gas_cylinder_twin_gauge_stand",
+    "name": "Grey cylinder in a blue rack with a twin-dial head",
+    "dimensions_m": [0.39, 0.35, 1.344],
+    "file": "models/gas_cylinder.glb",
+    "size_kb": 597.0,
+    "joints": [
+      {
+        "name": "top_wheel",
+        "child": "wheel_link",
+        "type": "continuous",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": null
+      },
+      {
+        "name": "front_grip",
+        "child": "grip_link",
+        "type": "continuous",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": null
+      },
+      {
+        "name": "upper_pointer",
+        "child": "upper_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [-0.42, 2.1]
+      },
+      {
+        "name": "outer_pointer",
+        "child": "outer_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [-0.45, 2.42]
+      }
+    ]
+  },
+  "fire_sand_bucket": {
+    "id": "fire_sand_bucket",
+    "name": "Red flat-backed sand bucket with wire bail",
+    "dimensions_m": [0.35660000000000003, 0.2485, 0.4067],
+    "file": "models/fire_sand_bucket.glb",
+    "size_kb": 369.5,
+    "joints": [
+      {
+        "name": "bail_swing",
+        "child": "bail_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 1.43117]
+      }
+    ]
+  },
+  "ult_freezer": {
+    "id": "ult_freezer_upright",
+    "name": "Upright -80C Ultra-Low Temperature Freezer",
+    "dimensions_m": [0.87, 1.04, 1.98],
+    "file": "models/ult_freezer.glb",
+    "size_kb": 300.7,
+    "joints": [
+      {
+        "name": "outer_door_swing",
+        "child": "outer_door_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0.0, 1.85]
+      },
+      {
+        "name": "latch_handle_pull",
+        "child": "latch_handle_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0.0, 0.65]
+      },
+      {
+        "name": "inner_door_top_swing",
+        "child": "inner_door_top_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0.0, 1.75]
+      },
+      {
+        "name": "inner_door_mid_swing",
+        "child": "inner_door_mid_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0.0, 1.75]
+      },
+      {
+        "name": "cryo_rack_slide",
+        "child": "cryo_rack_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0.0, 0.34]
+      }
+    ]
+  },
+  "pipetting_robot": {
+    "id": "pipetting_robot_three_deck",
+    "name": "Automated Benchtop Pipetting Robot (3-Position Deck)",
+    "dimensions_m": [0.747, 0.383, 0.511],
+    "file": "models/pipetting_robot.glb",
+    "size_kb": 1163.4,
+    "joints": [
+      {
+        "name": "tower_x",
+        "child": "tower_link",
+        "type": "prismatic",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.126, 0.44]
+      },
+      {
+        "name": "arm_z",
+        "child": "arm_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-0.091, 0.044]
+      },
+      {
+        "name": "holder_y",
+        "child": "holder_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [-0.036, 0.03]
+      },
+      {
+        "name": "gripper_release",
+        "child": "gripper_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [-0.21, 0]
+      },
+      {
+        "name": "upper_adapter_fold",
+        "child": "upper_adapter_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [-1.48, 0]
+      },
+      {
+        "name": "lower_adapter_fold",
+        "child": "lower_adapter_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [-1.48, 0]
+      },
+      {
+        "name": "waste_bin_withdrawal",
+        "child": "waste_bin_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [-0.092, 0]
+      },
+      {
+        "name": "tip_deck_mount",
+        "child": "tip_deck_link",
+        "type": "fixed",
+        "axis": [0, 0, 0],
+        "limits": null
+      },
+      {
+        "name": "deck_mount",
+        "child": "deck_link",
+        "type": "fixed",
+        "axis": [0, 0, 0],
+        "limits": null
+      },
+      {
+        "name": "power_rocker",
+        "child": "switch_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-0.2443, 0]
+      }
+    ]
+  },
+  "microcentrifuge": {
+    "id": "centrifuge_micro_refrigerated_24place",
+    "name": "24-Place Benchtop Microcentrifuge",
+    "dimensions_m": [0.236, 0.32, 0.227],
+    "file": "models/microcentrifuge.glb",
+    "size_kb": 1003.9,
+    "joints": [
+      {
+        "name": "rear_hinge",
+        "child": "hood_link",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0, 1.64061]
+      },
+      {
+        "name": "spindle",
+        "child": "rotor_link",
+        "type": "continuous",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": null
+      },
+      {
+        "name": "cover_lift",
+        "child": "cover_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.071]
+      },
+      {
+        "name": "cover_lock",
+        "child": "lock_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 1.570796]
+      },
+      {
+        "name": "time_encoder",
+        "child": "time_link",
+        "type": "continuous",
+        "axis": [0.0, 0.390731, 0.920505],
+        "limits": null
+      },
+      {
+        "name": "speed_encoder",
+        "child": "speed_link",
+        "type": "continuous",
+        "axis": [0.0, 0.390731, 0.920505],
+        "limits": null
+      },
+      {
+        "name": "menu_press",
+        "child": "menu_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.390731, -0.920505],
+        "limits": [0, 0.00044]
+      },
+      {
+        "name": "down_press",
+        "child": "down_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.390731, -0.920505],
+        "limits": [0, 0.00044]
+      },
+      {
+        "name": "units_press",
+        "child": "units_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.390731, -0.920505],
+        "limits": [0, 0.00044]
+      },
+      {
+        "name": "open_press",
+        "child": "open_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.390731, -0.920505],
+        "limits": [0, 0.00044]
+      },
+      {
+        "name": "short_press",
+        "child": "short_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.390731, -0.920505],
+        "limits": [0, 0.00044]
+      },
+      {
+        "name": "start_press",
+        "child": "start_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.390731, -0.920505],
+        "limits": [0, 0.00044]
+      },
+      {
+        "name": "power_rocker",
+        "child": "power_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 0.244346]
+      }
+    ]
+  },
+  "qpcr_drawer": {
+    "id": "qpcr_analyzer_drawer",
+    "name": "Drawer-type real-time PCR analyzer",
+    "dimensions_m": [0.4, 0.35, 0.53],
+    "file": "models/qpcr_drawer.glb",
+    "size_kb": 700.7,
+    "joints": [
+      {
+        "name": "tray_travel",
+        "child": "tray_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 0.14]
+      }
+    ]
+  },
+  "gel_doc": {
+    "id": "gel_doc_imager",
+    "name": "Benchtop Gel Documentation Imaging Cabinet",
+    "dimensions_m": [0.6, 0.6, 0.96],
+    "file": "models/gel_doc.glb",
+    "size_kb": 986.0,
+    "joints": [
+      {
+        "name": "door_hinge",
+        "child": "door_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 2.094395]
+      },
+      {
+        "name": "tray_slide",
+        "child": "drawer_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 0.365]
+      },
+      {
+        "name": "filter_select",
+        "child": "filter_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-0.704, 0.704]
+      },
+      {
+        "name": "lens_zoom",
+        "child": "zoom_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 1.570796]
+      }
+    ]
+  },
+  "biosafety_cabinet": {
+    "id": "biosafety_cabinet_class2",
+    "name": "Class II Biological Safety Cabinet (4 ft)",
+    "dimensions_m": [1.38, 0.81, 2.15],
+    "file": "models/biosafety_cabinet.glb",
+    "size_kb": 855.8,
+    "joints": [
+      {
+        "name": "sash_lift",
+        "child": "sash_lift_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.987688, -0.156434],
+        "limits": [0.0, 0.32]
+      },
+      {
+        "name": "canopy_lift",
+        "child": "canopy_lift_link",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0.0, 0.96]
+      },
+      {
+        "name": "outlet_cover",
+        "child": "outlet_cover_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0.0, 1.65]
+      },
+      {
+        "name": "service_lever",
+        "child": "service_lever_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0.0, 1.570796]
+      },
+      {
+        "name": "key_blower",
+        "child": "key_blower_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_light",
+        "child": "key_light_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_outlets",
+        "child": "key_outlets_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_uv",
+        "child": "key_uv_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_timer",
+        "child": "key_timer_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_mute",
+        "child": "key_mute_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_menu",
+        "child": "key_menu_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_up",
+        "child": "key_up_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      },
+      {
+        "name": "key_down",
+        "child": "key_down_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.156434, -0.987688],
+        "limits": [0.0, 0.001]
+      }
+    ]
+  },
+  "co2_incubator": {
+    "id": "co2_incubator_benchtop",
+    "name": "Laboratory CO2 Cell Culture Incubator",
+    "dimensions_m": [0.64, 0.74, 0.87],
+    "file": "models/co2_incubator.glb",
+    "size_kb": 969.1,
+    "joints": [
+      {
+        "name": "outer_door_swing",
+        "child": "outer_door_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 2.094395]
+      },
+      {
+        "name": "glass_door_swing",
+        "child": "glass_door_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 1.832596]
+      },
+      {
+        "name": "latch_release",
+        "child": "latch_link",
+        "type": "revolute",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 1.570796]
+      },
+      {
+        "name": "middle_shelf_slide",
+        "child": "middle_shelf_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 0.148]
+      },
+      {
+        "name": "lower_shelf_slide",
+        "child": "lower_shelf_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 0.1]
+      }
+    ]
+  },
+  "pcr_plate": {
+    "id": "pcr_plate_96_skirted",
+    "name": "96-Well Full-Skirted PCR Plate (ANSI/SLAS)",
+    "dimensions_m": [0.1278, 0.0855, 0.016],
+    "file": "models/pcr_plate.glb",
+    "size_kb": 1094.6,
+    "joints": []
+  },
+  "hplc_stack": {
+    "id": "hplc_stack_modular",
+    "name": "Modular Benchtop HPLC System Stack",
+    "dimensions_m": [0.345, 0.435, 1.13],
+    "file": "models/hplc_stack.glb",
+    "size_kb": 1093.2,
+    "joints": [
+      {
+        "name": "detector_access",
+        "child": "mwd_door_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 2.45]
+      },
+      {
+        "name": "column_oven_access",
+        "child": "tcc_door_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 1.570796]
+      },
+      {
+        "name": "thermostat_access",
+        "child": "therm_door_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 2.45]
+      },
+      {
+        "name": "autosampler_access",
+        "child": "als_door_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 2.45]
+      },
+      {
+        "name": "injector_access",
+        "child": "injector_door_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 2.45]
+      },
+      {
+        "name": "pump_service",
+        "child": "pump_door_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 2.45]
+      },
+      {
+        "name": "degasser_service",
+        "child": "deg_door_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 2.45]
+      },
+      {
+        "name": "vial_tray_slide",
+        "child": "tray_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 0.152]
+      }
+    ]
+  },
+  "nmr_benchtop": {
+    "id": "nmr_spectrometer_benchtop",
+    "name": "Benchtop NMR spectrometer",
+    "dimensions_m": [0.418, 0.559, 0.448],
+    "file": "models/nmr_benchtop.glb",
+    "size_kb": 361.4,
+    "joints": [
+      {
+        "name": "plug_travel",
+        "child": "plug_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.026]
+      },
+      {
+        "name": "button_travel",
+        "child": "button_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 0.001]
+      }
+    ]
+  },
+  "ftir_atr": {
+    "id": "ftir_spectrometer_atr",
+    "name": "Benchtop FTIR Spectrometer with ATR Pressure Clamp",
+    "dimensions_m": [0.35, 0.28, 0.284],
+    "file": "models/ftir_atr.glb",
+    "size_kb": 761.6,
+    "joints": [
+      {
+        "name": "tower_swivel",
+        "child": "tower_arm_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-1.4835298642, 0]
+      },
+      {
+        "name": "pressure_knob",
+        "child": "pressure_knob_link",
+        "type": "continuous",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": null
+      },
+      {
+        "name": "anvil_stroke",
+        "child": "anvil_plunger_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-0.008, 0]
+      }
+    ]
+  },
+  "gc_gantry": {
+    "id": "gas_chromatograph_overhead_gantry",
+    "name": "Gas chromatograph with detector cabinet and overhead carriage",
+    "dimensions_m": [1.265, 0.629, 1.308],
+    "file": "models/gc_gantry.glb",
+    "size_kb": 777.8,
+    "joints": [
+      {
+        "name": "oven_open",
+        "child": "oven_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 1.56]
+      },
+      {
+        "name": "detector_open",
+        "child": "smokeddoor_link",
+        "type": "revolute",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 1.4]
+      },
+      {
+        "name": "hood_open",
+        "child": "hood_link",
+        "type": "revolute",
+        "axis": [-1.0, 0.0, -0.0],
+        "limits": [0, 0.44]
+      },
+      {
+        "name": "rail_travel",
+        "child": "carriage_link",
+        "type": "prismatic",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.182, 0.661]
+      },
+      {
+        "name": "cross_travel",
+        "child": "tower_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, 1.0],
+        "limits": [0, 0.14]
+      },
+      {
+        "name": "vertical_stroke",
+        "child": "gripper_link",
+        "type": "prismatic",
+        "axis": [0.0, -1.0, -0.0],
+        "limits": [0, 0.025]
+      },
+      {
+        "name": "button_press",
+        "child": "stop_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [0, 0.009]
+      }
+    ]
+  },
+  "plate_hotel": {
+    "id": "plate_hotel_stacker",
+    "name": "Automated Microplate Stacker / Plate Hotel",
+    "dimensions_m": [0.28, 0.46, 0.62],
+    "file": "models/plate_hotel.glb",
+    "size_kb": 1152.6,
+    "joints": [
+      {
+        "name": "transfer_y",
+        "child": "transfer_carrier_link",
+        "type": "prismatic",
+        "axis": [0.0, 0.0, -1.0],
+        "limits": [-0.15, 0]
+      },
+      {
+        "name": "gripper_z",
+        "child": "gripper_arm_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-0.032, 0]
+      },
+      {
+        "name": "wrist_rotation",
+        "child": "rotary_gripper_link",
+        "type": "revolute",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [-1.57079632679, 0]
+      },
+      {
+        "name": "input_unseat",
+        "child": "input_magazine_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.026]
+      },
+      {
+        "name": "output_unseat",
+        "child": "output_magazine_link",
+        "type": "prismatic",
+        "axis": [0.0, 1.0, -0.0],
+        "limits": [0, 0.026]
+      },
+      {
+        "name": "input_release",
+        "child": "input_latch_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [0, 0.46]
+      },
+      {
+        "name": "output_release",
+        "child": "output_latch_link",
+        "type": "revolute",
+        "axis": [1.0, 0.0, -0.0],
+        "limits": [-0.46, 0]
+      }
+    ]
+  },
+  "teach_pendant": {
+    "id": "teach_pendant_handheld",
+    "name": "Handheld robot teach pendant",
+    "dimensions_m": [0.311, 0.275, 0.092],
+    "file": "models/teach_pendant.glb",
+    "size_kb": 281.2,
+    "joints": [
+      {
+        "name": "stop_travel",
+        "child": "stop_link",
+        "type": "prismatic",
+        "axis": [0.0, -0.984813, -0.173616],
+        "limits": [0, 0.0037]
+      }
+    ]
   }
 }

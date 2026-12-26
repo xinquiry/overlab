@@ -18,6 +18,7 @@ import tempfile
 from math import cos, sin, sqrt
 from pathlib import Path
 
+import bmesh
 import bpy
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
@@ -39,9 +40,47 @@ ASSETS = {
     "refrigerator": "refrigerator_side_by_side_dark",
     "balance": "analytical_balance_wide_touch",
     "reagent_bottle": "reagent_bottle_square_red_cap",
+    # Bay 02 — Inorganic Extreme Temp
+    "muffle_furnace": "muffle_furnace_benchtop",
+    "cryo_dewar": "cryo_dewar_liquid_n2",
+    "glovebox": "glovebox_dual_port_side_chambers",
+    "plasma_cleaner": "plasma_cleaner_benchtop",
+    "gas_cylinder": "gas_cylinder_twin_gauge_stand",
+    "fire_sand_bucket": "fire_sand_bucket",
+    "ult_freezer": "ult_freezer_upright",
+    # Bay 03 — Bio Fluorescence
+    "pipetting_robot": "pipetting_robot_three_deck",
+    "microcentrifuge": "centrifuge_micro_refrigerated_24place",
+    "qpcr_drawer": "qpcr_analyzer_drawer",
+    "gel_doc": "gel_doc_imager",
+    "biosafety_cabinet": "biosafety_cabinet_class2",
+    "co2_incubator": "co2_incubator_benchtop",
+    "pcr_plate": "pcr_plate_96_skirted",
+    # Bay 04 — Smart Robot Arm
+    "hplc_stack": "hplc_stack_modular",
+    "nmr_benchtop": "nmr_spectrometer_benchtop",
+    "ftir_atr": "ftir_spectrometer_atr",
+    "gc_gantry": "gas_chromatograph_overhead_gantry",
+    "plate_hotel": "plate_hotel_stacker",
+    "teach_pendant": "teach_pendant_handheld",
 }
 
 TARGET_MAX_TRIS_PER_LINK = 7500
+# Dense assemblies need separate caps for the chassis and each moving part.
+# The usual 18% detail floor alone would exceed the download budget here.
+TRIANGLE_CAPS = {
+    # alias: (base_link, other links)
+    "pipetting_robot": (7000, 2000),
+    "microcentrifuge": (6500, 1850),
+    "gel_doc": (11500, 4700),
+    "biosafety_cabinet": (10000, 320),
+    "co2_incubator": (11500, 3700),
+    "pcr_plate": (21800, 7500),
+    "hplc_stack": (11000, 1050),
+    "ftir_atr": (12000, 5000),
+    "gc_gantry": (11000, 2300),
+    "plate_hotel": (5500, 2950),
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -62,7 +101,10 @@ def convert_all_to_mesh() -> None:
     scene = bpy.context.scene
     bpy.ops.object.select_all(action="DESELECT")
     convertible = [
-        o for o in list(scene.objects) if o.type in {"FONT", "CURVE", "SURFACE", "META"}
+        o
+        for o in scene.objects
+        if o.type in {"FONT", "CURVE", "SURFACE", "META"}
+        or (o.type == "MESH" and o.modifiers)
     ]
     if convertible:
         for o in convertible:
@@ -107,21 +149,51 @@ def tune_materials_for_webgl() -> None:
             bsdf.inputs["Alpha"].default_value = 0.34
 
 
-def decimate_if_needed(obj: bpy.types.Object, max_tris: int) -> None:
-    bpy.context.view_layer.update()
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    eval_obj = obj.evaluated_get(depsgraph)
-    eval_mesh = eval_obj.to_mesh()
-    tri_count = sum(max(1, len(p.vertices) - 2) for p in eval_mesh.polygons)
-    eval_obj.to_mesh_clear()
+def decimate_if_needed(obj: bpy.types.Object, alias: str, link_name: str) -> None:
+    tri_count = len(obj.data.loop_triangles)
 
+    if alias in TRIANGLE_CAPS:
+        base, other = TRIANGLE_CAPS[alias]
+        max_tris = base if link_name == "base_link" else other
+        min_ratio = 0
+    else:
+        max_tris = (
+            14500 if alias in {"rotavap", "extractor"} else TARGET_MAX_TRIS_PER_LINK
+        )
+        min_ratio = 0.18
     if tri_count <= max_tris:
         return
-    ratio = max(0.18, min(0.85, max_tris / float(tri_count)))
+    ratio = max(min_ratio, min(0.85, max_tris / float(tri_count)))
     mod = obj.modifiers.new("WebDecimate", "DECIMATE")
     mod.decimate_type = "COLLAPSE"
     mod.ratio = ratio
     mod.use_collapse_triangulate = True
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def weld_plate_wells(mesh: bpy.types.Mesh) -> None:
+    # LabReplica splits wells into convex collision pieces. Discard the
+    # invisible internal faces and weld the seams before simplifying the rims.
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    internal = mesh.materials.find("Internal polymer interface")
+    faces = [face for face in bm.faces if face.material_index == internal]
+    bmesh.ops.delete(bm, geom=faces, context="FACES")
+    bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-7)
+    bm.to_mesh(mesh)
+    bm.free()
+
+
+def simplify_cabinet_intake(ns: dict) -> None:
+    # Over a thousand perforations leave too few triangles for the frame.
+    # Keep the original steel finish and sill footprint with parallel slots.
+    panel = bpy.data.objects["Staggered perforated intake"]
+    grille = ns["Part"](panel.name, "Chamber")
+    steel = panel.data.materials[0]
+    for row in range(10):
+        grille.box(steel, (0, -384 + 10 * row, ns["DECK"] - 1.1), (1188, 6, 2.2))
+    bpy.data.objects.remove(panel, do_unlink=True)
+    grille.finish()
 
 
 def collect_link_objects(asset_meta: dict) -> dict[str, list[bpy.types.Object]]:
@@ -208,12 +280,25 @@ def export_asset(alias: str, asset_dir: Path, out_dir: Path) -> dict:
     elif "build" in ns:
         ns["build"]()
     else:
-        # Standalone generators initialise materials inside main().
+        # Standalone generators initialise materials in main() or directly
+        # in their __main__ block. Keep their native exports in a scratch dir.
         argv = sys.argv
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 sys.argv = [str(build_py), "--", "--out", tmp]
-                ns["main"]()
+                if alias == "pcr_plate":
+                    # Start each well with 16 sides instead of 80.
+                    ns["quadrant"].__globals__["QUARTER_STEPS"] = 4
+                # Extruded fine print dominates the collapse cost and
+                # distorts the housings at web resolution.
+                if alias == "biosafety_cabinet":
+                    ns["Part"].label = lambda *args, **kwargs: None
+                if alias == "hplc_stack":
+                    ns["Part"].text = lambda *args, **kwargs: None
+                if "main" in ns:
+                    ns["main"]()
+                else:
+                    runpy.run_path(str(build_py), run_name="__main__")
             finally:
                 sys.argv = argv
 
@@ -243,6 +328,8 @@ def export_asset(alias: str, asset_dir: Path, out_dir: Path) -> dict:
         plate = bpy.data.objects.get("Tapped optical plate")
         if plate:
             bpy.data.objects.remove(plate, do_unlink=True)
+    if alias == "biosafety_cabinet":
+        simplify_cabinet_intake(ns)
     link_objs = collect_link_objects(meta)
     if alias == "rack":
         # These tubes are background props. Batch them by finish.
@@ -255,33 +342,23 @@ def export_asset(alias: str, asset_dir: Path, out_dir: Path) -> dict:
     for link_name, objs in link_objs.items():
         if not objs:
             continue
-        for o in objs:
-            bpy.ops.object.select_all(action="DESELECT")
-            o.select_set(True)
-            bpy.context.view_layer.objects.active = o
-            for mod in list(o.modifiers):
-                try:
-                    bpy.ops.object.modifier_apply(modifier=mod.name)
-                except RuntimeError:
-                    o.modifiers.remove(mod)
-
         bpy.ops.object.select_all(action="DESELECT")
         for o in objs:
             o.select_set(True)
         bpy.context.view_layer.objects.active = objs[0]
+        # A generator may retain an extra user of the active mesh. Joining
+        # and decimating must only affect this link.
+        if objs[0].data.users > 1:
+            objs[0].data = objs[0].data.copy()
         if len(objs) > 1:
             bpy.ops.object.join()
         merged = bpy.context.view_layer.objects.active
         merged.name = f"mesh_{link_name}"
-        budget = (
-            14500 if alias in {"rotavap", "extractor"} else TARGET_MAX_TRIS_PER_LINK
-        )
-        decimate_if_needed(merged, budget)
-        for mod in list(merged.modifiers):
-            try:
-                bpy.ops.object.modifier_apply(modifier=mod.name)
-            except RuntimeError:
-                merged.modifiers.remove(mod)
+        if alias == "pcr_plate":
+            weld_plate_wells(merged.data)
+        decimate_if_needed(merged, alias, link_name)
+        if alias in {"biosafety_cabinet", "hplc_stack"}:
+            bpy.ops.object.shade_smooth_by_angle(angle=0.65)
         merged.data.validate(verbose=False)
         joined_links[link_name] = merged
 
@@ -370,7 +447,7 @@ def export_asset(alias: str, asset_dir: Path, out_dir: Path) -> dict:
                 "name": j["name"],
                 "child": j["child"],
                 "type": j["type"],
-                "axis": zup_to_yup(j["axis"]),
+                "axis": [0, 0, 0] if j["type"] == "fixed" else zup_to_yup(j["axis"]),
                 "limits": j.get("limits"),
             }
             for j in joints
