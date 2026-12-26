@@ -1,12 +1,66 @@
 import * as T from "three";
 import { computeSkillValue } from "../../engine/simulation.ts";
 import type { StationState } from "../../engine/types.ts";
-import { group } from "../labModels.ts";
+import { group, makeSample, sampleRack } from "../labModels.ts";
 import { counterHeight } from "../labRoom.ts";
 import type { BayRenderContext, BayRenderPlugin } from "./types.ts";
 
 const { smoothstep: smooth, lerp, damp } = T.MathUtils;
 const cobalt = "#3b82f6";
+const cyan = "#26edff";
+const amber = "#f59e0b";
+
+// Inverse poses for a vertical pinch 0.78 m west of the shoulder, in ascending order.
+const slidePose = {
+  height: 0.064,
+  yaw: -0.120757,
+  upper: 0.362382,
+  fore: 0.693761,
+  roll: -0.799091,
+  pitch: -0.303751,
+};
+const vialPose = {
+  height: 0.437,
+  yaw: -0.098649,
+  upper: -0.097763,
+  fore: 0.455863,
+  roll: -0.185917,
+  pitch: -0.143991,
+};
+const tubePose = {
+  height: 0.55,
+  yaw: -0.096507,
+  upper: -0.15555,
+  fore: 0.32026,
+  roll: -0.024925,
+  pitch: -0.088173,
+};
+const scanPose = {
+  height: 0.76,
+  yaw: -0.096691,
+  upper: -0.174388,
+  fore: -0.000822,
+  roll: 0.25711,
+  pitch: 0.012084,
+};
+const liftPose = {
+  height: 1,
+  yaw: -0.103828,
+  upper: -0.058897,
+  fore: -0.520112,
+  roll: 0.601325,
+  pitch: 0.122174,
+};
+const poses = [slidePose, vialPose, tubePose, scanPose, liftPose];
+const capRadii: Record<string, number> = {
+  raw_sample: 0.079,
+  standard: 0.064,
+  solvent_d: 0.074,
+  fraction: 0.11,
+  nmr_spectrum: 0.049,
+  ir_profile: 0.0875,
+  gc_report: 0.088,
+};
 
 function indicator(ctx: BayRenderContext, color: string) {
   const mat = new T.MeshStandardMaterial({
@@ -23,58 +77,52 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
   id: "robot",
   cameraClearance: { hplc: 1.5, gc_gantry: 1.5 },
   roomTheme: {
-    sunColor: "#fffaf1",
-    sunIntensity: 2.16,
-    fillColor: "#d1e6ff",
-    fillIntensity: 0.68,
-    hemiColor: "#f0f7ff",
-    groundColor: "#a8b5c7",
-    hemiIntensity: 0.56,
-    bounceColor: "#e8f5ff",
-    bounceIntensity: 6.5,
-    fogColor: "#d2deeb",
-    wallColor: "#d4deea",
-    windowTint: "#eef7ff",
-    floorTint: "#f6faff",
-    counterTint: "#c4d1e0",
-    cabinetColor: "#a9bacb",
+    darkMode: true,
+    windowNight: true,
+    skyColor: "#0a1322",
+    fogColor: "#0d1626",
+    wallColor: "#1a2333",
+    floorTint: "#344154",
+    counterTint: "#121824",
+    cabinetColor: "#222c3d",
     trimColor: cobalt,
-    guideColor: cobalt,
+    guideColor: "#38bdf8",
+    sunIntensity: 0.68,
+    hemiIntensity: 0.38,
+    bounceColor: cobalt,
+    bounceIntensity: 3.6,
   },
 
   mountRoomProps(ctx) {
-    const { scene, southWall, models: m, loadGlbInto, captureJoint, setJointValue } = ctx;
+    const { scene, models: m, loadGlbInto, captureJoint, setJointValue } = ctx;
     for (const side of [-1, 1]) {
       loadGlbInto(group(scene, side * 5.45, 1, 3.94), "tap.glb", 0.58, Math.PI);
-      loadGlbInto(
-        group(scene, side * 5.38, counterHeight, -3.61),
-        "fume_hood.glb",
-        1.44,
-        -side * 0.26,
-      );
+      const pillar = group(scene, side * 1.78, counterHeight, -4.13);
+      const color = side > 0 ? amber : cobalt;
+      const strips = indicator(ctx, color);
+      m.box(pillar, "#101928", 0, 0.04, 0, 0.4, 0.08, 0.28, 0.025);
+      m.box(pillar, "#29394d", 0, 0.52, 0, 0.19, 0.9, 0.14, 0.02);
+      for (let i = 0; i < 8; i++)
+        m.box(pillar, strips, 0, 0.16 + i * 0.105, 0.07, 0.128, 0.068, 0.01, 0.004);
+      const pool = new T.PointLight(color, 1.9, 3.2);
+      pool.position.set(0, 0.67, 0.28);
+      pillar.add(pool);
+      ctx.registerUpdate((world, _dt, t) => {
+        strips.emissiveIntensity = world.powerOverload
+          ? 2 + Math.sin(t * 17)
+          : 1.5 + 0.45 * Math.sin(t * 2 + side);
+      });
     }
-    loadGlbInto(group(scene, -5.02, counterHeight, -1.81), "balance.glb", 0.59, Math.PI / 2);
-    loadGlbInto(group(scene, 4.87, counterHeight, -1.78), "rack.glb", 0.36, -Math.PI / 2);
-    loadGlbInto(group(southWall, 2.58, 0, 4.77), "stool.glb", 0.61, 0.45);
+    loadGlbInto(group(scene, 5.25, counterHeight, -3.62), "balance.glb", 0.68, -0.42);
 
-    // The operator faces south. Tilt the cradle about its centre so the
-    // pendant's display faces up and toward the delivery aisle.
-    const consoleBase = group(scene, 2.46, counterHeight, 3.47);
-    consoleBase.rotation.y = Math.PI + 0.24;
-    m.contact(consoleBase, 0, 0, 0.72, 0.59);
-    m.box(consoleBase, "#243445", 0, 0.023, 0, 0.44, 0.046, 0.36, 0.018);
-    m.tube(consoleBase, m.steel, 0, 0.16, 0, 0.054, 0.24);
-    m.ring(consoleBase, cobalt, 0, 0.075, 0, 0.055, 0.009);
-    const cradle = group(consoleBase, 0, 0.29, 0);
-    cradle.rotation.x = 0.56;
-    m.box(cradle, "#263342", 0, -0.016, 0, 0.46, 0.032, 0.36, 0.013);
-    loadGlbInto(cradle, "teach_pendant.glb", 0.145);
-
-    const hotel = group(scene, 1.81, counterHeight, -3.72);
-    loadGlbInto(hotel, "plate_hotel.glb", 0.92, -0.15, (root) => {
+    const hotel = group(scene, -5.25, counterHeight, -3.72);
+    loadGlbInto(hotel, "plate_hotel.glb", 1.02, 0.42, (root) => {
       const carrier = captureJoint(root, "transfer_carrier_link", [0, 0, -1], "prismatic");
       const lift = captureJoint(root, "gripper_arm_link", [0, 1, 0], "prismatic");
       const wrist = captureJoint(root, "rotary_gripper_link", [0, 1, 0], "revolute");
+      const plate = group(wrist!.node, -0.061, -0.054, 0);
+      m.box(plate, "#cadbe8", 0, 0, 0, 0.12, 0.013, 0.076, 0.003);
+      m.box(plate, m.light(cyan), 0, 0, 0.038, 0.092, 0.004, 0.001);
       ctx.registerUpdate((_world, _dt, t) => {
         const phase = (t / 5.4) % 1;
         const slide = smooth(phase, 0, 0.23) - smooth(phase, 0.62, 0.85);
@@ -84,6 +132,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
           smooth(phase, 0.3, 0.36) +
           smooth(phase, 0.51, 0.57) -
           smooth(phase, 0.61, 0.68);
+        plate.visible = phase >= 0.29 && phase < 0.59;
         setJointValue(carrier, -0.15 * slide);
         setJointValue(lift, -0.032 * dip);
         setJointValue(wrist, -1.57 * turn);
@@ -94,6 +143,12 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
   buildProcessorStation(ctx, spec, base, anchor, pos, updateCommon) {
     const { models: m, captureJoint, setJointValue } = ctx;
     const id = spec.id;
+    const imp = ctx.getStationImpulse(spec.id);
+    const sparks = new T.Vector3();
+    const arc = (node: T.Object3D, dt: number, color: string, intensity: number) => {
+      const { x, y, z } = node.getWorldPosition(sparks);
+      ctx.vfx.emitElectricArc(id, x, y, z, dt, color, intensity);
+    };
     const hand = (node: T.Object3D) => ctx.registerHandTarget(id, node);
     const inlet = (node: T.Object3D) => ctx.registerInlet(id, node);
     type Animation = (
@@ -102,6 +157,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
       t: number,
       amount: number,
       preview: boolean,
+      insert: number,
     ) => void;
     let animate: Animation | undefined;
     const instrument = (
@@ -129,21 +185,28 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         const access = captureJoint(root, "als_door_link", [0, -1, 0], "revolute");
         const oven = captureJoint(root, "tcc_door_link", [1, 0, 0], "revolute");
         const detector = captureJoint(root, "mwd_door_link", [0, -1, 0], "revolute");
-        const led = indicator(ctx, cobalt);
-        m.box(detector!.node, led, 0.266, 0.003, 0.005, 0.069, 0.014, 0.005, 0.002);
+        const segments = [cobalt, "#268fff", "#00caff", cyan].map((color, i) => {
+          const led = indicator(ctx, color);
+          m.box(root, led, 0.088, 0.658 + 0.033 * i, 0.216, 0.104, 0.021, 0.009, 0.003);
+          return led;
+        });
         hand(group(root, 0.109, 0.515, 0.214));
-        inlet(group(tray!.node, 0.04, 0.026, 0.097));
+        const port = group(tray!.node, 0.023, 0.026, 0.097);
+        inlet(port);
+        const fraction = makeSample(m, port, "fraction");
+        fraction.scale.setScalar(0.28);
+        m.ring(fraction, m.light("#65caff"), 0, 0.31, 0, 0.103, 0.016);
 
         // Sight glass in the clear reservoir above the pump stack.
         const reservoir = group(root, -0.043, 0.911, 0.025);
         const fluid = m.fluid(reservoir, cobalt, () => 0.043);
         const skill = ctx.discipline.stationSkills.hplc;
-        return (st, dt, _t, amount) => {
-          // Leave the sampler accessible until the incoming stream clears it.
-          const running = st.left > 0 && amount >= 0.96;
-          const open = !running && !st.onFire;
-          setJointValue(access, open ? 0.65 : 0, dt, open ? 10 : 5);
-          setJointValue(tray, open ? 0.14 : 0, dt, open ? 5 : 12);
+        return (st, dt, _t, amount, _preview, insert) => {
+          const running = st.left > 0;
+          const open = !st.onFire && (st.ready || (!insert && (!running || amount < 0.96)));
+          setJointValue(tray, open ? 0.155 : 0, dt, open ? 10 : 15 + insert * 12);
+          setJointValue(access, open || tray!.current > 0.046 ? 1.25 : 0, dt, 20 + insert * 8);
+          fraction.visible = st.ready && tray!.current > 0.078;
           setJointValue(oven, st.ready ? 0.18 : 0, dt, 5);
           setJointValue(detector, st.ready ? 0.13 : 0, dt, 6);
           const value = running && skill ? computeSkillValue(st, skill) : 0;
@@ -151,80 +214,77 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
             skill?.kind === "window"
               ? 1 - smooth(Math.abs(value - (skill.low + skill.high) / 2), 0, 0.3)
               : 0;
-          led.emissiveIntensity = running ? 0.65 + 2.2 * peak : st.ready ? 1.5 : 0.3;
+          const progress = st.ready ? 1 : running ? 1 - st.left / st.duration : 0;
+          segments.forEach((led, i) => {
+            const lit = smooth(progress * 4, i, i + 0.55);
+            led.emissiveIntensity = 0.12 + lit * (1.9 + peak) + 5 * imp.assist;
+          });
           fluid.fill(0, 0.13 * amount);
           fluid.tint(cobalt, "#93c5fd", peak * 0.52, 0.2 + peak);
         };
       });
     } else if (spec.stationType === "nmr") {
       ctx.buildAuxiliaryPanels(base, spec, pos, "dial");
-      // Tuck the deep magnet housing inside the tray, clear of the rear dial.
-      const mount = group(base, 0, 0, 0.037);
-      mount.scale.z = 0.86;
-      instrument(
-        "nmr_benchtop.glb",
-        0.86,
-        0,
-        (root) => {
-          const plug = captureJoint(root, "plug_link", [0, 1, 0], "prismatic");
-          const button = captureJoint(root, "button_link", [0, 0, -1], "prismatic");
-          hand(button!.node);
-          // The exported plug is just the cap. Keep its guide sleeve seated
-          // in the magnet bore even at the full 26 mm ejection stroke.
-          m.tube(plug!.node, m.steel, 0, -0.017, 0, 0.012, 0.035);
-          const tube = group(plug!.node);
-          m.tube(tube, m.lip, 0, 0.055, 0, 0.009, 0.11);
-          m.ring(tube, m.lip, 0, 0.11, 0, 0.009, 0.0015);
-          m.ring(tube, m.steel, 0, 0.095, 0, 0.009, 0.0016);
-          const sample = m.fluid(tube, "#f59e0b", () => 0.0075);
-          inlet(group(tube, 0, 0.11, 0));
-          const ring = indicator(ctx, "#f59e0b");
-          m.ring(root, ring, 0, 0.431, 0.069, 0.049, 0.004);
-          const field = new T.PointLight("#f59e0b", 0, 0.54);
-          field.position.set(0, 0.482, 0.069);
-          root.add(field);
-          const skill = ctx.discipline.stationSkills.nmr;
-          const low = skill?.kind === "hold" ? skill.low : 0.44;
-          const high = skill?.kind === "hold" ? skill.high : 0.82;
-          return (st, dt, t, amount, preview) => {
-            const shimming = st.left > 0 && amount >= 0.96;
-            const insert = shimming || st.onFire;
-            setJointValue(plug, insert ? 0 : 0.026, dt, 6);
-            setJointValue(button, st.heat > 0 && shimming ? 0.001 : 0, dt, 20);
-            tube.position.y = damp(tube.position.y, insert ? -0.1 : 0, 6, dt);
-            ctx.tintMixtureFluid(sample, st, preview, "nmr_spectrum");
-            sample.fill(0.003, 0.003 + 0.083 * amount);
-            const overload = st.heat > high && shimming;
-            const intensity = overload
-              ? 1.5 + 0.65 * Math.sin(t * 27)
-              : shimming
-                ? 0.42 + 0.66 * smooth(st.heat, 0, low) + 0.24 * st.heat
-                : st.ready
-                  ? 0.82
-                  : preview
-                    ? 0.36
-                    : 0.1;
-            ring.emissive.set(overload ? "#fff1ba" : "#f59e0b");
-            ring.emissiveIntensity = intensity * 1.8;
-            field.color.copy(ring.emissive);
-            field.intensity = 0.14 * intensity;
-            if (shimming || st.ready)
-              ctx.vfx.emitElectricArc(
-                id,
-                anchor.x,
-                anchor.y + 0.65,
-                anchor.z,
-                dt,
-                "#fbbf24",
-                intensity,
-              );
-          };
-        },
-        mount,
-      );
+      instrument("nmr_benchtop.glb", 0.76, Math.PI / 2, (root) => {
+        const plug = captureJoint(root, "plug_link", [0, 1, 0], "prismatic");
+        const button = captureJoint(root, "button_link", [0, 0, -1], "prismatic");
+        hand(button!.node);
+        const bore = group(root, 0, 0.431, 0.069);
+        m.ring(bore, m.light(cobalt), 0, 0, 0, 0.043, 0.005);
+        m.tube(plug!.node, m.steel, 0, -0.017, 0, 0.012, 0.035);
+        const tube = group(plug!.node);
+        m.tube(tube, m.lip, 0, 0.055, 0, 0.01, 0.11);
+        m.ring(tube, m.lip, 0, 0.11, 0, 0.01, 0.0015);
+        const cap = indicator(ctx, "#fbbf24");
+        m.ring(tube, cap, 0, 0.097, 0, 0.01, 0.0025);
+        const sample = m.fluid(tube, amber, () => 0.008);
+        inlet(group(tube, 0, 0.11, 0));
+        const halos = [0, 1, 2].map(() => {
+          const mat = indicator(ctx, "#fbbf24");
+          mat.transparent = true;
+          mat.depthWrite = false;
+          return m.ring(bore, mat, 0, 0, 0, 0.064, 0.002);
+        });
+        const field = new T.PointLight(amber, 0, 0.84);
+        field.position.y = 0.11;
+        bore.add(field);
+        const skill = ctx.discipline.stationSkills.nmr;
+        const low = skill?.kind === "hold" ? skill.low : 0.44;
+        const high = skill?.kind === "hold" ? skill.high : 0.82;
+        let phase = 0;
+        return (st, dt, _t, amount, preview, insert) => {
+          const running = st.left > 0;
+          const seated = !st.ready && (insert > 0.4 || (running && amount >= 0.96) || st.onFire);
+          setJointValue(plug, seated ? 0 : 0.026, dt, 10 + 6 * insert);
+          setJointValue(button, st.heat > 0 && running ? 0.001 : 0, dt, 20);
+          tube.position.y = damp(tube.position.y, seated ? -0.107 : 0.01, 10 + 6 * insert, dt);
+          ctx.tintMixtureFluid(sample, st, preview, "nmr_spectrum");
+          sample.fill(0.003, 0.003 + 0.083 * amount);
+          const overload = running && st.heat > high;
+          const tuned = smooth(st.heat, 0, low);
+          phase = (phase + dt * (overload ? 4.5 : 0.78 + 1.65 * tuned)) % 1;
+          const pulse = 0.5 - 0.5 * Math.cos(phase * 2 * Math.PI);
+          const power = (running ? 0.65 + tuned + pulse : st.ready ? 1 : 0.12) + 3 * imp.assist;
+          cap.emissive.set(overload ? "#ff4212" : "#fbbf24");
+          cap.emissiveIntensity = power * 1.7;
+          field.color.copy(cap.emissive);
+          field.intensity = power * 0.29;
+          halos.forEach((halo, i) => {
+            halo.visible = running || imp.assist > 0;
+            const rise = (phase + i / 3) % 1;
+            halo.position.y = 0.012 + 0.143 * rise;
+            halo.scale.setScalar(0.85 + 1.12 * rise);
+            const mat = halo.material as T.MeshStandardMaterial;
+            mat.opacity = Math.sin(Math.PI * rise);
+            mat.emissive.copy(cap.emissive);
+            mat.emissiveIntensity = 1.8 * power;
+          });
+          if (running || imp.assist) arc(bore, dt, "#fbbf24", power);
+        };
+      });
     } else if (spec.stationType === "ftir") {
       ctx.buildAuxiliaryPanels(base, spec, pos, "keys");
-      instrument("ftir_atr.glb", 0.72, 0, (root) => {
+      instrument("ftir_atr.glb", 0.72, -Math.PI / 2, (root) => {
         const tower = captureJoint(root, "tower_arm_link", [0, 1, 0], "revolute");
         const knob = captureJoint(root, "pressure_knob_link", [0, 1, 0], "continuous");
         const anvil = captureJoint(root, "anvil_plunger_link", [0, 1, 0], "prismatic");
@@ -235,27 +295,35 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         m.ring(crystal, laser, 0, 0, 0, 0.012, 0.0016);
         const sample = m.oval(crystal, m.solution("#ec4899"), 0, 0, 0, 0.008, 0.004, 0.008);
         const beam = m.tube(crystal, laser, 0, 0, 0, 0.0016, 0.008);
-        let angle = 0,
-          previousTaps = 0,
-          boost = 0;
-        return (st, dt, t, amount) => {
+        const slide = makeSample(m, crystal, "ir_profile");
+        slide.scale.setScalar(0.26);
+        m.box(slide, m.light("#ff56c7"), 0, 0.062, 0, 0.127, 0.009, 0.127);
+        const scan = indicator(ctx, "#ff368c");
+        scan.transparent = true;
+        scan.depthWrite = false;
+        const wave = m.ring(crystal, scan, 0, 0.012, 0, 0.025, 0.0011);
+        let angle = 0;
+        return (st, dt, t, amount, _preview, insert) => {
           const scanning = st.left > 0 && amount >= 0.96;
-          if (st.taps > previousTaps) boost = 1;
-          previousTaps = st.taps;
-          boost *= Math.exp(-7 * dt);
-          setJointValue(tower, scanning ? 0 : -1.1, dt, 10);
+          const close = !st.ready && (scanning || insert > 0.5);
+          setJointValue(tower, close ? 0 : -1.15, dt, 13 + 10 * insert);
           const aligned = scanning && Math.abs(tower!.current) < 0.025;
-          setJointValue(anvil, aligned ? -0.008 : 0, dt, 17);
-          angle += scanning ? (3 + boost * 19) * dt : 0;
+          setJointValue(anvil, aligned ? -0.008 : 0, dt, 21 + 20 * imp.assist);
+          angle += ((aligned ? 7 : 0) + imp.assist * 28) * dt;
           setJointValue(knob, angle);
-          sample.visible = amount > 0;
+          sample.visible = amount > 0 && !st.ready;
           sample.scale.y = Math.min(0.004 * amount, 0.0085 + anvil!.current);
+          slide.visible = st.ready && tower!.current < -0.5;
           beam.visible = aligned;
           beam.scale.y = 0.0085 + anvil!.current;
           beam.position.y = beam.scale.y / 2;
-          laser.emissiveIntensity = aligned ? 1.6 + 0.45 * Math.sin(t * 17) + boost : 0.15;
-          if (aligned)
-            ctx.vfx.emitElectricArc(id, anchor.x, anchor.y + 0.42, anchor.z, dt, "#f472b6", 0.5);
+          laser.emissiveIntensity =
+            (aligned ? 1.6 + 0.45 * Math.sin(t * 17) : 0.15) + 3 * imp.assist;
+          wave.visible = imp.assist > 0;
+          wave.scale.setScalar(1 + 3.2 * (1 - imp.assist));
+          scan.opacity = Math.sqrt(imp.assist);
+          scan.emissiveIntensity = 2 + 4 * imp.assist;
+          if (aligned || imp.assist) arc(crystal, dt, "#f472b6", 0.5 + 3 * imp.assist);
         };
       });
     } else if (spec.stationType === "gc_gantry") {
@@ -286,12 +354,19 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
           const strip = indicator(ctx, "#38bdf8");
           m.box(oven!.node, strip, 0.25, 0.178, 0.002, 0.18, 0.008, 0.004);
           const hot = new T.Color("#ff792f");
-          const portWorld = new T.Vector3();
+          const flash = indicator(ctx, cyan);
+          m.ring(port, flash, 0, 0.004, 0, 0.032, 0.004);
+          const slot = group(oven!.node, 0.376, -0.145, 0.052);
+          m.box(slot, "#16243b", 0, -0.009, 0, 0.124, 0.018, 0.11, 0.006);
+          const cartridge = makeSample(m, slot, "gc_report");
+          cartridge.scale.setScalar(0.4);
+          m.ring(cartridge, m.light(cyan), 0, 0.325, 0, 0.11, 0.012);
+          const cold = new T.Color(cyan);
           let phase = 0;
-          return (st, dt, _t, amount, preview) => {
+          return (st, dt, _t, amount, preview, insert) => {
             const running = st.left > 0 && amount >= 0.96;
-            const cycle = running || preview;
-            phase = cycle ? (phase + dt / (preview ? 5.8 : 2.45)) % 1 : 0;
+            const cycle = (running || preview) && insert < 0.6;
+            phase = cycle ? (phase + dt / (preview ? 5.8 : 2.3 - 0.72 * st.heat)) % 1 : 0;
             const sweep = smooth(phase, 0.22, 0.52) - smooth(phase, 0.78, 1);
             const draw = smooth(phase, 0.02, 0.09) - smooth(phase, 0.14, 0.21);
             const inject = smooth(phase, 0.53, 0.61) - smooth(phase, 0.69, 0.77);
@@ -299,24 +374,36 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
             sample.fill(0, 0.015 * amount);
             // The jaws start at (-314, 725, 49) mm. Only extend the needle
             // below the vial deck once the carriage is over the brass inlet.
-            setJointValue(rail, lerp(-0.164, 0.156, sweep), dt, 22);
-            setJointValue(cross, lerp(0.048, 0.116, sweep), dt, 22);
+            const parked = !cycle && !insert;
+            setJointValue(
+              rail,
+              parked ? -0.045 : lerp(-0.164, 0.156, sweep),
+              dt,
+              cycle ? 0 : 12 + 16 * insert,
+            );
+            setJointValue(
+              cross,
+              parked ? 0 : lerp(0.048, 0.116, sweep),
+              dt,
+              cycle ? 0 : 12 + 16 * insert,
+            );
             setJointValue(grip, 0.025 * (draw + inject));
             needle.scale.y = 0.01 + 0.026 * draw + 0.217 * inject;
             needle.position.y = -0.018 - needle.scale.y / 2;
-            setJointValue(oven, st.ready ? 0.29 : 0, dt, 6);
-            setJointValue(door, st.ready ? 0.16 : 0, dt, 5);
-            setJointValue(hood, st.ready ? 0.19 : 0, dt, 5);
-            strip.emissive.set("#38bdf8").lerp(hot, smooth(st.heat, 0, 0.82));
-            strip.emissiveIntensity = running ? 1.1 + st.heat : 0.42;
+            const open = parked && !st.onFire && !st.left;
+            setJointValue(oven, open ? (st.ready ? 0.42 : 0.1) : 0, dt, 9 + 16 * insert);
+            setJointValue(door, st.ready ? 0.16 : 0, dt, 8);
+            setJointValue(hood, open ? 0.24 : 0, dt, 10 + 14 * insert);
+            slot.visible = st.ready;
+            const ion = smooth(inject, 0.83, 1) + imp.assist;
+            flash.emissiveIntensity = 0.25 + ion * 6;
+            strip.emissive.copy(hot).lerp(cold, st.ready ? 1 : smooth(st.heat, 0.1, 0.78));
+            strip.emissiveIntensity = (running ? 1.1 + st.heat : 0.42) + ion * 3;
             glow.color.copy(strip.emissive);
-            glow.intensity = running ? 0.055 + 0.12 * st.heat : st.ready ? 0.05 : 0;
-            if (st.heat > 0.72)
+            glow.intensity = (running ? 0.12 + 0.2 * st.heat : st.ready ? 0.15 : 0) + ion * 0.55;
+            if (running && st.heat > 0.72)
               ctx.vfx.emitFurnaceHeat(id, anchor.x - 0.27, anchor.y + 0.45, anchor.z, dt, st.heat);
-            if (inject > 0.5) {
-              port.getWorldPosition(portWorld);
-              ctx.vfx.emitElectricArc(id, portWorld.x, portWorld.y, portWorld.z, dt, "#38bdf8");
-            }
+            if (ion) arc(port, dt, cyan, ion * 3);
           };
         },
         group(base, 0, 0.028, 0),
@@ -327,29 +414,42 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
       const st = world.stations[id];
       if (!st) return;
       updateCommon(st, dt, t);
-      animate?.(st, dt, t, ctx.computeCharge(world, st, spec), world.mode === "ready");
+      // Hub transfers bypass the player's insertion events. Latch as the jaws clear the inlet.
+      const trip = world.robotTransfer;
+      const drop = trip?.toStationId === id && trip.elapsed >= trip.duration * 0.84;
+      animate?.(
+        st,
+        dt,
+        t,
+        ctx.computeCharge(world, st, spec),
+        world.mode === "ready",
+        drop ? 1 : imp.insert,
+      );
     });
     return true;
   },
 
   mountExtraChoreography(ctx) {
     const { models: m, captureJoint, setJointValue } = ctx;
-    const pedestal = group(ctx.scene, -1.78, counterHeight, -3.89);
+    const pedestal = group(ctx.scene, 0, counterHeight, 0);
     const led = indicator(ctx, cobalt);
-    m.contact(pedestal, 0, 0, 1.08, 0.96);
-    m.box(pedestal, "#273342", 0, 0.028, 0, 0.72, 0.056, 0.66, 0.022);
-    m.tube(pedestal, m.steel, 0, 0.129, 0, 0.262, 0.15, 0.219);
-    m.tube(pedestal, "#17283b", 0, 0.212, 0, 0.236, 0.048);
-    m.ring(pedestal, led, 0, 0.213, 0, 0.236, 0.009);
+    m.contact(pedestal, 0, 0, 0.57, 0.68);
+    m.box(pedestal, "#172335", 0, 0.019, 0, 0.51, 0.038, 0.55, 0.018);
+    m.tube(pedestal, m.steel, 0, 0.077, 0, 0.229, 0.078, 0.194);
+    m.ring(pedestal, led, 0, 0.065, 0, 0.222, 0.012);
+    m.ring(pedestal, led, 0, 0.117, 0, 0.179, 0.008);
     for (const sx of [-1, 1])
-      for (const sz of [-1, 1])
-        m.tube(pedestal, m.steel, sx * 0.308, 0.059, sz * 0.28, 0.016, 0.01);
+      for (const sz of [-1, 1]) m.tube(pedestal, m.steel, sx * 0.21, 0.043, sz * 0.23, 0.016, 0.01);
+    const light = new T.PointLight(cobalt, 1, 1.85);
+    light.position.set(0, 0.28, 0.17);
+    pedestal.add(light);
 
-    // Preserve the flange origin instead of centering the extended arm.
+    // Retain the flange origin. These poses put the vertical tool at radius 0.78 m
+    // at the tray, or 1 m above the counter at the top of the lift.
     ctx.loadGlbInto(pedestal, "robot_arm.glb", null, 0, (root) => {
-      root.scale.setScalar(1.92);
-      root.position.y = 0.236 - 0.014 * root.scale.y;
-      root.rotation.y = 1.6;
+      const scale = 1.74;
+      root.scale.setScalar(scale);
+      root.position.y = 0.116 - 0.014 * scale;
       const turret = captureJoint(root, "turret_link", [0, 1, 0], "revolute");
       const upper = captureJoint(root, "upper_link", [0.498742, 0.01, 0.866693], "revolute");
       const fore = captureJoint(root, "fore_link", [0.498742, 0.01, 0.866693], "revolute");
@@ -369,48 +469,149 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         "prismatic",
       );
 
-      // Project the west-to-east station order onto the turret's limited arc.
-      const processors = ctx.level.stations
-        .filter((s) => s.kind === "processor")
-        .map((s) => ({
-          id: s.id,
-          yaw: (ctx.level.lab!.positions[s.id]![0] / 5.29) * 0.4 - 0.04,
-          ready: false,
-        }));
-      let lastDelivery = 0,
-        target = 0,
-        elapsed = 2;
+      if (!fore || !roll || !tool) return;
+      const grip = group(tool.node);
+      grip.position.copy(tool.axis).multiplyScalar(-0.21);
+      const wristUp = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), tool.axis);
+      const carry = group(ctx.scene);
+      const rack = sampleRack(
+        m,
+        carry,
+        Object.keys(ctx.discipline.items).filter((id) => id !== "extinguisher"),
+      );
+      const origin = new T.Vector3();
+      const target = new T.Vector3();
+      const tip = new T.Vector3();
+      const reach = new T.Vector3();
+      const rotation = new T.Quaternion();
+      const up = new T.Vector3(0, 1, 0);
+
+      // A nested linear stage between the forearm and wrist bridges the aisle.
+      // Move the complete roll subtree so jaws and sample never part in flight.
+      const stage = group(fore.node);
+      stage.position.copy(roll.restPos);
+      const sleeves = [0.031, 0.026, 0.021, 0.016].map((r, i) => {
+        const sleeve = m.tube(stage, i % 2 ? m.steel : "#273c56", 0, 0, 0, r, 1);
+        const collar = m.ring(stage, led, 0, 0, 0, r, 0.003);
+        return { sleeve, collar };
+      });
+      const locate = (id: string, point: T.Vector3) => {
+        const anchor = ctx.getStationAnchor(id);
+        if (!anchor) return;
+        point.copy(anchor);
+        point.y += 0.037;
+        ctx.getStationInlet(id)?.getWorldPosition(point);
+      };
+
+      let released = false;
+      let sweepPhase = 0;
       ctx.registerUpdate((world, dt, t) => {
-        elapsed += dt;
-        for (const station of processors) {
-          const ready = !!world.stations[station.id]?.ready;
-          if (ready && !station.ready) {
-            target = station.yaw;
-            elapsed = 0;
+        const trip = world.robotTransfer;
+        const p = trip ? trip.elapsed / trip.duration : 0;
+        const alert = world.powerOverload;
+        const fast = world.overclockUntil > world.elapsed;
+        const reset = fast ? ctx.getStationImpulse("breaker").assist : 0;
+        const blink = Math.sin(t * 18);
+        led.emissive.set(alert ? (blink > 0 ? "#ff3014" : amber) : fast ? cyan : cobalt);
+        led.emissiveIntensity = alert
+          ? 2.8 + 1.8 * blink
+          : fast
+            ? 3 + 3 * reset
+            : 1.65 + 0.4 * Math.sin(t * 3);
+        light.color.copy(led.emissive);
+        light.intensity = 0.56 * led.emissiveIntensity;
+
+        if (trip) {
+          locate(trip.fromStationId, origin);
+          locate(trip.toStationId, target);
+        }
+        // The exported arm points west at zero yaw. Sweep through the south
+        // aisle for south-bound loads and through the north for north-bound loads.
+        const pickupYaw = Math.atan2(origin.z, -origin.x);
+        const dropYaw = Math.atan2(target.z, -target.x);
+        const active = smooth(p, 0, 0.2) - smooth(p, 0.81, 1);
+        const swing = smooth(p, 0.32, 0.58);
+        const extend = smooth(p, 0.46, 0.78) - smooth(p, 0.81, 0.96);
+        const close = smooth(p, 0.19, 0.25) - smooth(p, 0.78, 0.82);
+        const stutter = alert ? 0.04 * Math.sin(Math.floor(t * 14) * 13) : 0;
+        sweepPhase += dt * (fast ? 2.7 + 5 * reset : 0.94);
+        const idleYaw = 0.46 + 0.46 * Math.sin(sweepPhase) + stutter;
+        const yaw = lerp(idleYaw, lerp(pickupYaw, dropYaw, swing), active);
+        const slide = trip?.item === "ir_profile";
+        const tube = trip?.item === "nmr_spectrum";
+        const pose = slide ? slidePose : tube ? tubePose : vialPose;
+        const neck = pose.height - 0.037;
+        const scan = alert
+          ? 0.51 + stutter
+          : fast
+            ? 0.84 + 0.16 * reset
+            : 0.71 + 0.05 * Math.cos(t * 1.88);
+        const apex = alert ? 0.91 + stutter : liftPose.height;
+        const height = lerp(scan, lerp(pose.height, apex, smooth(p, 0.25, 0.44)), active);
+        let i = 1;
+        while (i < poses.length - 1 && height > poses[i]!.height) i++;
+        const a = poses[i - 1]!,
+          b = poses[i]!;
+        const u = (height - a.height) / (b.height - a.height);
+        setJointValue(turret, yaw + lerp(a.yaw, b.yaw, u));
+        setJointValue(upper, lerp(a.upper, b.upper, u));
+        setJointValue(fore, lerp(a.fore, b.fore, u));
+        setJointValue(roll, lerp(a.roll, b.roll, u));
+        setJointValue(pitch, lerp(a.pitch, b.pitch, u));
+        setJointValue(tool, -yaw + (slide ? 0.047 * active : 0));
+        const radius = trip ? (capRadii[trip.item] ?? 0.08) : 0.08;
+        const travel = lerp(-0.022, 0.051575 - radius / scale, close);
+        setJointValue(front, travel);
+        setJointValue(rear, travel);
+
+        roll.node.position.copy(roll.restPos);
+        grip.getWorldPosition(tip);
+        stage.visible = extend > 0;
+        if (stage.visible) {
+          reach.copy(target).sub(tip);
+          reach.y += neck + 0.12;
+          reach.multiplyScalar(extend);
+          reach.y += 0.74 * Math.sin(extend * Math.PI);
+          tip.add(reach);
+          fore.node.getWorldQuaternion(rotation);
+          reach.applyQuaternion(rotation.invert()).divideScalar(scale);
+          roll.node.position.add(reach);
+          const stroke = reach.length() / sleeves.length;
+          stage.quaternion.setFromUnitVectors(up, reach.normalize());
+          sleeves.forEach(({ sleeve, collar }, i) => {
+            sleeve.scale.y = stroke + 0.006;
+            sleeve.position.y = (i + 0.5) * stroke;
+            collar.position.y = (i + 1) * stroke;
+          });
+        }
+
+        if (alert) ctx.vfx.emitElectricArc("robot-hub", tip.x, tip.y, tip.z, dt, "#f59e0b", 1.7);
+        else if ((p > 0.25 && p < 0.78) || reset)
+          ctx.vfx.emitElectricArc("robot-hub", tip.x, tip.y, tip.z, dt, cyan, 2 + 3 * reset);
+
+        // The shared player-to-tray animation owns the sample for its first 300 ms.
+        carry.visible = !!trip && trip.elapsed >= 0.3 && p < 0.85;
+        if (p < 0.78) released = false;
+        if (!trip) return;
+        if (carry.visible) {
+          for (const [id, mesh] of rack) mesh.visible = id === trip.item;
+          const release = smooth(p, 0.78, 0.85);
+          if (p < 0.25) {
+            carry.position.copy(origin);
+            carry.quaternion.identity();
+          } else if (p < 0.78) {
+            grip.getWorldQuaternion(carry.quaternion).multiply(wristUp);
+            carry.position.set(0, -neck, 0).applyQuaternion(carry.quaternion).add(tip);
+          } else {
+            carry.position.copy(target);
+            carry.position.y += 0.12 * (1 - release);
           }
-          station.ready = ready;
+          carry.scale.setScalar(1 - release);
         }
-        if (world.robotDeliverUntil > lastDelivery) {
-          target = 0.09;
-          elapsed = 0;
+        if (p >= 0.82 && !released) {
+          released = true;
+          ctx.vfx.triggerInsertionSplash(target.x, target.y, target.z, cyan, false);
         }
-        lastDelivery = world.robotDeliverUntil;
-        const responding = elapsed < 1.35;
-        const sweep = -0.04 - 0.4 * Math.cos(t * 0.73);
-        const close = smooth(elapsed, 0.36, 0.56) - smooth(elapsed, 0.92, 1.13);
-        const lift = responding
-          ? 1 - smooth(elapsed, 0.08, 0.34) + smooth(elapsed, 0.56, 0.86)
-          : 0.72 + 0.26 * Math.cos(t * 1.46);
-        // Counter-rotate the wrist to keep the tool vertical through each lift.
-        setJointValue(turret, responding ? target : sweep, dt, responding ? 10 : 3);
-        setJointValue(upper, -0.025 * lift, dt, 12);
-        setJointValue(fore, lerp(0.088546, -0.220622, lift), dt, 12);
-        setJointValue(roll, lerp(0.038159, 0.316064, lift), dt, 12);
-        setJointValue(pitch, lerp(-0.065702, 0.032408, lift), dt, 12);
-        setJointValue(tool, responding ? -target : -sweep, dt, 7);
-        setJointValue(front, 0.037 * close, dt, 24);
-        setJointValue(rear, 0.037 * close, dt, 24);
-        led.emissiveIntensity = responding ? 1.4 + close : 0.52 + 0.18 * Math.sin(t * 2);
       });
     });
   },
