@@ -6,7 +6,7 @@ import type {
   StationState,
   Vec2,
 } from "../engine/types.ts";
-import { escapeHtml, formatRmbCompact, itemImg, svgIcon } from "./markup.ts";
+import { escapeHtml, itemImg, svgIcon } from "./markup.ts";
 
 export interface ManualCardCallbacks {
   onGoToStation: (stationId: string) => void;
@@ -75,7 +75,7 @@ export class InstrumentManualController {
     if (animate) {
       this.recordOpenAnchor(options.anchor ?? null, options.playerPos ?? null);
     }
-    this.render(manual, station?.kind === "extinguisher", options.isRunning, animate);
+    this.render(manual, station?.kind, options.isRunning, animate);
     if (animate) this.callbacks.onPlayPop?.();
   }
 
@@ -86,7 +86,7 @@ export class InstrumentManualController {
     this.openStationId = null;
     this.openStockSig = "";
     this.recordOpenAnchor(options.anchor ?? null, options.playerPos ?? null);
-    this.render(manual, false, options.isRunning, animate);
+    this.render(manual, undefined, options.isRunning, animate);
     if (animate) this.callbacks.onPlayPop?.();
   }
 
@@ -113,7 +113,12 @@ export class InstrumentManualController {
   ): void {
     if (!this.openStationId) return;
     const openSt = stations[this.openStationId];
-    if (!openSt || (openSt.kind !== "source" && openSt.kind !== "extinguisher")) return;
+    if (
+      !openSt ||
+      (openSt.kind !== "source" && openSt.kind !== "extinguisher" && openSt.kind !== "sand_bucket")
+    ) {
+      return;
+    }
     const stockSig = `${openSt.stock}/${openSt.maxStock}`;
     if (stockSig === this.openStockSig) return;
     const spec = level.stations.find((s) => s.id === this.openStationId);
@@ -161,11 +166,13 @@ export class InstrumentManualController {
 
   private render(
     manual: InstrumentManual,
-    isExtStation: boolean,
+    stationKind: StationState["kind"] | undefined,
     isRunning: boolean,
     animate: boolean,
   ): void {
     if (!this.el) return;
+    const isExtStation = stationKind === "extinguisher";
+    const isSourceStation = stationKind === "source";
     const accent = manual.accentColor ?? "#38bdf8";
 
     const ioFlowsHtml =
@@ -215,7 +222,7 @@ export class InstrumentManualController {
               : `已取出 ${stock}/${maxStock}`
             : `余 ${stock}/${maxStock}`;
           const canRestock =
-            !isExtStation && stock < maxStock && isRunning && Boolean(manual.stationId);
+            isSourceStation && stock < maxStock && isRunning && Boolean(manual.stationId);
           return (
             `<div class="im-stock-bar${cls}">` +
             `<div class="im-stock-left"><span class="im-pips">${pips}</span><b>${label}</b></div>` +
@@ -282,9 +289,6 @@ export class InstrumentManualController {
       `<div class="im-head-top">` +
       `<span class="im-dot"></span>` +
       `<h3 class="im-title">${escapeHtml(manual.title)}</h3>` +
-      (manual.assetValue
-        ? `<span class="im-value">${formatRmbCompact(manual.assetValue)}</span>`
-        : "") +
       `<button type="button" class="im-close" id="im-close" aria-label="关闭速查卡">${svgIcon("close")}</button>` +
       `</div>` +
       `<p class="im-brief">${escapeHtml(manual.brief)}</p>` +

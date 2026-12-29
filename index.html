@@ -64,11 +64,13 @@
 
       <aside id="checklist" aria-label="实验清单"></aside>
 
+      <div id="room-pill" hidden aria-live="polite"></div>
+
       <div id="stats">
-        <div class="stat damage-stat" id="damage-box">
-          <div class="damage-row">
-            <span class="stat-label">定损</span>
-            <span id="damage-value">¥0</span>
+        <div class="stat alert-stat" id="alert-box">
+          <div class="alert-row">
+            <span class="stat-label" id="alert-label">警报</span>
+            <span id="alert-incidents">0 起</span>
           </div>
           <div id="alert-stars" class="alert-stars" aria-label="警戒星级"></div>
         </div>
@@ -177,7 +179,7 @@
           </div>
           <div class="sf-orbit-hint">拖动 360° 环视 · 滚轮缩放 · 点击仪器查看说明书</div>
           <div class="sf-top-actions">
-            <button id="sf-stars" class="sf-chip" title="查看全部实验舱结题与定损档案"></button>
+            <button id="sf-stars" class="sf-chip" title="查看全部实验舱结题与安全档案"></button>
             <button id="sf-suit" class="sf-chip" title="切换洁净室防护服配色"></button>
             <button id="sf-mode" class="sf-chip" title="切换游玩模式"></button>
             <button
@@ -194,7 +196,7 @@
           <div class="sf-hero-card">
             <div class="sf-hero-meta">
               <span id="sf-hero-pill" class="sf-pill">BAY 01 · 阳光有机合成室</span>
-              <span id="sf-hero-best" class="sf-pill sf-pill-dim">5项实验 / 自由破坏</span>
+              <span id="sf-hero-best" class="sf-pill sf-pill-dim">5项实验 / 自由沙盒</span>
             </div>
             <p id="sf-stage-desc">老实做完 5 项精密实验，或彻底放飞把这里掀翻。</p>
             <div class="sf-cta-row">
