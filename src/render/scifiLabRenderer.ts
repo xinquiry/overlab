@@ -27,6 +27,7 @@ import type {
   PartitionSpec,
   LevelStationSpec,
   SimEvent,
+  SpillMatter,
   StationState,
   WorldState,
 } from "../engine/types.ts";
@@ -51,7 +52,7 @@ import {
   buildWallLightMap,
   type PbrMapSet,
 } from "./labTextures.ts";
-import { RealisticVfxSystem } from "./realisticVfx.ts";
+import { RealisticVfxSystem, type FloorResidueMesh } from "./realisticVfx.ts";
 import { viewmodel } from "./viewmodel.ts";
 import { returnBottle, stockBottleHeight, type SourceBottle } from "./actionRigs.ts";
 import { researcher, type ResearchAction } from "./researcher.ts";
@@ -233,10 +234,7 @@ export class SciFiLabRenderer {
     }
   >();
   private readonly fireLights = new Map<string, T.PointLight>();
-  private readonly spillMeshes = new Map<
-    number,
-    T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>
-  >();
+  private readonly spillMeshes = new Map<number, { matter: SpillMatter; mesh: FloorResidueMesh }>();
   private readonly thrownMeshes = new Map<number, Flight>();
   private readonly throwPool = new Map<string, Flight[]>();
   private readonly inlets = new Map<string, T.Object3D>();
@@ -813,8 +811,8 @@ export class SciFiLabRenderer {
     this.fovPunch = 0;
     this.robotQueue.length = 0;
     this.resetRobotArm?.();
-    for (const mesh of this.spillMeshes.values()) {
-      this.vfx.releaseFilm(mesh);
+    for (const { matter, mesh } of this.spillMeshes.values()) {
+      this.vfx.releaseResidue(matter, mesh);
     }
     this.spillMeshes.clear();
     for (const flight of this.thrownMeshes.values()) {
@@ -3411,8 +3409,21 @@ export class SciFiLabRenderer {
       } else if (ev.type === "glassShatter") {
         const bench = benchAt(this.level, ev.x, ev.y);
         const height = bench ? counterHeight + 0.27 : 0.19;
-        this.vfx.triggerGlassShatter(ev.x, height, ev.y, 24);
-        this.vfx.triggerPrecisionSpark(ev.x, height, ev.y, "#e2faff");
+        if (ev.matter === "powder") {
+          this.vfx.triggerDustCloud(ev.x, height, ev.y, ev.color);
+          this.vfx.triggerGlassShatter(ev.x, height, ev.y, 10);
+        } else if (ev.matter === "frost") {
+          this.vfx.emitCryoMist("shatter-" + Math.round(ev.x * 10), ev.x, height, ev.y, 0.28, 3.2);
+          this.vfx.triggerGlassShatter(ev.x, height, ev.y, 18);
+        } else {
+          this.vfx.triggerGlassShatter(ev.x, height, ev.y, 24);
+          this.vfx.triggerPrecisionSpark(
+            ev.x,
+            height,
+            ev.y,
+            ev.matter === "shards" ? ev.color : "#e2faff",
+          );
+        }
         this.nearestFloor(ev.x, ev.y, this.a);
         this.vfx.scatterGlass(this.a.x, this.a.z);
         this.recoil(0.16, 0.23, 3.2);
@@ -3536,26 +3547,43 @@ export class SciFiLabRenderer {
   }
 
   private syncSpills3D(world: WorldState, dt: number): void {
-    for (const [id, mesh] of this.spillMeshes) {
+    for (const [id, entry] of this.spillMeshes) {
       if (!world.spills.some((s) => s.id === id)) {
-        this.vfx.releaseFilm(mesh);
+        this.vfx.releaseResidue(entry.matter, entry.mesh);
         this.spillMeshes.delete(id);
       }
     }
     for (const spill of world.spills) {
-      let mesh = this.spillMeshes.get(spill.id);
-      if (!mesh) {
-        mesh = this.vfx.acquireFilm();
+      const matter: SpillMatter = spill.matter ?? "liquid";
+      let entry = this.spillMeshes.get(spill.id);
+      if (!entry) {
+        const mesh = this.vfx.acquireResidue(matter);
         if (!mesh) continue;
 
-        mesh.position.set(spill.x, 0.002, spill.y);
+        mesh.position.set(
+          spill.x,
+          matter === "liquid" || matter === "frost" ? 0.002 : 0.001,
+          spill.y,
+        );
         mesh.rotation.y = spill.id * 2.4;
-        mesh.scale.set(0.23, 1, 0.23);
-        this.spillMeshes.set(spill.id, mesh);
+        mesh.scale.set(0.23, matter === "powder" || matter === "shards" ? 0.35 : 1, 0.23);
+        entry = { matter, mesh };
+        this.spillMeshes.set(spill.id, entry);
       }
+      const { mesh } = entry;
       mesh.scale.x = mesh.scale.z = T.MathUtils.damp(mesh.scale.x, spill.radius, 10, dt);
-      mesh.material.color.set(spill.color);
-      mesh.material.opacity = Math.min(0.78, spill.remaining * 0.23);
+      if (matter === "powder" || matter === "shards") {
+        mesh.scale.y = T.MathUtils.damp(mesh.scale.y, Math.max(0.75, spill.radius), 10, dt);
+        mesh.material.color.set(spill.color);
+        mesh.material.opacity = Math.min(matter === "powder" ? 0.98 : 1, spill.remaining * 0.45);
+      } else if (matter === "frost") {
+        mesh.material.color.set("#d4f3ff");
+        mesh.material.opacity = Math.min(0.76, spill.remaining * 0.23);
+        if (dt > 0) this.vfx.emitCryoMist("frost-" + spill.id, spill.x, 0.06, spill.y, dt, 0.48);
+      } else {
+        mesh.material.color.set(spill.color);
+        mesh.material.opacity = Math.min(0.78, spill.remaining * 0.23);
+      }
     }
   }
 

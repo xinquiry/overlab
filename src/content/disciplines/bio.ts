@@ -13,6 +13,7 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
       name: "活体菌液",
       icon: "cell_stock",
       pourColor: "#10b981",
+      matter: "liquid",
       toxic: true,
     },
     buffer: {
@@ -20,13 +21,21 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
       name: "裂解纯化液",
       icon: "buffer",
       pourColor: "#a855f7",
+      matter: "liquid",
       toxic: true,
     },
-    primer: { id: "primer", name: "荧光探针引物", icon: "primer", pourColor: "#06b6d4" },
+    primer: {
+      id: "primer",
+      name: "荧光探针引物",
+      icon: "primer",
+      pourColor: "#06b6d4",
+      matter: "liquid",
+    },
     pellet: {
       id: "pellet",
       name: "高纯菌体沉淀",
       icon: "pellet",
+      matter: "solid",
       altDeliverHint:
         "高纯菌体沉淀可直接入库，也可配合裂解纯化液送入自动移液核酸提取站制备核酸模板",
     },
@@ -35,6 +44,7 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
       name: "核酸模板微孔板",
       icon: "aliquot",
       pourColor: "#2dd4bf",
+      matter: "liquid",
       altDeliverHint: "核酸模板微孔板可直接入库，也可跨风淋门携荧光引物送入 qPCR 仪定量扩增",
     },
     amplicon: {
@@ -42,6 +52,7 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
       name: "PCR 扩增产物",
       icon: "amplicon",
       pourColor: "#22d3ee",
+      matter: "liquid",
       altDeliverHint:
         "PCR 扩增产物可在扩增间直接入库或送入凝胶荧光成像暗箱检定（严禁逆向带回前处理/制备间！）",
     },
@@ -50,6 +61,7 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
       name: "荧光条带检定报告",
       icon: "fluor_assay",
       pourColor: "#34d399",
+      matter: "solid",
     },
     extinguisher: { id: "extinguisher", name: "灭火器", icon: "extinguisher" },
   },

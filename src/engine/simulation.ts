@@ -58,6 +58,7 @@ import {
   findNearestStation,
   findPlayerPath,
   getAimVector,
+  getItemMatter,
   getItemName,
   getStationSpec,
   isInsideRoomUnion,
@@ -67,6 +68,7 @@ import {
   roomInteriorBounds,
   say,
   stationFloorPos,
+  toSpillMatter,
   triggerJumpOrClimb,
   updatePlayerHealth,
   updatePlayerVertical,
@@ -1724,7 +1726,8 @@ function resolveThrownLanding(
           x: thrown.to.x,
           y: thrown.to.y,
           color: thrown.color,
-          isLiquid: Boolean(discipline.items[thrown.item]?.pourColor),
+          isLiquid: getItemMatter(discipline, thrown.item) === "liquid",
+          matter: toSpillMatter(getItemMatter(discipline, thrown.item)),
           cost: 0,
         },
         { type: "throwLanded", x: thrown.to.x, y: thrown.to.y, hit: false, color: thrown.color },
@@ -1786,40 +1789,51 @@ function resolveThrownLanding(
   }
   const spillX = safeSpill.x;
   const spillY = safeSpill.y;
-  const isLiquid = Boolean(discipline.items[thrown.item]?.pourColor);
+  const itemMatter = getItemMatter(discipline, thrown.item);
+  const spillMatter = toSpillMatter(itemMatter);
+  const isLiquid = spillMatter === "liquid";
   world.shatteredCount++;
   const shatterSeverity = isLiquid ? 10 : 12;
-  if (isLiquid) {
-    world.spills.push({
-      id: ++world.spillSeq,
-      stationId: thrown.targetStationId ?? "bin",
-      x: spillX,
-      y: spillY,
-      radius: 0.92,
-      color: thrown.color,
-      remaining: 180,
-    });
-  }
+  world.spills.push({
+    id: ++world.spillSeq,
+    stationId: thrown.targetStationId ?? "bin",
+    x: spillX,
+    y: spillY,
+    radius: spillMatter === "powder" ? 0.86 : spillMatter === "shards" ? 0.82 : 0.92,
+    color: thrown.color,
+    remaining: 180,
+    matter: spillMatter,
+    toxic: Boolean(discipline.items[thrown.item]?.toxic),
+  });
   const itemName = getItemName(discipline, thrown.item);
+  const detailText =
+    spillMatter === "liquid"
+      ? `${itemName}烧瓶砸碎在地，化学液体四处漫溢。`
+      : spillMatter === "powder"
+        ? `${itemName}摔落在地，干燥粉末散落一地。`
+        : spillMatter === "frost"
+          ? `${itemName}杜瓦摔裂在地，低温白霜瞬间铺满地面。`
+          : `${itemName}摔碎在地，固体碎块散落一地。`;
   recordAlertIncident(
     world,
     shatterSeverity,
     3,
     "shatter",
     `摔碎${itemName}`,
-    isLiquid ? `${itemName}烧瓶砸碎在地，化学液体四处漫溢。` : `${itemName}器皿摔得粉碎。`,
+    detailText,
     { x: spillX, y: spillY },
     events,
   );
   const pt = floorToStage({ x: spillX, y: spillY });
   events.push(
-    { type: "sound", sfx: "shatter" },
+    { type: "sound", sfx: spillMatter === "powder" ? "sand_douse" : "shatter" },
     { type: "burst", x: pt.x, y: pt.y, color: thrown.color, count: 26 },
     {
       type: "floatText",
       x: pt.x,
       y: pt.y - 38,
-      text: "碎瓶！",
+      text:
+        spillMatter === "powder" ? "粉末散落！" : spillMatter === "shards" ? "摔碎！" : "碎瓶！",
       color: "#dc2626",
     },
     { type: "shake", intensity: 7, duration: 0.2 },
@@ -1829,17 +1843,28 @@ function resolveThrownLanding(
       y: spillY,
       color: thrown.color,
       isLiquid,
+      matter: spillMatter,
       cost: 0,
     },
     { type: "throwLanded", x: spillX, y: spillY, hit: false, color: thrown.color },
   );
   say(world, `💥 摔碎${itemName}！安全警戒 +${shatterSeverity}`, "warn", 1.6, events);
-  if (isLiquid && discipline.items[thrown.item]?.toxic) {
+  if (
+    (spillMatter === "liquid" || spillMatter === "powder") &&
+    discipline.items[thrown.item]?.toxic
+  ) {
     for (const p of world.players) {
       if (distance(p, { x: spillX, y: spillY }) <= 1.35) {
-        damagePlayer(world, level, p, 8, "toxic", "有毒试剂飞溅", events, {
-          applyToxicSeconds: 2.5,
-        });
+        damagePlayer(
+          world,
+          level,
+          p,
+          8,
+          "toxic",
+          spillMatter === "powder" ? "有毒粉尘扬散" : "有毒试剂飞溅",
+          events,
+          { applyToxicSeconds: 2.5 },
+        );
       }
     }
   }

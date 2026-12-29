@@ -11,6 +11,8 @@ export type StationKind =
   | "safety_control"
   | "sand_bucket";
 export type HazardKind = "explosion" | "fire" | "spill" | "foam";
+export type ItemMatter = "liquid" | "powder" | "solid" | "cryo";
+export type SpillMatter = "liquid" | "powder" | "shards" | "frost";
 export type MessageTone = "" | "good" | "warn" | "danger";
 export type IncidentKind =
   | "shatter"
@@ -207,6 +209,8 @@ export interface ItemDefinition {
   name: string;
   icon: string;
   pourColor?: string;
+  /** Physical state of the item (drives floor mess visuals, pour streams, and slip physics) */
+  matter?: ItemMatter;
   /** Optional contextual hint when brought to deliver or another station */
   altDeliverHint?: string;
   /** True for toxic/biohazardous reagents that cause chemical poisoning if mishandled */
@@ -265,6 +269,8 @@ export interface HazardReactionDefinition {
   severity?: number;
   /** Fire classification (metal fires resist CO2 and require fire_sand) */
   fireKind?: "chemical" | "metal";
+  /** Physical state of any floor residue left by this hazard (defaults to "liquid") */
+  spillMatter?: SpillMatter;
   /** @deprecated Legacy RMB field kept only for temporary content compatibility */
   damageCost?: number;
 }
@@ -544,6 +550,10 @@ export interface FloorSpill {
   radius: number;
   color: string;
   remaining: number;
+  /** Physical residue type on the floor (defaults to "liquid") */
+  matter?: SpillMatter;
+  /** Whether standing in this residue causes toxic exposure */
+  toxic?: boolean;
 }
 
 export interface OrderState {
@@ -750,6 +760,7 @@ export type SimEvent =
       y: number;
       color: string;
       isLiquid: boolean;
+      matter?: SpillMatter;
       cost: number;
     }
   | {

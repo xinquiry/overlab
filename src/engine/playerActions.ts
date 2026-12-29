@@ -20,6 +20,7 @@ import {
 } from "./navigation.ts";
 import type {
   DisciplineDefinition,
+  ItemMatter,
   LevelDefinition,
   LevelStationSpec,
   MessageTone,
@@ -30,6 +31,7 @@ import type {
   PlayerState,
   RoomBounds,
   SimEvent,
+  SpillMatter,
   Vec2,
   WorldState,
 } from "./types.ts";
@@ -123,6 +125,20 @@ export function getItemName(discipline: DisciplineDefinition, itemId: string): s
   if (itemId === EXTINGUISHER_ITEM_ID) return "灭火器";
   if (itemId === SAND_ITEM_ID) return "消防黄沙";
   return discipline.items[itemId]?.name ?? itemId;
+}
+
+export function getItemMatter(discipline: DisciplineDefinition, itemId: string): ItemMatter {
+  if (itemId === SAND_ITEM_ID) return "powder";
+  const item = discipline.items[itemId];
+  if (item?.matter) return item.matter;
+  return item?.pourColor ? "liquid" : "solid";
+}
+
+export function toSpillMatter(matter: ItemMatter): SpillMatter {
+  if (matter === "powder") return "powder";
+  if (matter === "solid") return "shards";
+  if (matter === "cryo") return "frost";
+  return "liquid";
 }
 
 export function say(
@@ -492,8 +508,12 @@ export function emitTransfer(
   events: SimEvent[],
 ): void {
   if (!item) return;
+  const matter = getItemMatter(discipline, item);
   const pouring =
-    !picking && stationKind === "processor" && Boolean(discipline.items[item]?.pourColor);
+    !picking &&
+    stationKind === "processor" &&
+    (matter === "liquid" || matter === "cryo") &&
+    Boolean(discipline.items[item]?.pourColor);
   const duration = picking ? 0.26 : pouring ? 0.46 : 0.35;
   if (picking) {
     player.showHandAt = world.elapsed + duration;
@@ -1081,9 +1101,14 @@ export function updatePlayerHealth(
     player.burnTimer = Math.max(player.burnTimer, 2.0);
   }
 
-  // Chemical spill toxic exposure (standing on floor in spill)
-  const inSpill = world.spills.some((s) => distance(player, s) <= s.radius);
-  if (inSpill && player.z < 0.35) {
+  // Chemical spill toxic exposure (standing on floor in toxic liquid or toxic powder)
+  const inToxicSpill = world.spills.some(
+    (s) =>
+      distance(player, s) <= s.radius &&
+      s.toxic !== false &&
+      ((s.matter ?? "liquid") === "liquid" || s.matter === "powder"),
+  );
+  if (inToxicSpill && player.z < 0.35) {
     player.toxicTimer = Math.max(player.toxicTimer, 2.0);
   }
 
@@ -1243,19 +1268,33 @@ export function advancePlayerMotion(
     events.push({ type: "sound", sfx: "dash" });
   }
 
-  const inSpill = player.z < 0.35 && world.spills.some((s) => distance(player, s) <= s.radius);
-  const onIce =
+  const inWetSpill =
     player.z < 0.35 &&
-    Boolean(
-      level.iceZones?.some(
-        (z) => player.x >= z.minX && player.x <= z.maxX && player.y >= z.minY && player.y <= z.maxY,
-      ),
+    world.spills.some(
+      (s) => (s.matter ?? "liquid") === "liquid" && distance(player, s) <= s.radius,
     );
+  const inDryDebris =
+    player.z < 0.35 &&
+    world.spills.some(
+      (s) => (s.matter === "powder" || s.matter === "shards") && distance(player, s) <= s.radius,
+    );
+  const onFrostSpill =
+    player.z < 0.35 &&
+    world.spills.some((s) => s.matter === "frost" && distance(player, s) <= s.radius);
+  const onIce =
+    onFrostSpill ||
+    (player.z < 0.35 &&
+      Boolean(
+        level.iceZones?.some(
+          (z) =>
+            player.x >= z.minX && player.x <= z.maxX && player.y >= z.minY && player.y <= z.maxY,
+        ),
+      ));
   player.onIce = onIce;
 
-  // Slipping & falling physics trigger: dashing or reckless fast running across spills / sharp reversal on cryo ice
+  // Slipping & falling physics trigger: dashing or reckless fast running across wet spills / sharp reversal on cryo ice
   const prevSpeed = Math.hypot(player.vx, player.vy);
-  if (inSpill) {
+  if (inWetSpill) {
     if (player.dash > 0 && player.slipCooldown <= 0) {
       triggerPlayerSlip(world, level, discipline, player, "spill", events);
       return null;
@@ -1274,6 +1313,9 @@ export function advancePlayerMotion(
     }
   } else {
     player.spillSlipRisk = Math.max(0, player.spillSlipRisk - dt * 2.0);
+    if (inDryDebris && !player.hand && world.message.until <= world.elapsed) {
+      say(world, "地面有散落粉末/固体碎块，空手按 E 可清扫干净", "", 1.2, events);
+    }
   }
 
   if (onIce && player.slipCooldown <= 0) {
@@ -1288,7 +1330,7 @@ export function advancePlayerMotion(
     }
   }
   const hasteMul = player.hasteUntil > world.elapsed ? 1.28 : 1;
-  let speed = (inSpill ? 2.55 : onIce ? 5.35 : 4.52) * hasteMul;
+  let speed = (inWetSpill ? 2.55 : inDryDebris ? 3.85 : onIce ? 5.35 : 4.52) * hasteMul;
   let vx = input.moveX;
   let vy = input.moveY;
   const mag = Math.hypot(vx, vy);

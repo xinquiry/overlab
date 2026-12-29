@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import { getDiscipline } from "../../src/content/disciplines/index.ts";
+import { LEVELS } from "../../src/content/levels/index.ts";
 import {
   ALERT_THRESHOLDS,
   computeAlertLevel,
@@ -888,5 +890,59 @@ describe("Phase 1: multi-room spatial architecture, science mechanics & alert-on
     expect(p2!.burnTimer).toBe(0);
     expect(p2!.toxicTimer).toBe(0);
     expect(rinseEvents.some((e) => e.type === "sound" && e.sfx === "airshower")).toBe(true);
+  });
+
+  it("distinguishes powder, solid shards, frost, and liquid spills on the floor", () => {
+    const inorgLevel = LEVELS.find((l) => l.id === "inorganic-02")!;
+    const inorgDisc = getDiscipline("inorganic")!;
+    const world = createWorld(inorgLevel, inorgDisc);
+    startWorld(world, []);
+    const p1 = world.players[0]!;
+
+    // 1. Throwing dry ceramic precursor powder creates a matte powder pile (not a slippery liquid puddle)
+    p1.x = -5.5;
+    p1.y = -0.5;
+    p1.face = 2; // east
+    p1.hand = "precursor";
+    throwHeldItem(world, inorgLevel, inorgDisc, p1, []);
+    for (let i = 0; i < 20; i++) stepWorld(world, inorgLevel, inorgDisc, {}, 0.05);
+    const powderSpill = world.spills.find((s) => s.matter === "powder");
+    expect(powderSpill).toBeDefined();
+    expect(powderSpill?.toxic).toBe(false);
+
+    // Dashing across dry non-toxic powder does NOT cause wet slip or toxic exposure
+    p1.x = powderSpill!.x;
+    p1.y = powderSpill!.y;
+    stepWorld(world, inorgLevel, inorgDisc, { p1: { ...emptyInput(), dashPressed: true } }, 0.05);
+    expect(p1.slipTimer).toBe(0);
+    expect(p1.toxicTimer).toBe(0);
+
+    // Cleaning powder reports dry sweeping (not liquid blotting)
+    const cleanPowderEvents: SimEvent[] = [];
+    interactAtStation(world, inorgLevel, inorgDisc, p1, "", cleanPowderEvents);
+    expect(world.spills).toHaveLength(0);
+    expect(cleanPowderEvents.some((e) => e.type === "message" && e.text.includes("散落粉末"))).toBe(
+      true,
+    );
+
+    // 2. Throwing solid ceramic billet creates solid shards (not liquid)
+    p1.x = -5.5;
+    p1.y = -0.5;
+    p1.hand = "ceramic";
+    throwHeldItem(world, inorgLevel, inorgDisc, p1, []);
+    for (let i = 0; i < 20; i++) stepWorld(world, inorgLevel, inorgDisc, {}, 0.05);
+    const shardSpill = world.spills.find((s) => s.matter === "shards");
+    expect(shardSpill).toBeDefined();
+    expect(shardSpill?.toxic).toBe(false);
+
+    // 3. Throwing LN2 creates cryogenic frost patch (slippery like ice)
+    world.spills = [];
+    p1.x = -5.5;
+    p1.y = -0.5;
+    p1.hand = "ln2";
+    throwHeldItem(world, inorgLevel, inorgDisc, p1, []);
+    for (let i = 0; i < 20; i++) stepWorld(world, inorgLevel, inorgDisc, {}, 0.05);
+    const frostSpill = world.spills.find((s) => s.matter === "frost");
+    expect(frostSpill).toBeDefined();
   });
 });

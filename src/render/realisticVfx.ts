@@ -1,7 +1,7 @@
 import * as T from "three";
 import { retain } from "./sharedResources.ts";
 import { Bolt, plume } from "./particleShaders.ts";
-import type { LevelDefinition } from "../engine/types.ts";
+import type { LevelDefinition, SpillMatter } from "../engine/types.ts";
 import { benchAt, counterHeight } from "./labRoom.ts";
 
 interface PuffSprite {
@@ -145,6 +145,156 @@ function wetFilm(geometry: T.BufferGeometry, time: T.Uniform<number>) {
   film.renderOrder = 1;
   return film;
 }
+
+function powderGeometry() {
+  const points: number[] = [];
+  const faces: number[] = [];
+  // Central dry granular powder/sand mound + 16 scattered satellite mini-mounds
+  const mounds: [number, number, number, number][] = [[0, 0, 0.72, 0.068]];
+  for (let i = 0; i < 16; i++) {
+    const a = i * 2.39996 + 0.4;
+    const dist = 0.44 + (i % 4) * 0.12 + 0.05 * Math.sin(i * 3.1);
+    const rad = 0.055 + (i % 3) * 0.025;
+    const h = 0.014 + (i % 3) * 0.008;
+    mounds.push([Math.cos(a) * dist, Math.sin(a) * dist, rad, h]);
+  }
+  const n = 18;
+  for (let mIdx = 0; mIdx < mounds.length; mIdx++) {
+    const [cx, cz, rad, peakH] = mounds[mIdx]!;
+    const offset = points.length / 3;
+    const rings = mIdx === 0 ? [0, 0.28, 0.58, 0.84, 1] : [0, 0.55, 1];
+    for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+      const f = rings[rIdx]!;
+      for (let k = 0; k < n; k++) {
+        const t = (k / n) * Math.PI * 2;
+        const wobble =
+          1 +
+          0.16 * Math.sin(t * 3 + mIdx * 1.7) +
+          0.09 * Math.cos(t * 5 - mIdx * 2.3) +
+          0.05 * Math.sin(t * 9 + mIdx);
+        const r = f * rad * wobble;
+        const profile = Math.max(0, (1 - f * f) ** 1.35);
+        const grain = f > 0 && f < 1 ? 0.005 * Math.sin(k * 7 + rIdx * 5 + mIdx * 3) : 0;
+        const y = f === 1 ? 0 : peakH * profile + Math.max(0, grain);
+        points.push(cx + r * Math.cos(t), y, cz + r * Math.sin(t));
+        if (rIdx > 0) {
+          const i = offset + rIdx * n + k;
+          const j = offset + rIdx * n + ((k + 1) % n);
+          faces.push(i - n, j, i, i - n, j - n, j);
+        }
+      }
+    }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+  geometry.setIndex(faces);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function powderPile(geometry: T.BufferGeometry) {
+  const mat = new T.MeshStandardMaterial({
+    roughness: 0.98,
+    metalness: 0,
+    flatShading: true,
+    transparent: true,
+    opacity: 0.98,
+  });
+  const mesh = new T.Mesh(geometry, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function shardsGeometry() {
+  // Cluster of 16 angular 3D solid ceramic/crystal chunks resting on y = 0
+  const points: number[] = [];
+  const faces: number[] = [];
+  for (let i = 0; i < 16; i++) {
+    const a = i * 2.39996 + 0.15;
+    const dist = i === 0 ? 0.05 : 0.14 + Math.sqrt(i / 16) * 0.62;
+    const cx = Math.cos(a) * dist;
+    const cz = Math.sin(a) * dist;
+    const sx = (i < 4 ? 0.075 : 0.038) * (0.75 + 0.45 * ((i * 37) % 10) * 0.1);
+    const sz = sx * (0.65 + 0.55 * ((i * 53) % 10) * 0.1);
+    const sy = (i < 4 ? 0.052 : 0.026) * (0.7 + 0.5 * ((i * 19) % 10) * 0.1);
+    const yaw = i * 1.47;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const base = points.length / 3;
+    // Irregular 5-sided faceted prism/pyramid chunk sitting flat on floor
+    const sides = 5;
+    for (let k = 0; k < sides; k++) {
+      const ang = (k / sides) * Math.PI * 2;
+      const rScale = 0.8 + 0.35 * Math.sin(k * 2.7 + i);
+      const lx = Math.cos(ang) * sx * rScale;
+      const lz = Math.sin(ang) * sz * rScale;
+      points.push(cx + lx * cosY - lz * sinY, 0.002, cz + lx * sinY + lz * cosY);
+    }
+    for (let k = 0; k < sides; k++) {
+      const ang = (k / sides) * Math.PI * 2 + 0.25;
+      const rScale = 0.42 + 0.28 * Math.cos(k * 3.1 + i * 2);
+      const lx = Math.cos(ang) * sx * rScale;
+      const lz = Math.sin(ang) * sz * rScale;
+      const topH = sy * (0.72 + 0.38 * Math.sin(k * 1.9 + i));
+      points.push(cx + lx * cosY - lz * sinY, topH, cz + lx * sinY + lz * cosY);
+    }
+    const apex = base + sides * 2;
+    points.push(cx + sx * 0.08 * cosY, sy * 1.08, cz + sx * 0.08 * sinY);
+    for (let k = 0; k < sides; k++) {
+      const next = (k + 1) % sides;
+      const b0 = base + k;
+      const b1 = base + next;
+      const t0 = base + sides + k;
+      const t1 = base + sides + next;
+      faces.push(b0, b1, t1, b0, t1, t0);
+      faces.push(t0, t1, apex);
+    }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+  geometry.setIndex(faces);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function solidDebris(geometry: T.BufferGeometry) {
+  const mat = new T.MeshStandardMaterial({
+    roughness: 0.44,
+    metalness: 0.16,
+    flatShading: true,
+    transparent: true,
+    opacity: 1,
+  });
+  const mesh = new T.Mesh(geometry, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function frostPatch(geometry: T.BufferGeometry) {
+  const mat = new T.MeshPhysicalMaterial({
+    color: "#d4f3ff",
+    emissive: "#69cfff",
+    emissiveIntensity: 0.14,
+    roughness: 0.54,
+    metalness: 0.05,
+    clearcoat: 0.38,
+    clearcoatRoughness: 0.45,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const mesh = new T.Mesh(geometry, mat);
+  mesh.receiveShadow = true;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
+export type FloorResidueMesh = T.Mesh<
+  T.BufferGeometry,
+  T.MeshStandardMaterial | T.MeshPhysicalMaterial
+>;
 
 const cloudTextures = new Map<string, T.CanvasTexture>();
 function makeSoftCloudTexture(
@@ -350,8 +500,16 @@ export class RealisticVfxSystem {
   private readonly bolts = Array.from({ length: 12 }, () => new Bolt());
   private nextBolt = 0;
   private readonly filmGeo = filmGeometry();
+  private readonly powderGeo = powderGeometry();
+  private readonly shardsGeo = shardsGeometry();
   private readonly films = Array.from({ length: 48 }, () => wetFilm(this.filmGeo, this.time));
+  private readonly powders = Array.from({ length: 24 }, () => powderPile(this.powderGeo));
+  private readonly solidChunks = Array.from({ length: 24 }, () => solidDebris(this.shardsGeo));
+  private readonly frosts = Array.from({ length: 16 }, () => frostPatch(this.filmGeo));
   private readonly spareFilms = [...this.films];
+  private readonly sparePowders = [...this.powders];
+  private readonly spareSolidChunks = [...this.solidChunks];
+  private readonly spareFrosts = [...this.frosts];
   private readonly spareFoam: T.InstancedMesh[] = Array.from({ length: 4 }, () => {
     const mesh = new T.InstancedMesh(this.foamGeo, this.foamMat, 280);
     // Allocate instanceColor before compile so even the first spill uses
@@ -493,6 +651,9 @@ export class RealisticVfxSystem {
     this.scene.add(this.standby);
     this.standby.add(
       ...this.films,
+      ...this.powders,
+      ...this.solidChunks,
+      ...this.frosts,
       ...this.spareFoam,
       ...this.spareScorches,
       this.spareShards[0]!,
@@ -542,6 +703,50 @@ export class RealisticVfxSystem {
   releaseFilm(mesh: ReturnType<typeof wetFilm>) {
     mesh.removeFromParent();
     this.spareFilms.push(mesh);
+  }
+  acquireResidue(matter: SpillMatter): FloorResidueMesh | undefined {
+    const pool =
+      matter === "powder"
+        ? this.sparePowders
+        : matter === "shards"
+          ? this.spareSolidChunks
+          : matter === "frost"
+            ? this.spareFrosts
+            : this.spareFilms;
+    const mesh = pool.pop();
+    if (mesh) this.scene.add(mesh);
+    return mesh;
+  }
+  releaseResidue(matter: SpillMatter, mesh: FloorResidueMesh): void {
+    mesh.removeFromParent();
+    if (matter === "powder") this.sparePowders.push(mesh as ReturnType<typeof powderPile>);
+    else if (matter === "shards")
+      this.spareSolidChunks.push(mesh as ReturnType<typeof solidDebris>);
+    else if (matter === "frost") this.spareFrosts.push(mesh as ReturnType<typeof frostPatch>);
+    else this.spareFilms.push(mesh as ReturnType<typeof wetFilm>);
+  }
+  triggerDustCloud(x: number, y: number, z: number, color: string): void {
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 0.45 + Math.random() * 1.15;
+      this.addPuff({
+        x: x + (Math.random() - 0.5) * 0.2,
+        y: y + 0.06,
+        z: z + (Math.random() - 0.5) * 0.2,
+        vx: Math.cos(a) * spd,
+        vy: 0.35 + Math.random() * 0.65,
+        vz: Math.sin(a) * spd,
+        drag: 2.2,
+        gravity: -0.7,
+        maxAge: 0.9 + Math.random() * 0.55,
+        startScale: 0.16,
+        endScale: 0.72,
+        startOpacity: 0.62,
+        colorStart: color,
+        kind: "smoke",
+        additive: false,
+      });
+    }
   }
 
   private addPuff(opts: {
@@ -1604,9 +1809,23 @@ export class RealisticVfxSystem {
     this.fragments.dispose();
     this.standby.removeFromParent();
     this.filmGeo.dispose();
+    this.powderGeo.dispose();
+    this.shardsGeo.dispose();
     for (const film of this.films) {
       film.removeFromParent();
       film.material.dispose();
+    }
+    for (const pile of this.powders) {
+      pile.removeFromParent();
+      pile.material.dispose();
+    }
+    for (const chunk of this.solidChunks) {
+      chunk.removeFromParent();
+      chunk.material.dispose();
+    }
+    for (const frost of this.frosts) {
+      frost.removeFromParent();
+      frost.material.dispose();
     }
     for (const wave of this.shockwaves) {
       wave.mesh.removeFromParent();

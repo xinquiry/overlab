@@ -389,6 +389,7 @@ export function triggerHazard(
   const spillSpot = dockPoints[0] ?? epicentre;
 
   if (hazard.createsSpill || hazard.effect === "spill" || hazard.effect === "foam") {
+    const spillMatter = hazard.spillMatter ?? "liquid";
     world.spills.push({
       id: ++world.spillSeq,
       stationId: station.id,
@@ -397,6 +398,8 @@ export function triggerHazard(
       radius: hazard.effect === "foam" ? 1.2 : 0.98,
       color: resolvedColor,
       remaining: 180,
+      matter: spillMatter,
+      toxic: spillMatter === "liquid" || spillMatter === "powder",
     });
   }
 
@@ -637,7 +640,17 @@ export function clearNearbySpills(
   const primary = cleaned[0]!;
   events.push({ type: "spillCleared", x: primary.x, y: primary.y, playerId: player.id });
   events.push({ type: "sound", sfx: "put" });
-  const msg = "已用吸附棉吸净地面残液";
+  const matters = new Set(cleaned.map((s) => s.matter ?? "liquid"));
+  const msg =
+    matters.size > 1
+      ? "已清理干净地面残液与散落碎屑"
+      : matters.has("powder")
+        ? "已清扫干净地面散落粉末"
+        : matters.has("shards")
+          ? "已清理干净地面固体碎块"
+          : matters.has("frost")
+            ? "已清理地面低温凝霜"
+            : "已用吸附棉吸净地面残液";
   world.message = { text: msg, tone: "good", until: world.elapsed + 1.5 };
   events.push({ type: "message", text: msg, tone: "good", duration: 1.5 });
   return true;

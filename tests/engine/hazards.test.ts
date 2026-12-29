@@ -189,17 +189,22 @@ describe("Stage 01 scientific hazards, alert severity telemetry, and CO2 sandbox
     p1.x = 1.5;
     p1.y = 0.8;
     p1.face = 0; // south toward empty synthesis south floor (no stations)
-    const spillsBefore = world.spills.length;
+    const liquidSpillsBefore = world.spills.filter(
+      (s) => (s.matter ?? "liquid") === "liquid",
+    ).length;
     const pointsBefore = world.alertPoints;
     expect(throwHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, events)).toBe(true);
     const shatterEvents: SimEvent[] = [];
     for (let i = 0; i < 30; i++) {
       shatterEvents.push(...stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 30));
     }
-    expect(shatterEvents.some((e) => e.type === "glassShatter")).toBe(true);
+    expect(shatterEvents.some((e) => e.type === "glassShatter" && !e.isLiquid)).toBe(true);
     expect(world.shatteredCount).toBe(1);
     expect(world.alertPoints).toBeGreaterThan(pointsBefore);
-    expect(world.spills).toHaveLength(spillsBefore);
+    expect(world.spills.filter((s) => (s.matter ?? "liquid") === "liquid")).toHaveLength(
+      liquidSpillsBefore,
+    );
+    expect(world.spills.some((s) => s.matter === "shards")).toBe(true);
   });
 
   it("allows picking up a dropped CO2 extinguisher next to a burning station and cleans spills near bin/deliver/tray", () => {
