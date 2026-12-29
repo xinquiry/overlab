@@ -3,7 +3,7 @@ import { getCharacter } from "../content/characters/index.ts";
 import type { PlayerState } from "../engine/types.ts";
 import { group, LabModels, setSampleFill, sampleProfile, sampleRack } from "./labModels.ts";
 import { decantRig, extinguisherRig, type SourceBottle } from "./actionRigs.ts";
-import { forearm, vaultPulse } from "./researcher.ts";
+import { elbowToPalm, elbowToWrist, forearm, vaultPulse } from "./researcher.ts";
 
 const smooth = T.MathUtils.smoothstep;
 
@@ -109,13 +109,15 @@ export function viewmodel(m: LabModels, camera: T.PerspectiveCamera, items: stri
     activeSample = undefined;
     const sample = holding ? samples.get(p.hand) : undefined;
     const profile = sampleProfile(p.hand);
-    const scoop = p.hand === "fire_sand";
-    const support = profile.mouth < 0.2;
+    const scoop = profile.style === "scoop";
+    const support = profile.twoHanded;
     // A single vial only needs the right hand. Relax the free wrist while
     // keeping both hands ready for a catch or a two-handed grip.
     freeHand = T.MathUtils.damp(freeHand, sample && !support ? 1 : 0, 14, dt);
     if (pouring && p.decanting) {
-      activeSample = profile.flask ? undefined : samples.get(p.decanting.item);
+      activeSample = sampleProfile(p.decanting.item).flask
+        ? undefined
+        : samples.get(p.decanting.item);
       decanter.pose(p.decanting, pouring, activeSample);
     } else if (holding && p.hand === "extinguisher") {
       tool.pose(t, spraying);
@@ -126,12 +128,16 @@ export function viewmodel(m: LabModels, camera: T.PerspectiveCamera, items: stri
         setSampleFill(sample, 1, true);
       }
       sample.visible = true;
-      load.scale.setScalar(scoop ? 1.04 : 0.9);
+      const low = profile.style === "plate" || profile.style === "block" || scoop;
       // Keep both sides of a dish, plate or hot billet supported.
-      load.position.set(support ? 0 : -0.211, support ? -0.21 : -0.299, 0.55);
+      load.position.set(
+        support ? 0 : scoop ? -0.116 : -0.182,
+        low ? -0.208 : -0.287,
+        scoop ? 0.664 : 0.6,
+      );
       load.rotation.set(
-        (support ? -0.17 : -0.064) + 0.043 * sway,
-        scoop ? Math.PI : support ? 0 : p.hand === "solvent_org" ? -0.48 : 0.16,
+        (low ? -0.17 : -0.064) + 0.043 * sway,
+        profile.carryYaw ?? (p.hand === "solvent_org" ? -0.22 : 0),
         0.055 * turn + 0.047 * sway,
       );
       const fluid = sample.userData.solution as ReturnType<LabModels["fluid"]> | undefined;
@@ -141,25 +147,23 @@ export function viewmodel(m: LabModels, camera: T.PerspectiveCamera, items: stri
         fluid.mesh.rotateX(0.035 * walk * Math.cos(phase));
       }
     }
-    for (const { elbow, palm, fingers, s } of arms) {
+    for (const { elbow, palm, fingers, s, hold, relax } of arms) {
       let closed = 0.17;
       const right = s < 0;
       const action = pouring ? decanter : tool;
-      if (action.root.visible) {
-        grip.copy(right ? action.handR : action.handL);
-        closed = 0.99 + (spraying ? 0.18 : 0);
-      } else if (sample && (right || support)) {
-        const index = right ? 2 : 0;
-        grip
-          .set(
-            (scoop ? 1 : -1) * profile.grip[index] * load.scale.x,
-            profile.grip[right ? 3 : 1] * load.scale.y,
-            0,
-          )
-          .applyQuaternion(load.quaternion)
-          .add(load.position);
-        closed = 1.06;
+      const toolGrip = right ? action.handR : action.handL;
+      const frame = action.root.visible ? toolGrip.frame : load;
+      const pose = action.root.visible
+        ? toolGrip.pose
+        : sample && (right || support)
+          ? right
+            ? profile.right
+            : profile.left
+          : undefined;
+      if (pose) {
+        hands.worldToLocal(frame.localToWorld(grip.copy(pose.wrist)));
       } else {
+        relax();
         grip.set(
           s * (0.251 + 0.089 * rest + 0.077 * flail - 0.08 * brace),
           -0.219 + 0.37 * flail - 0.067 * brace + s * (0.029 * sway - 0.018 * rest),
@@ -176,7 +180,11 @@ export function viewmodel(m: LabModels, camera: T.PerspectiveCamera, items: stri
       // elbow below and outside the picture even during the upward flail.
       dir.set(grip.x - s * 0.39, grip.y + 0.404, grip.z - 0.109).normalize();
       elbow.quaternion.setFromUnitVectors(down, dir);
-      elbow.position.copy(grip).addScaledVector(dir, -0.343);
+      elbow.position.copy(grip).addScaledVector(dir, pose ? -elbowToWrist : -elbowToPalm);
+      if (pose) {
+        hold(frame, pose);
+        continue;
+      }
       palm.rotation.set(
         0.18 + 0.51 * brace + 0.36 * rest,
         s * (0.43 + 0.37 * flail),

@@ -1,5 +1,12 @@
 import * as T from "three";
-import { group, LabModels, setSampleFill, sampleProfile } from "./labModels.ts";
+import {
+  barrelGrip,
+  handPose,
+  group,
+  LabModels,
+  setSampleFill,
+  sampleProfile,
+} from "./labModels.ts";
 import type { DecantState } from "../engine/types.ts";
 
 const smooth = T.MathUtils.smoothstep;
@@ -72,14 +79,14 @@ export function returnBottle({ slot, model, cap }: SourceBottle) {
 }
 
 // Both rigs look down local +Z. The right hand is on local -X. Move a real
-// station bottle between its tray and this socket, preserving the tray pose
-// at both ends of the action.
+// station bottle to the operator's side of the tray. returnBottle restores
+// its original station transform at the end of the action.
 export function decantRig(m: LabModels, parent: T.Group, firstPerson = false) {
   const root = group(parent);
   root.visible = false;
   const receiver = group(root);
   const glass = group(receiver);
-  const height = firstPerson ? 0.252 : 0.28;
+  const height = 0.28;
   glass.scale.setScalar(height / 0.159);
   m.flask(glass);
   const fluid = m.fluid(glass, "#83cbea", (y) =>
@@ -99,11 +106,11 @@ export function decantRig(m: LabModels, parent: T.Group, firstPerson = false) {
   const start = new T.Vector3(),
     end = new T.Vector3(),
     control = new T.Vector3();
-  const handR = new T.Vector3(),
-    handL = new T.Vector3();
   const rotation = new T.Quaternion(),
     axis = new T.Vector3(0, 0, 1);
   const vessel = group(receiver);
+  const handR = { frame: root, pose: barrelGrip(-1, 66.6, 93, 0.42, 1.25, -0.785) };
+  const handL = { frame: vessel, pose: sampleProfile("").left };
   function pose(decant: DecantState, bottle: SourceBottle, sample?: T.Group) {
     const { slot, model, cap } = bottle;
     const u = decant.elapsed / decant.duration;
@@ -112,13 +119,13 @@ export function decantRig(m: LabModels, parent: T.Group, firstPerson = false) {
     const fill = smooth(u, 0.33, 0.76);
     const flow = smooth(u, 0.305, 0.38) * (1 - smooth(u, 0.69, 0.755));
     glass.visible = !sample;
+    const profile = sampleProfile(decant.item);
+    handR.frame = model;
+    handL.pose = profile.left;
+    vessel.position.y = sample ? height - profile.mouth : 0;
     if (sample) {
       // Reuse the carried object, aligning its own mouth to the end of the jet.
       if (sample.parent !== vessel) vessel.add(sample);
-      const mouth = sampleProfile(decant.item).mouth;
-      const size = Math.min(0.9, height / mouth);
-      vessel.scale.setScalar(size);
-      vessel.position.y = height - size * mouth;
       sample.visible = true;
       setSampleFill(sample, fill, false);
     }
@@ -127,60 +134,40 @@ export function decantRig(m: LabModels, parent: T.Group, firstPerson = false) {
     if (cap) cap.visible = tilt < 0.05;
     receiver.position.set(
       firstPerson ? 0.103 : 0.137,
-      firstPerson ? -0.3 + 0.028 * lift : 0.035 + 0.036 * lift,
-      firstPerson ? 0.57 : 0.464,
+      firstPerson ? -0.286 + 0.028 * lift : 0.035 + 0.036 * lift,
+      firstPerson ? 0.6 : 0.464,
     );
     end.copy(receiver.position);
     end.y += height - 0.012;
-    const scale = firstPerson ? 0.9 : 1;
     const angle = -1.99 * tilt;
-    model.scale.setScalar(scale);
+    model.scale.setScalar(1);
     rotation.setFromAxisAngle(axis, angle);
     // Position the lip just short of the flask centre. The stream leaves
     // with horizontal velocity and steepens under gravity.
     start.copy(end);
     start.x -= firstPerson ? 0.068 : 0.086;
     start.y += firstPerson ? 0.145 : 0.159;
-    control.set(0, lipHeight * scale, 0).applyQuaternion(rotation);
+    control.set(0, lipHeight, 0).applyQuaternion(rotation);
     start.sub(control);
     if (firstPerson) {
-      model.position.set(-0.26, -0.35, 0.535);
-      model.quaternion.identity();
+      model.position.set(-0.228, -0.28, 0.58);
     } else {
       root.worldToLocal(slot.getWorldPosition(model.position));
-      root
-        .getWorldQuaternion(model.quaternion)
-        .invert()
-        .multiply(slot.getWorldQuaternion(rotation));
-      rotation.setFromAxisAngle(axis, angle);
+      // Approach from the operator's side of the tray, even on a bench
+      // facing the opposite way. Keep the far row within arm's reach.
+      model.position.x = T.MathUtils.clamp(model.position.x, -0.28, -0.085);
+      model.position.z = T.MathUtils.clamp(model.position.z, 0.36, 0.59);
     }
     model.position.lerp(start, lift);
     model.position.y += Math.sin(lift * Math.PI) * 0.112;
-    model.quaternion.slerp(rotation, lift);
-    handR
-      .set(0.032, 0.113, -0.053)
-      .multiplyScalar(scale)
-      .applyQuaternion(model.quaternion)
-      .add(model.position);
-    handL.copy(receiver.position);
-    if (sample) {
-      const profile = sampleProfile(decant.item);
-      handL.x -= profile.grip[0] * vessel.scale.x;
-      handL.y += vessel.position.y + profile.grip[1] * vessel.scale.y;
-    } else {
-      handL.x += height * 0.23;
-      handL.y += height * 0.69;
-    }
+    model.quaternion.identity().slerp(rotation, lift);
     fluid.tint(decant.color);
     fluid.fill(0.003, 0.003 + 0.066 * fill);
     stream.mesh.visible = flow > 0;
     if (flow > 0) {
       paint.color.set(decant.color);
       paint.emissive.copy(paint.color);
-      start
-        .set(0, lipHeight * scale, 0)
-        .applyQuaternion(model.quaternion)
-        .add(model.position);
+      start.set(0, lipHeight, 0).applyQuaternion(model.quaternion).add(model.position);
       control.lerpVectors(start, end, 0.68);
       control.y = start.y - 0.012;
       stream.bend(start, control, end, flow * (firstPerson ? 0.005 : 0.006), 0.39);
@@ -223,7 +210,7 @@ export function extinguisherRig(m: LabModels, parent: T.Group, firstPerson = fal
   for (let i = 0; i < 5; i++) m.tube(tank, "#6d777c", 0, -0.306 - i * 0.012, 0, 0.103, 0.004);
   m.tube(tank, brass, 0, -0.065, 0, 0.034, 0.059);
   m.tube(tank, m.steel, 0, -0.088, 0, 0.041, 0.012);
-  m.box(tank, rubber, 0, -0.02, -0.05, 0.037, 0.026, 0.19, 0.009);
+  m.box(tank, rubber, 0, -0.02, -0.083, 0.037, 0.026, 0.256, 0.009);
   m.box(tank, brass, 0, -0.012, 0.019, 0.05, 0.079, 0.054, 0.006);
   const gauge = group(tank, -0.039, -0.055, -0.02);
   gauge.rotation.set(-1.02, 0, -0.64);
@@ -233,12 +220,14 @@ export function extinguisherRig(m: LabModels, parent: T.Group, firstPerson = fal
   m.box(gauge, "#bd171a", 0, 0.017, -0.008, 0.003, 0.002, 0.03).rotation.y = -0.52;
   m.bake(tank);
   const lever = group(tank, 0, 0.007, 0.035);
-  m.box(lever, red, 0, 0, -0.085, 0.039, 0.017, 0.196, 0.007);
+  m.box(lever, red, 0, 0, -0.118, 0.039, 0.017, 0.262, 0.007);
   m.tube(lever, m.steel, 0, 0, 0, 0.008, 0.048).rotation.z = Math.PI / 2;
   const horn = group(root);
   const barrel = group(horn);
   barrel.rotation.x = Math.PI / 2;
   m.tube(barrel, rubber, 0, 0, 0, 0.024, 0.146);
+  // Keep the hose bend behind the little finger when aiming at the floor.
+  m.tube(barrel, brass, 0, -0.093, 0, 0.015, 0.046);
   for (let i = 0; i < 8; i++) m.tube(barrel, "#313841", 0, -0.052 + i * 0.014, 0, 0.025, 0.005);
   m.tube(barrel, brass, 0, 0.085, 0, 0.019, 0.043);
   m.lathe(barrel, rubber, [
@@ -261,8 +250,10 @@ export function extinguisherRig(m: LabModels, parent: T.Group, firstPerson = fal
     end = new T.Vector3(),
     control = new T.Vector3(),
     axis = new T.Vector3(0, 0, 1);
-  const handL = new T.Vector3(),
-    handR = new T.Vector3();
+  const grips = sampleProfile("extinguisher");
+  const compressed = handPose(50, -14, -145, 0, 0, -0.52, 0.38, 0.834);
+  const handL = { frame: tank, pose: grips.left };
+  const handR = { frame: horn, pose: grips.right };
   function pose(t: number, spraying: boolean, target?: T.Vector3) {
     root.visible = true;
     const kick = spraying ? 0.018 + 0.009 * Math.sin(t * 53) : 0;
@@ -274,22 +265,21 @@ export function extinguisherRig(m: LabModels, parent: T.Group, firstPerson = fal
     tank.rotation.z = 0.086 + kick;
     lever.rotation.x = spraying ? 0.047 : 0.269;
     horn.position.set(
-      firstPerson ? -0.185 : -0.217,
+      firstPerson ? -0.185 : -0.152,
       (firstPerson ? -0.171 : 0.306) + kick,
-      (firstPerson ? 0.43 : 0.487) - kick,
+      (firstPerson ? 0.43 : 0.402) - kick,
     );
     if (target) root.worldToLocal(end.copy(target));
     else if (firstPerson) end.set(0, 0, 2.48);
     else end.set(-0.204, 0.054, 2);
     horn.quaternion.setFromUnitVectors(axis, end.sub(horn.position).normalize());
-    handL.set(0.024, 0, -0.081).applyQuaternion(tank.quaternion).add(tank.position);
-    handR.copy(horn.position);
-    handR.x -= 0.028;
+    if (target) horn.rotateZ(-0.62);
+    handL.pose = spraying ? compressed : grips.left;
     start.set(-0.031, -0.067, 0.021).add(tank.position);
-    end.set(0, 0, -0.07).applyQuaternion(horn.quaternion).add(horn.position);
+    end.set(0, 0, -0.113).applyQuaternion(horn.quaternion).add(horn.position);
     control.lerpVectors(start, end, 0.54);
-    control.y -= firstPerson ? 0.34 : 0.72;
-    control.z += 0.124;
+    control.y -= firstPerson ? 0.34 : 0.36;
+    control.z -= 0.16;
     hose.bend(start, control, end, 0.013);
   }
   return { root, pose, handL, handR, hornTip };

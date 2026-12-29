@@ -2,7 +2,16 @@ import * as T from "three";
 import { decantRig, extinguisherRig, type SourceBottle } from "./actionRigs.ts";
 import { getCharacter } from "../content/characters/index.ts";
 import type { PlayerState, SkillConfig } from "../engine/types.ts";
-import { group, LabModels, makeSample, sampleRack, sampleProfile } from "./labModels.ts";
+import {
+  group,
+  LabModels,
+  makeSample,
+  sampleRack,
+  sampleProfile,
+  setSampleFill,
+  type HandPose,
+  wristOffset,
+} from "./labModels.ts";
 import { counterHeight } from "./labRoom.ts";
 
 // Cross sections and patches are specified in millimetres. The last channel
@@ -388,6 +397,9 @@ function gloveDigit(
   m.surface(parent, glove, tube);
 }
 
+export const elbowToPalm = 0.343;
+export const elbowToWrist = elbowToPalm - wristOffset;
+
 export function forearm(m: LabModels, arm: T.Group, s: number, accent: T.Material, glove: string) {
   const coat = "#e9eeed";
   const elbow = group(arm);
@@ -410,7 +422,8 @@ export function forearm(m: LabModels, arm: T.Group, s: number, accent: T.Materia
     2.7,
   );
   loft(m, elbow, glove, [
-    [-304, 29, 39],
+    [-306, 0, 0],
+    [-299, 27, 33],
     [-282, 34, 42],
     [-258, 45, 48, 0, 0.66],
     [-229, 45, 46],
@@ -448,7 +461,7 @@ export function forearm(m: LabModels, arm: T.Group, s: number, accent: T.Materia
     ).rotation.y = a;
   }
   m.bake(elbow);
-  const palm = group(elbow, 0, -0.343, 0);
+  const palm = group(elbow, 0, -elbowToPalm, 0);
   loft(
     m,
     palm,
@@ -465,13 +478,14 @@ export function forearm(m: LabModels, arm: T.Group, s: number, accent: T.Materia
     ],
     0.83,
   );
-  gloveDigit(m, palm, glove, 13, [
-    [0, 27, 26],
-    [-s * 17, 11, 44],
-    [-s * 31, -9, 45],
-    [-s * 46, -26, 28],
-  ]);
   m.bake(palm);
+  const thumb = group(palm, 0, 0.027, 0.026);
+  gloveDigit(m, thumb, glove, 13, [
+    [0, 0, 0],
+    [-s * 17, -16, 18],
+    [-s * 31, -36, 19],
+    [-s * 46, -53, 2],
+  ]);
   const fingers = group(palm, 0, -0.019, 0);
   for (let i = 0; i < 4; i++) {
     const digit = group(fingers, 0, 0, (i - 1.5) * 0.021);
@@ -486,7 +500,22 @@ export function forearm(m: LabModels, arm: T.Group, s: number, accent: T.Materia
   }
   m.bake(fingers);
 
-  return { elbow, palm, fingers, s };
+  // Resolve the wrist first. Cancel the entire forearm transform at the
+  // glove so sleeve stretch and torso breathing cannot disturb contact.
+  function hold(frame: T.Group, pose: HandPose) {
+    elbow.updateWorldMatrix(true, false);
+    palm.matrixAutoUpdate = false;
+    palm.matrix.copy(elbow.matrixWorld).invert().multiply(frame.matrixWorld).multiply(pose.matrix);
+    palm.matrixWorldNeedsUpdate = true;
+    fingers.rotation.z = -s * pose.curl;
+    thumb.rotation.z = -s * pose.thumb;
+  }
+  function relax() {
+    palm.matrixAutoUpdate = true;
+    thumb.rotation.z = 0;
+    elbow.scale.y = 1;
+  }
+  return { elbow, palm, fingers, s, hold, relax };
 }
 
 // Keep the camera dip, arm lift and torso lean in phase throughout a vault.
@@ -901,9 +930,9 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     m.box(tab, accent, s * 0.005, 0.012, 0, 0.004, 0.036, 0.057, 0.002);
     m.box(tab, coat, s * 0.005, -0.018, 0, 0.004, 0.006, 0.042);
     m.bake(arm);
-    const { elbow, palm, fingers } = forearm(m, arm, s, accent, glove);
-    elbow.position.y = -0.331;
-    return { leg, knee, ankle, front, rear, ventVelocity: 0, arm, elbow, palm, fingers, s };
+    const sleeve = forearm(m, arm, s, accent, glove);
+    sleeve.elbow.position.y = -0.331;
+    return { leg, knee, ankle, front, rear, ventVelocity: 0, arm, ...sleeve };
   });
   const extinguisherRig3D = extinguisherRig(m, hip);
   const decanter = decantRig(m, hip);
@@ -929,14 +958,19 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     target: T.Vector3,
     amount: number,
     twist: number,
-    forearm = 0.343,
+    gripKind?: "stock" | "neck" | "carry",
   ) {
     const { arm, elbow, palm, s } = limb;
     direction.copy(body.worldToLocal(target)).sub(arm.position);
+    const forearm = gripKind ? Math.max(elbowToWrist, direction.length() - 0.33) : elbowToPalm;
+    if (gripKind) elbow.scale.y = forearm / elbowToWrist;
     const distance = T.MathUtils.clamp(direction.length(), 0.105, 0.33 + forearm);
     direction.normalize();
+    // Flare the elbow for wide objects and lift it clear of a flask's
+    // bulb. Let it drop under the inverted stock bottle during decanting.
+    const flare = gripKind && gripKind !== "stock" ? 2 : 0.47;
     pole
-      .set(s * 0.47, -1, -0.32)
+      .set(s * flare, gripKind === "neck" ? -0.22 : -1, -0.32)
       .addScaledVector(direction, -pole.dot(direction))
       .normalize();
     const along = (0.331 ** 2 - forearm ** 2 + distance ** 2) / (2 * distance);
@@ -1212,12 +1246,21 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     const extinguisher = item === "extinguisher";
     if (activeSample) activeSample.visible = false;
     activeSample = undefined;
-    load.position.set(0, 0.184 + 0.021 * stride + 0.055 * tuck + 0.065 * vault, 0.48);
-    load.rotation.set(0, 0, -stride * 0.05);
+    load.position.set(
+      profile.twoHanded ? 0 : -0.115,
+      0.184 + 0.021 * stride + 0.055 * tuck + 0.065 * vault,
+      0.48,
+    );
+    load.rotation.set(0, profile.carryYaw ?? 0, -stride * 0.05);
     extinguisherRig3D.root.visible = false;
     decanter.root.visible = false;
     if (root.visible && decant && p.decanting && action.bottle) {
-      decanter.pose(p.decanting, action.bottle);
+      const id = p.decanting.item;
+      if (!sampleProfile(id).flask) {
+        if (!samples.has(id)) samples.set(id, makeSample(m, load, id));
+        activeSample = samples.get(id);
+      }
+      decanter.pose(p.decanting, action.bottle, activeSample);
     } else if (extinguisher && carry && !placing) {
       extinguisherRig3D.pose(t, spray, spray ? aim : undefined);
     } else if (pour && aim) {
@@ -1225,33 +1268,35 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
       const angle = tilt * 1.82;
       // Raise the flask close to the body for high inlets. Clamping just
       // the hand IK would leave the neck outside the right arm's reach.
-      const height = Math.min(1.045, local.y + 0.111 - profile.mouth * Math.cos(angle));
-      const wristY = height + profile.grip[3] * Math.cos(angle) - 0.479 * Math.cos(lean);
+      const height = Math.min(0.865, local.y + 0.14 - profile.mouth * Math.cos(angle));
+      const wristY = height + profile.right.wrist.y * Math.cos(angle) - 0.479 * Math.cos(lean);
       const reachZ =
         0.479 * Math.sin(lean) +
-        Math.sqrt(Math.max(0, 0.667 ** 2 - 0.145 ** 2 - wristY ** 2)) -
-        profile.grip[3] * Math.sin(angle);
+        Math.sqrt(Math.max(0, 0.51 ** 2 - 0.145 ** 2 - wristY ** 2)) -
+        profile.right.wrist.y * Math.sin(angle);
       const forward = T.MathUtils.clamp(
         local.z - profile.mouth * Math.sin(angle) - 0.08,
         0.13,
-        Math.min(0.516, Math.max(0.13, reachZ)),
+        Math.min(0.455, Math.max(0.13, reachZ)),
       );
       load.position.lerp(
         unit.set(0, height, forward),
         T.MathUtils.smoothstep(u, 0, 0.29) * (1 - T.MathUtils.smoothstep(u, 0.84, 1)),
       );
       load.rotation.x = angle;
+      if (profile.flask) load.rotation.y = 0.94 * tilt;
     } else if (placing) {
       load.position.y += 0.128 * insertPulse;
       load.position.z += 0.223 * insertPulse;
       load.rotation.x = 0.22 * insertPulse;
     } else if (throwing) {
       load.position.set(
-        -0.25 * wind,
-        0.18 + 0.48 * wind + 0.31 * swing,
-        0.48 - 0.47 * wind + 0.23 * swing,
+        -(profile.twoHanded ? 0.045 : 0.13) * wind,
+        0.18 + 0.42 * wind + 0.26 * swing,
+        0.48 - 0.29 * wind + 0.09 * swing,
       );
-      load.rotation.x = -0.69 * wind + 0.46 * swing;
+      load.rotation.x = -0.29 * wind + 0.46 * swing;
+      if (profile.flask) load.rotation.y = 0.57 * wind;
     }
     glow.intensity = carry && !placing && !pour ? 0.37 * action.freshGlow : 0;
     if (glow.intensity) {
@@ -1263,6 +1308,10 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
     if (carry && !placing && !pour && !extinguisher) {
       if (!samples.has(item)) samples.set(item, makeSample(m, load, item));
       const sample = samples.get(item)!;
+      if (sample.parent !== load) {
+        load.add(sample);
+        setSampleFill(sample, 1, true);
+      }
       activeSample = sample;
       sample.visible = true;
       const liquid = sample.userData.solution as ReturnType<LabModels["fluid"]> | undefined;
@@ -1317,9 +1366,11 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
         0,
         0,
       );
+      limb.relax();
       palm.rotation.set(0, 0, 0);
-      palm.position.set(0, -0.343, 0);
-      limb.fingers.rotation.z = -s * (0.08 + 0.95 * carryBlend + 0.5 * adjust);
+      palm.position.set(0, -elbowToPalm, 0);
+      limb.fingers.rotation.z =
+        -s * (0.08 + (s < 0 || profile.twoHanded ? 0.95 : 0.19) * carryBlend + 0.5 * adjust);
       if (slipping) {
         const slide = slipBlend;
         const kick = Math.sin(u * 34 + s * 1.57);
@@ -1357,16 +1408,21 @@ export function researcher(m: LabModels, parent: T.Object3D, id: string, items?:
           root.localToWorld(grip.set(s * 0.353, 0.064, -0.212));
           reachHand(limb, grip, brace, s * 0.8);
         }
-      } else if (decant || (extinguisherRig3D.root.visible && carry)) {
-        const tool = decant ? decanter : extinguisherRig3D;
-        const target = tool.root.localToWorld(grip.copy(s < 0 ? tool.handR : tool.handL));
-        reachHand(limb, target, carryBlend, s * (decant ? 0.43 : 0.72));
-        limb.fingers.rotation.z = -s * (spray ? 1.21 : 0.96);
+      } else if (decanter.root.visible || extinguisherRig3D.root.visible) {
+        const tool = decanter.root.visible ? decanter : extinguisherRig3D;
+        const { frame, pose } = s < 0 ? tool.handR : tool.handL;
+        const kind = s < 0 && tool === decanter ? "stock" : "carry";
+        reachHand(limb, frame.localToWorld(grip.copy(pose.wrist)), 1, 0, kind);
+        limb.hold(frame, pose);
       } else if (carry || throwing || (carryBlend > 0.01 && action.kind === "idle")) {
-        const [lx, ly, rx, ry] = profile.grip;
-        grip.set(s < 0 ? lx : rx, s < 0 ? ly : ry, 0);
-        if (ly !== ry) limb.fingers.rotation.z = -s * (s < 0 ? 0.06 : 0.62);
-        reachHand(limb, load.localToWorld(grip), Math.max(carryBlend, swing), tilt * 0.38);
+        if (s < 0 || profile.twoHanded) {
+          const pose = s < 0 ? profile.right : profile.left;
+          const target = load.localToWorld(grip.copy(pose.wrist));
+          if (carry) {
+            reachHand(limb, target, 1, 0, profile.flask ? "neck" : "carry");
+            limb.hold(load, pose);
+          } else reachHand(limb, target, Math.max(carryBlend, swing), 0);
+        }
       } else if (action.kind === "adjust") {
         const hand = point.copy(action.target);
         if (s > 0) {

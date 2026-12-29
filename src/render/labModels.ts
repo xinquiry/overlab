@@ -559,62 +559,165 @@ export function getSamplesForDiscipline(disciplineId: string): string[] {
 export const organicSamples = getSamplesForDiscipline("organic");
 export const allSampleIds = [...new Set(Object.keys(DISCIPLINES).flatMap(getSamplesForDiscipline))];
 
-// Left support and right grip positions (x, y), plus the pour origin, in metres.
+// The wrist joint is 50 mm back from the centre of the glove.
+export const wristOffset = 0.05;
+
+// All sockets use the carried mesh's own coordinates. The glove extends
+// towards local -Y, curls about Z and has its thumb on the +Z edge.
+export function handPose(
+  x: number,
+  y: number,
+  z: number,
+  pitch: number,
+  yaw: number,
+  roll: number,
+  curl: number,
+  thumb: number,
+) {
+  const matrix = new T.Matrix4().makeRotationFromEuler(new T.Euler(pitch, yaw, roll, "YXZ"));
+  matrix.setPosition(x / 1000, y / 1000, z / 1000);
+  const wrist = new T.Vector3(0, wristOffset, 0).applyMatrix4(matrix);
+  return { matrix, wrist, curl, thumb };
+}
+export type HandPose = ReturnType<typeof handPose>;
+
 interface SampleProfile {
-  grip: [number, number, number, number];
+  style:
+    | "flask"
+    | "vial"
+    | "bottle"
+    | "plate"
+    | "tube"
+    | "crucible"
+    | "block"
+    | "scoop"
+    | "extinguisher";
+  twoHanded: boolean;
+  carryYaw?: number;
+  right: HandPose;
+  left: HandPose;
   mouth: number;
   flask?: boolean;
   glow?: number;
   dispatch?: string;
 }
-// The procedural samples and hand sockets were authored around a 455 mm vial.
-// Scale those together, leaving the outer pose group free for transfers.
+
+// Procedural samples were authored around a 455 mm vial. Glove dimensions
+// and socket measurements below are in final millimetres, in both views.
 export const sampleScale = 0.28 / 0.455;
-function resized(profile: SampleProfile): SampleProfile {
-  const [lx, ly, rx, ry] = profile.grip;
-  return {
-    ...profile,
-    grip: [lx * sampleScale, ly * sampleScale, rx * sampleScale, ry * sampleScale],
-    mouth: profile.mouth * sampleScale,
-  };
+function profile(
+  style: SampleProfile["style"],
+  mouth: number,
+  twoHanded: boolean,
+  pose: (s: number) => HandPose,
+): SampleProfile {
+  return { style, mouth: mouth * sampleScale, twoHanded, right: pose(-1), left: pose(1) };
 }
-const flask: SampleProfile = { grip: [-0.168, 0.102, 0.067, 0.366], mouth: 0.455, flask: true };
-const plate: SampleProfile = { grip: [-0.221, 0.04, 0.221, 0.04], mouth: 0.08 };
-const vial: SampleProfile = { grip: [-0.116, 0.088, 0.085, 0.352], mouth: 0.455 };
-const authored: Record<string, SampleProfile> = {
+
+// Allow for palm thickness on the near side. Angle the wrist and opposing
+// thumb around the barrel, keeping the knuckles clear of the cap and base.
+export function barrelGrip(
+  s: number,
+  radius: number,
+  height: number,
+  curl: number,
+  thumb: number,
+  yaw = 0,
+) {
+  const x = s * (radius + 26.5);
+  return handPose(
+    x * Math.cos(yaw) - 8 * Math.sin(yaw),
+    height,
+    -x * Math.sin(yaw) - 8 * Math.cos(yaw),
+    -Math.PI / 2,
+    yaw,
+    0,
+    curl,
+    thumb,
+  );
+}
+function upright(
+  style: SampleProfile["style"],
+  radius: number,
+  height: number,
+  curl: number,
+  thumb: number,
+  twoHanded = false,
+  mouth = 0.455,
+) {
+  return profile(style, mouth, twoHanded, (s) => barrelGrip(s, radius, height, curl, thumb));
+}
+// Cradle the underside with the four fingers. Roll the heel of the hand
+// away from the side wall to leave room for the flared cuff.
+function edge(
+  style: "plate" | "block",
+  mouth: number,
+  x: number,
+  y: number,
+  curl: number,
+  thumb: number,
+) {
+  return profile(style, mouth, true, (s) => handPose(s * x, y, 0, 0, 0, -s * 0.26, curl, thumb));
+}
+const flask = { ...upright("flask", 26, 227, 0.67, 0.925), flask: true };
+const vial = upright("vial", 60.4, 110, 0.28, 1.36);
+const plate = edge("plate", 0.08, 156.6, 15, 0.69, 1.001);
+const profiles: Record<string, SampleProfile> = {
   "": flask,
-  extinguisher: vial,
-  fire_sand: { grip: [-0.165, 0.055, 0.267, 0.079], mouth: 0.115 },
-  solvent_org: { grip: [-0.14, 0.095, 0.073, 0.363], mouth: 0.455 },
+  crude: flask,
+  amber: flask,
+  catalyst: flask,
+  extract: flask,
+  ester: flask,
+  dispatchCrystal: flask,
   photoglow: { ...flask, glow: 0.54 },
-  crystal: { grip: [-0.197, 0.041, 0.197, 0.041], mouth: 0.06, dispatch: "dispatchCrystal" },
-  precursor: { grip: [-0.161, 0.092, 0.161, 0.092], mouth: 0.28 },
-  ln2: { grip: [-0.148, 0.112, 0.1, 0.366], mouth: 0.455 },
-  ceramic: { grip: [-0.18, 0.04, 0.18, 0.04], mouth: 0.16, glow: 0.37 },
-  doped_ingot: { grip: [-0.18, 0.064, 0.18, 0.064], mouth: 0.145 },
-  superconductor: { grip: [-0.181, 0.039, 0.181, 0.039], mouth: 0.23, glow: 0.34 },
-  quantum_crystal: { grip: [-0.134, 0.123, 0.128, 0.213], mouth: 0.39, glow: 0.52 },
-  cell_stock: { grip: [-0.161, 0.1, 0.081, 0.349], mouth: 0.455 },
-  primer: { grip: [-0.075, 0.14, 0.081, 0.344], mouth: 0.455 },
-  pellet: { grip: [-0.089, 0.132, 0.086, 0.344], mouth: 0.455 },
-  buffer: { grip: [-0.142, 0.091, 0.094, 0.371], mouth: 0.455 },
+  solvent_org: upright("bottle", 83.2, 109, 0.177, 1.53, true),
+  crystal: { ...edge("plate", 0.06, 144.8, 13, 0.742, 0.854), dispatch: "dispatchCrystal" },
+  precursor: upright("crucible", 94, 92, 0.135, 1.59, true, 0.28),
+  dopant: vial,
+  ln2: upright("bottle", 78.2, 111, 0.193, 1.49, true),
+  ceramic: { ...edge("block", 0.16, 134, 7, 0.826, 1.685), glow: 0.37 },
+  doped_ingot: {
+    ...profile("block", 0.145, true, (s) =>
+      handPose(s * 78, 12, s * 78, 0, -Math.PI / 4, -s * 0.26, 0.7, 1.64),
+    ),
+    carryYaw: Math.PI / 4,
+  },
+  superconductor: { ...edge("block", 0.23, 133, 19, 0.647, 0.915), glow: 0.34 },
+  quantum_crystal: { ...upright("block", 76, 111, 0.2, 1.48, true, 0.39), glow: 0.52 },
+  cell_stock: upright("bottle", 87, 64, 0.27, 1.36, true),
+  buffer: profile("bottle", 0.455, true, (s) =>
+    handPose(s * 106, 12, 0, 0, 0, -s * 0.42, 0.57, 1.76),
+  ),
+  primer: upright("tube", 39.5, 151, 0.455, 1.138),
+  pellet: upright("tube", 48.7, 151, 0.365, 1.25),
   aliquot: plate,
   amplicon: { ...plate, glow: 0.58 },
-  fluor_assay: { ...plate, glow: 0.48 },
-  solvent_d: { grip: [-0.151, 0.115, 0.076, 0.36], mouth: 0.455 },
-  ir_profile: { grip: [-0.201, 0.027, 0.201, 0.027], mouth: 0.057, glow: 0.45 },
-  nmr_spectrum: { grip: [-0.057, 0.131, 0.056, 0.384], mouth: 0.56 },
+  fluor_assay: { ...edge("plate", 0.08, 156.6, 10, 0.783, 0.829), glow: 0.48 },
+  raw_sample: vial,
+  solvent_d: upright("bottle", 89.5, 65, 0.15, 1.56, true),
+  standard: upright("vial", 46.9, 111, 0.38, 1.23),
+  fraction: vial,
+  ir_profile: { ...edge("plate", 0.057, 145, 10, 0.783, 0.815), glow: 0.45 },
+  nmr_spectrum: upright("tube", 22.8, 167, 0.74, 0.86, false, 0.56),
+  gc_report: upright("vial", 72.8, 78, 0.215, 1.46),
+  fire_sand: {
+    ...profile("scoop", 0.115, false, (s) =>
+      handPose(173, 7.4, s * 14.39, 0, -Math.PI / 2, -s * 1.42, 0.925, 0.73),
+    ),
+    carryYaw: 1.79,
+  },
+  // The articulated tool uses separate local frames for barrel and lever.
+  extinguisher: {
+    style: "extinguisher",
+    mouth: 0.455,
+    twoHanded: true,
+    right: handPose(-8, -51.5, 4, 0, 0, Math.PI / 2, 0.69, 0.91),
+    left: handPose(50, -6, -145, 0, 0, -0.52, 0.23, 1.22),
+  },
 };
-const profiles: Record<string, SampleProfile> = Object.fromEntries(
-  Object.entries(authored).map(([id, profile]) => [
-    id,
-    id === "extinguisher" ? profile : resized(profile),
-  ]),
-);
-const carriedFlask = resized(flask);
-const carriedVial = resized(vial);
 export function sampleProfile(id: string): SampleProfile {
-  return profiles[id] ?? (organicSamples.includes(id) ? carriedFlask : carriedVial);
+  return profiles[id] ?? (organicSamples.includes(id) ? flask : vial);
 }
 
 export function sampleRack(m: LabModels, parent: T.Object3D, items = organicSamples) {
@@ -628,7 +731,7 @@ export function sampleRack(m: LabModels, parent: T.Object3D, items = organicSamp
   return rack;
 }
 
-// Only the viewmodel changes fill levels and removes the cap. These handles
+// Both decant rigs change fill levels and remove the cap. These handles
 // point at room-local transforms, never at the shared GLB or material cache.
 export function setSampleFill(sample: T.Group, amount: number, capped: boolean) {
   const { cap, contents } = sample.userData as {
