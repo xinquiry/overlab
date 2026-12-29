@@ -32,21 +32,27 @@ export function formatTime(seconds: number): string {
   return `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
 }
 
-export function formatRmb(amount: number): string {
-  const n = Math.max(0, Math.round(amount));
-  return `¥${n.toLocaleString("zh-CN")}`;
+export function formatAlertSeverity(points: number): string {
+  const n = Math.max(0, Math.round(points));
+  return `+${n} 警戒`;
 }
 
-export function formatRmbCompact(amount: number): string {
-  const n = Math.max(0, Math.round(amount));
-  if (n >= 100_000_000) {
-    return `¥${(n / 100_000_000).toFixed(2).replace(/\.?0+$/, "")}亿`;
+export function alertBadgeLabel(level: number): string {
+  const clamped = Math.max(0, Math.min(5, Math.floor(level)));
+  switch (clamped) {
+    case 0:
+      return "安全状态";
+    case 1:
+      return "1★ 轻度注意";
+    case 2:
+      return "2★ 安全警告";
+    case 3:
+      return "3★ 高危警报";
+    case 4:
+      return "4★ 紧急戒备";
+    default:
+      return "5★ 全舱封锁";
   }
-  if (n >= 10_000) {
-    const wan = n / 10_000;
-    return `¥${wan >= 100 ? Math.round(wan) : wan.toFixed(1).replace(/\.0$/, "")}万`;
-  }
-  return `¥${n.toLocaleString("zh-CN")}`;
 }
 
 export function escapeHtml(text: string): string {

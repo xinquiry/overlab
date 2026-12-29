@@ -262,12 +262,10 @@ export class OverlabApp {
           stars,
           bestStreak,
           accidents,
-          damageCost,
           alertLevel,
           researchCompleted,
         }) => {
           this.save = recordLevelResult(this.save, id, score, stars, bestStreak, accidents, {
-            damageCost,
             alertLevel,
             researchCompleted,
           });

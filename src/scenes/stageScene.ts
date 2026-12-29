@@ -22,6 +22,7 @@ import {
   releaseHoldSkill,
   restockSourceStation,
   rinseAtSink,
+  SAND_ITEM_ID,
   startWorld,
   stepWorld,
   switchActivePlayer,
@@ -51,7 +52,6 @@ import {
   exportSaveCode,
   importSaveCode,
   recordLevelResult,
-  totalMaxDamage,
   type SaveDataV1,
 } from "../storage/save.ts";
 import { renderEndReportHtml } from "../ui/endReport.ts";
@@ -63,8 +63,7 @@ import {
   escapeHtml,
   eyeIcon,
   eyeOffIcon,
-  formatRmb,
-  formatRmbCompact,
+  formatAlertSeverity,
   formatTime,
   itemImg,
   svgIcon,
@@ -107,7 +106,6 @@ export interface StageSceneHooks {
     stars: number;
     bestStreak: number;
     accidents: string[];
-    damageCost: number;
     alertLevel: number;
     researchCompleted: boolean;
   }) => void;
@@ -151,8 +149,9 @@ export class StageScene {
   private pendingScreenshot = false;
   private photoPillTimer: number | null = null;
   private photoToastTimer: number | null = null;
-  private displayedDamage = 0;
   private lastAlertLevel = -1;
+  private lastIncidentCount = -1;
+  private lastRoomId = "__init__";
   private lastIntegrity = -1;
   private lastHpInt = -1;
   private lastHpStatus = "";
@@ -189,8 +188,10 @@ export class StageScene {
   private readonly inspectBannerEl: HTMLElement | null;
   private readonly inspectExitBtn: HTMLButtonElement | null;
   private readonly checklistEl: HTMLElement;
-  private readonly damageBoxEl: HTMLElement;
-  private readonly damageValueEl: HTMLElement;
+  private readonly roomPillEl: HTMLElement | null;
+  private readonly alertBoxEl: HTMLElement;
+  private readonly alertLabelEl: HTMLElement;
+  private readonly alertIncidentsEl: HTMLElement;
   private readonly alertStarsEl: HTMLElement;
   private readonly integrityBoxEl: HTMLElement;
   private readonly integrityLabelEl: HTMLElement;
@@ -289,8 +290,10 @@ export class StageScene {
       },
     });
     this.checklistEl = root.querySelector("#checklist")!;
-    this.damageBoxEl = root.querySelector("#damage-box")!;
-    this.damageValueEl = root.querySelector("#damage-value")!;
+    this.roomPillEl = root.querySelector("#room-pill");
+    this.alertBoxEl = root.querySelector("#alert-box")!;
+    this.alertLabelEl = root.querySelector("#alert-label")!;
+    this.alertIncidentsEl = root.querySelector("#alert-incidents")!;
     this.alertStarsEl = root.querySelector("#alert-stars")!;
     this.integrityBoxEl = root.querySelector("#integrity-box")!;
     this.integrityLabelEl = root.querySelector("#integrity-label")!;
@@ -738,7 +741,8 @@ export class StageScene {
       {
         activePlayer,
         stations: this.world.stations,
-        isHoldingExtinguisher: activePlayer.hand === EXTINGUISHER_ITEM_ID,
+        isHoldingExtinguisher:
+          activePlayer.hand === EXTINGUISHER_ITEM_ID || activePlayer.hand === SAND_ITEM_ID,
         needsRinse,
         isManualOpen: this.manualCard.isOpen(),
       },
@@ -1248,11 +1252,13 @@ export class StageScene {
 
     const renderBayCards = () => {
       const doneBays = this.completedBayCount();
-      const totalDmg = totalMaxDamage(this.save);
+      const allHazardsCount = Object.values(DISCIPLINES).reduce(
+        (sum, d) => sum + d.hazards.length,
+        0,
+      );
+      const discoveredCount = this.save.discoveredAccidents.length;
       if (archiveBtn) {
-        archiveBtn.innerHTML = `${svgIcon("book")}${doneBays}/${LEVELS.length} 结题${
-          totalDmg > 0 ? ` · ${formatRmbCompact(totalDmg)}` : ""
-        }`;
+        archiveBtn.innerHTML = `${svgIcon("book")}${doneBays}/${LEVELS.length} 结题 · ${discoveredCount}/${allHazardsCount} 事故`;
       }
 
       const progress = this.save.levels[this.level.id];
@@ -1263,29 +1269,28 @@ export class StageScene {
       if (bestEl) {
         const parts: string[] = [];
         if (progress?.researchCompleted) parts.push("✓ 已结题");
-        if ((progress?.maxDamageCost ?? 0) > 0) {
-          parts.push(`最高定损 ${formatRmbCompact(progress!.maxDamageCost!)}`);
+        if ((progress?.maxAlertLevel ?? 0) > 0) {
+          parts.push(`最高警戒 ${progress!.maxAlertLevel}★`);
         }
-        bestEl.textContent = parts.length > 0 ? parts.join(" · ") : "5项实验 / 自由破坏";
+        bestEl.textContent = parts.length > 0 ? parts.join(" · ") : "5项实验 / 自由沙盒";
       }
 
       descEl.textContent =
         this.level.showcaseDescription ??
         this.level.subtitle ??
-        "老实做完 5 项精密实验，或彻底放飞把这里掀翻。";
+        "老实做完 5 项精密实验，或彻底放飞探索实验室的科学边界。";
 
       baysNav.innerHTML = LEVELS.map((lvl) => {
         const active = lvl.id === this.level.id;
         const p = this.save.levels[lvl.id];
         const done = Boolean(p?.researchCompleted);
-        const maxDmg = p?.maxDamageCost ?? 0;
+        const maxAlert = p?.maxAlertLevel ?? 0;
 
         const badges: string[] = [];
         if (done) badges.push('<span class="sf-badge sf-badge-done">✓ 已结题</span>');
-        if (maxDmg > 0) {
-          badges.push(
-            `<span class="sf-badge sf-badge-dmg">最高定损 ${formatRmbCompact(maxDmg)}</span>`,
-          );
+        if (maxAlert > 0) {
+          const alertCls = maxAlert >= 3 ? "sf-badge-alert-high" : "sf-badge-alert";
+          badges.push(`<span class="sf-badge ${alertCls}">最高警戒 ${maxAlert}★</span>`);
         }
         if (badges.length === 0) {
           badges.push('<span class="sf-badge sf-badge-idle">自由沙盒</span>');
@@ -1773,7 +1778,7 @@ export class StageScene {
       window.clearTimeout(this.hpFlashTimer);
       this.hpFlashTimer = null;
     }
-    this.damageBoxEl.classList.remove("damage-flash", "alert-high", "alert-mid");
+    this.alertBoxEl.classList.remove("alert-flash", "alert-lockdown", "alert-high", "alert-mid");
     if (this.slipFlashEl) this.slipFlashEl.className = "";
     if (this.damageFlashEl) this.damageFlashEl.className = "";
     this.fpMouseHoldPlayerId = null;
@@ -1834,8 +1839,14 @@ export class StageScene {
       controlMode: this.save.controlMode,
       characters: this.save.characters,
     });
-    this.displayedDamage = 0;
     this.lastAlertLevel = -1;
+    this.lastIncidentCount = -1;
+    this.lastRoomId = "__init__";
+    if (this.roomPillEl) {
+      this.roomPillEl.hidden = true;
+      this.roomPillEl.className = "";
+      this.roomPillEl.textContent = "";
+    }
     this.lastIntegrity = -1;
     this.lastHpInt = -1;
     this.lastHpStatus = "__reset__";
@@ -2116,16 +2127,39 @@ export class StageScene {
     this.syncHud(dt);
   }
 
-  private pushIncidentToast(cost: number, label: string, kind: IncidentKind): void {
+  private pushIncidentToast(severity: number, label: string, kind: IncidentKind): void {
     while (this.toasts.length >= 3) {
       const oldest = this.toasts.shift()!;
       window.clearTimeout(oldest.timer);
       oldest.el.remove();
     }
 
+    const icon =
+      kind === "magnetic"
+        ? "🧲"
+        : kind === "contamination"
+          ? "☣"
+          : kind === "fire"
+            ? "🔥"
+            : kind === "overload"
+              ? "⚡"
+              : kind === "shatter"
+                ? "💥"
+                : kind === "spray"
+                  ? "❄"
+                  : "⚠️";
+    const badgeText =
+      kind === "magnetic"
+        ? severity > 0
+          ? `${icon} 强磁警报 ${formatAlertSeverity(severity)}`
+          : `${icon} 强磁警报`
+        : severity > 0
+          ? `${icon} ${formatAlertSeverity(severity)}`
+          : `${icon} 安全警告`;
+
     const el = document.createElement("div");
     el.className = `incident-toast kind-${kind}`;
-    el.innerHTML = `<span class="toast-cost">+${formatRmb(cost)}</span><span class="toast-sep">·</span><span class="toast-label">${escapeHtml(label)}</span>`;
+    el.innerHTML = `<span class="toast-alert">${badgeText}</span><span class="toast-sep">·</span><span class="toast-label">${escapeHtml(label)}</span>`;
     this.incidentFeedEl.append(el);
 
     const timer = window.setTimeout(() => {
@@ -2135,6 +2169,29 @@ export class StageScene {
         this.toasts = this.toasts.filter((t) => t.el !== el);
       }, 240);
     }, 3000);
+
+    this.toasts.push({ el, timer });
+  }
+
+  private pushAnalysisToast(summary: string): void {
+    while (this.toasts.length >= 3) {
+      const oldest = this.toasts.shift()!;
+      window.clearTimeout(oldest.timer);
+      oldest.el.remove();
+    }
+
+    const el = document.createElement("div");
+    el.className = "incident-toast kind-analysis";
+    el.innerHTML = `<span class="toast-badge">✓ 数据签收</span><span class="toast-sep">·</span><span class="toast-label">${escapeHtml(summary)}</span>`;
+    this.incidentFeedEl.append(el);
+
+    const timer = window.setTimeout(() => {
+      el.classList.add("leaving");
+      window.setTimeout(() => {
+        el.remove();
+        this.toasts = this.toasts.filter((t) => t.el !== el);
+      }, 240);
+    }, 3800);
 
     this.toasts.push({ el, timer });
   }
@@ -2195,8 +2252,8 @@ export class StageScene {
     });
   }
 
-  private triggerDamageFlash(): void {
-    this.damageBoxEl.classList.remove("damage-flash");
+  private triggerAlertFlash(): void {
+    this.alertBoxEl.classList.remove("alert-flash");
     if (this.damageFlashRafId !== null) {
       cancelAnimationFrame(this.damageFlashRafId);
       this.damageFlashRafId = null;
@@ -2207,9 +2264,9 @@ export class StageScene {
     }
     this.damageFlashRafId = requestAnimationFrame(() => {
       this.damageFlashRafId = null;
-      this.damageBoxEl.classList.add("damage-flash");
+      this.alertBoxEl.classList.add("alert-flash");
       this.damageFlashTimer = window.setTimeout(() => {
-        this.damageBoxEl.classList.remove("damage-flash");
+        this.alertBoxEl.classList.remove("alert-flash");
         this.damageFlashTimer = null;
       }, 450);
     });
@@ -2217,14 +2274,15 @@ export class StageScene {
 
   private showMilestoneBanner(kind: "research" | "lockdown"): void {
     const isResearch = kind === "research";
+    const integrityName = this.level.disciplineId === "bio" ? "洁净度" : "完好度";
     this.milestoneBannerEl.hidden = false;
     this.milestoneBannerEl.className = isResearch ? "milestone-research" : "milestone-lockdown";
     const title = isResearch
       ? `✓ 全部 ${this.world.experiments.length} 项精密实验已完成！`
       : `⚠ 五星警戒 · 全舱安全封锁已触发！`;
     const sub = isResearch
-      ? `用时 ${formatTime(this.world.elapsed)} · 当前定损 ${formatRmb(this.world.damageCost)} · 可查看结题报告或继续自由破坏`
-      : `当前定损已达 ${formatRmb(this.world.damageCost)} · 随时可生成保险定损单或继续砸场`;
+      ? `用时 ${formatTime(this.world.elapsed)} · 当前警戒 ${this.world.alertLevel}★ · ${integrityName} ${Math.round(this.world.integrity)}% · 可查看报告单或继续自由探索`
+      : `警戒积分 ${this.world.alertPoints} · 异常事件 ${this.world.incidents.length} 起 · 随时可生成安全警戒档案或继续探索`;
 
     this.milestoneBannerEl.innerHTML =
       `<div class="mb-copy"><strong>${title}</strong><small>${sub}</small></div>` +
@@ -2282,8 +2340,10 @@ export class StageScene {
       } else if (ev.type === "starEarned") {
         this.sound.play("bell");
       } else if (ev.type === "damageAdded") {
-        this.triggerDamageFlash();
-        this.pushIncidentToast(ev.cost, ev.label, ev.kind);
+        this.triggerAlertFlash();
+        this.pushIncidentToast(ev.severity ?? 0, ev.label, ev.kind);
+      } else if (ev.type === "analysisSignedOff") {
+        this.pushAnalysisToast(ev.summary);
       } else if (ev.type === "playerSlipped") {
         this.triggerSlipFlash(ev.reason);
         this.pushSlipToast(ev.reason, ev.droppedItem);
@@ -2307,7 +2367,6 @@ export class StageScene {
           this.world.bestStreak,
           this.world.discoveredAccidents,
           {
-            damageCost: ev.damageCost,
             alertLevel: ev.alertLevel,
             researchCompleted: this.world.researchCompleted,
           },
@@ -2318,7 +2377,6 @@ export class StageScene {
           stars: ev.stars,
           bestStreak: this.world.bestStreak,
           accidents: [...this.world.discoveredAccidents],
-          damageCost: ev.damageCost,
           alertLevel: ev.alertLevel,
           researchCompleted: this.world.researchCompleted,
         });
@@ -2471,9 +2529,32 @@ export class StageScene {
     }
   }
 
+  private isAnalysisReady(st: StationState): boolean {
+    if (!st.ready) return false;
+    const rec =
+      (st.activeRecipeId ? this.discipline.recipes[st.activeRecipeId] : undefined) ??
+      this.discipline.recipes[st.out];
+    return rec?.mode === "analysis";
+  }
+
   private getContextualHint(st: StationState, hand: string): string {
+    const spec = this.level.stations.find((s) => s.id === st.id);
     if (st.onFire) {
-      return hand === EXTINGUISHER_ITEM_ID ? "[左键/Q] 喷射灭火" : "需 CO₂ 灭火器";
+      if (st.fireKind === "metal") {
+        return hand === SAND_ITEM_ID ? "[左键/Q/E] 撒沙灭火" : "金属火！需消防黄沙";
+      }
+      if (hand === EXTINGUISHER_ITEM_ID) return "[左键/Q] 喷射灭火";
+      if (hand === SAND_ITEM_ID) return "[左键/Q/E] 撒沙灭火";
+      return "需 CO₂ 灭火器或消防砂";
+    }
+    if (st.kind === "safety_control") {
+      const safetyName = spec?.safetyLabel ?? spec?.label ?? "安全装置";
+      return st.safetyEnabled ? `按 E 关闭${safetyName}` : `按 E 开启${safetyName}`;
+    }
+    if (st.kind === "sand_bucket") {
+      if (hand === SAND_ITEM_ID) return "按 E 归位消防砂 · [左键/Q] 撒沙";
+      if (st.stock <= 0) return "消防沙桶已空";
+      return !hand ? "按 E 取用消防砂" : "需空手取用";
     }
     if (st.kind === "breaker") {
       if (this.world.powerOverload) return "[E] 复位超频";
@@ -2481,7 +2562,6 @@ export class StageScene {
     }
     if (st.kind === "source") {
       if (st.stock <= 0) return "[R] 补领试剂";
-      const spec = this.level.stations.find((s) => s.id === st.id);
       if (hand && spec?.providesItem === hand) {
         return st.stock < st.maxStock ? "[E] 放回退库" : "货架已满";
       }
@@ -2504,6 +2584,12 @@ export class StageScene {
       return hand ? "[E] 暂存" : "暂存台";
     }
     if (st.kind === "processor") {
+      if (st.needsBalance) {
+        return !hand ? "按 E 放入配平管并启动" : "需空手放入配平管";
+      }
+      if (st.ready) {
+        return this.isAnalysisReady(st) ? "按 E 签收实验数据报告" : "[E] 取走样品";
+      }
       if (st.input.length > 0) {
         const first = st.input[0] ?? "";
         const rec = Object.values(this.discipline.recipes).find(
@@ -2534,9 +2620,14 @@ export class StageScene {
       this.world.players.find((p) => p.id === this.world.activePlayerId) ?? this.world.players[0];
     const hand = activePlayer?.hand ?? "";
     const holdingExt = hand === EXTINGUISHER_ITEM_ID;
+    const holdingSand = hand === SAND_ITEM_ID;
     const nearExtCabinet = Boolean(
       activePlayer?.nearestStation &&
       this.world.stations[activePlayer.nearestStation]?.kind === "extinguisher",
+    );
+    const nearSandBucket = Boolean(
+      activePlayer?.nearestStation &&
+      this.world.stations[activePlayer.nearestStation]?.kind === "sand_bucket",
     );
     const centerPick = this.lastAimPick ?? this.renderer.pickCenterScreen();
     const targetActive = Boolean(
@@ -2572,7 +2663,10 @@ export class StageScene {
           ? this.level.stations.find((s) => s.id === centerPick.stationId)
           : undefined;
       if (aimedStation?.onFire && aimedSpec) {
-        caption = `${aimedSpec.label} 着火中 · [左键/Q] 喷射灭火`;
+        caption =
+          aimedStation.fireKind === "metal"
+            ? `${aimedSpec.label} 金属火 · CO₂ 无效！请换取消防黄沙`
+            : `${aimedSpec.label} 着火中 · [左键/Q] 喷射灭火`;
         toneClass = "caption-warn";
       } else if (aimedStation?.kind === "extinguisher" || nearExtCabinet) {
         caption = "CO₂ 灭火器柜 · [E] 放回归位 · [左键/Q] 喷射";
@@ -2581,13 +2675,43 @@ export class StageScene {
         caption = "[左键/Q] 喷射灭火/干冰 · [G] 放下 · [F] 抛掷";
         toneClass = this.lastPlacementPreview?.valid ? "caption-ok" : "";
       }
+    } else if (holdingSand) {
+      const aimedStation =
+        centerPick?.kind === "station" ? this.world.stations[centerPick.stationId] : undefined;
+      const aimedSpec =
+        centerPick?.kind === "station"
+          ? this.level.stations.find((s) => s.id === centerPick.stationId)
+          : undefined;
+      if (aimedStation?.onFire && aimedSpec) {
+        caption = `${aimedSpec.label} 着火中 · [左键/Q/E] 撒沙覆盖灭火`;
+        toneClass = "caption-warn";
+      } else if (aimedStation?.kind === "sand_bucket" || nearSandBucket) {
+        caption = "消防沙桶 · 按 E 归位消防砂 · [左键/Q] 撒沙";
+        toneClass = "caption-ok";
+      } else {
+        caption = "消防黄沙 · [左键/Q] 覆盖灭火 · [G] 放下 · [F] 抛掷";
+        toneClass = this.lastPlacementPreview?.valid ? "caption-ok" : "";
+      }
     } else if (centerPick?.kind === "station") {
       const spec = this.level.stations.find((s) => s.id === centerPick.stationId);
       const st = this.world.stations[centerPick.stationId];
       if (spec && st) {
         if (st.onFire) {
-          caption = `${spec.label} 着火中 · 需 CO₂ 灭火器`;
+          caption =
+            st.fireKind === "metal"
+              ? `${spec.label} 金属火 · 需消防黄沙覆盖灭火`
+              : `${spec.label} 着火中 · 需 CO₂ 灭火器或消防黄沙`;
           toneClass = "caption-warn";
+        } else if (st.kind === "safety_control") {
+          const safetyName = spec.safetyLabel ?? spec.label;
+          caption = `${safetyName} (${st.safetyEnabled ? "已开启" : "未开启"}) · 按 E ${st.safetyEnabled ? "关闭" : "开启"} · [I] 速查卡`;
+          toneClass = st.safetyEnabled ? "caption-ok" : "caption-warn";
+        } else if (st.kind === "sand_bucket") {
+          const sandStatus =
+            st.stock > 0 ? `余 ${st.stock}/${st.maxStock}` : `已空 0/${st.maxStock}`;
+          const sandAction = st.stock > 0 ? "按 E 取用消防砂" : "沙桶已空";
+          caption = `${spec.label} (${sandStatus}) · ${sandAction} · [I] 速查卡`;
+          if (st.stock <= 0) toneClass = "caption-warn";
         } else if (st.kind === "source") {
           const stockLabel = st.stock <= 0 ? "已用完" : `余 ${st.stock}/${st.maxStock}`;
           const actionLabel =
@@ -2604,8 +2728,13 @@ export class StageScene {
           const extAction = st.stock > 0 ? "[左键/E] 取用" : "需找回场内灭火器";
           caption = `${spec.label} (${extStatus}) · ${extAction} · [I] 速查卡`;
           if (st.stock <= 0) toneClass = "caption-warn";
+        } else if (st.kind === "processor" && st.needsBalance) {
+          caption = `${spec.label} 待配平 · 按 E 放入配平管并启动`;
+          toneClass = "caption-warn";
         } else if (st.kind === "processor" && st.ready) {
-          caption = `${spec.label} 已完成 · [左键/E] 取走`;
+          caption = this.isAnalysisReady(st)
+            ? `${spec.label} 检测完成 · 按 E 签收实验数据报告`
+            : `${spec.label} 已完成 · [左键/E] 取走`;
           toneClass = "caption-ok";
         } else if (st.kind === "processor" && st.left > 0) {
           const skill = st.stationType ? this.discipline.stationSkills[st.stationType] : undefined;
@@ -2621,7 +2750,9 @@ export class StageScene {
       if (entry) {
         const name = entry.isExtinguisher
           ? "CO₂ 灭火器"
-          : (this.discipline.items[entry.item]?.name ?? entry.item);
+          : entry.item === SAND_ITEM_ID
+            ? "消防黄沙"
+            : (this.discipline.items[entry.item]?.name ?? entry.item);
         caption = `${name} · [左键/E] 拾取`;
         toneClass = "caption-ok";
       }
@@ -2673,7 +2804,7 @@ export class StageScene {
 
       const isNearAny = this.world.players.some((p) => p.nearestStation === spec.id);
       const isOverloadedBreaker = st.kind === "breaker" && this.world.powerOverload;
-      const isActiveOrReady = st.left > 0 || st.ready;
+      const isActiveOrReady = st.left > 0 || st.ready || st.needsBalance;
       const isDepletedSource = st.kind === "source" && st.stock <= 0;
       const shouldShow =
         this.world.mode === "running" &&
@@ -2700,6 +2831,7 @@ export class StageScene {
       el.classList.toggle("flash", st.flashUntil > this.world.elapsed);
       el.classList.toggle("busy", st.left > 0 && !showSkill);
       el.classList.toggle("ready", st.ready);
+      el.classList.toggle("needs-balance", st.needsBalance);
 
       const pos = this.level.lab?.positions[spec.id];
       const height = spec.kind === "processor" ? 2.15 : spec.kind === "extinguisher" ? 2.05 : 1.75;
@@ -2737,42 +2869,71 @@ export class StageScene {
       el.classList.toggle("burn-warning", safetySeconds > 0 && safetySeconds <= 5);
 
       const contextHint = isNearAny ? this.getContextualHint(st, activeHand) : "";
-      const stockKey = st.kind === "source" ? `${st.stock}/${st.maxStock}` : "";
+      const stockKey =
+        st.kind === "source" || st.kind === "sand_bucket" ? `${st.stock}/${st.maxStock}` : "";
+      const analysisReady = this.isAnalysisReady(st);
       const flag = st.onFire
-        ? `fire:${isNearAny ? contextHint : ""}`
+        ? `fire:${st.fireKind ?? "chemical"}:${isNearAny ? contextHint : ""}`
         : isOverloadedBreaker
           ? "overload"
           : showSkill
             ? "skill"
-            : st.left > 0
-              ? "busy"
-              : st.ready
-                ? `ready:${st.out}:${safetySeconds}`
-                : st.kind === "source"
-                  ? `source:${stockKey}:${contextHint}`
-                  : st.kind === "processor" && st.input.length > 0
-                    ? `in:${st.input.join(",")}:${contextHint}`
-                    : st.kind === "tray" && st.stash
-                      ? `stash:${st.stash}:${contextHint}`
-                      : `near:${contextHint}`;
+            : st.needsBalance
+              ? `balance:${!activeHand ? "empty" : "busy"}`
+              : st.left > 0
+                ? "busy"
+                : st.ready
+                  ? `ready:${st.out}:${analysisReady ? "analysis" : "synth"}:${safetySeconds}`
+                  : st.kind === "safety_control"
+                    ? `safety:${st.safetyEnabled ? "on" : "off"}:${contextHint}`
+                    : st.kind === "sand_bucket"
+                      ? `sand:${stockKey}:${contextHint}`
+                      : st.kind === "source"
+                        ? `source:${stockKey}:${contextHint}`
+                        : st.kind === "processor" && st.input.length > 0
+                          ? `in:${st.input.join(",")}:${contextHint}`
+                          : st.kind === "tray" && st.stash
+                            ? `stash:${st.stash}:${contextHint}`
+                            : `near:${contextHint}`;
 
       if (flag !== spot.lastFlag) {
         spot.lastFlag = flag;
         if (st.onFire) {
+          const fireLabel = st.fireKind === "metal" ? "金属火情" : "着火中";
           label.innerHTML =
-            `${svgIcon("flame")}<span>着火中</span>` +
+            `${svgIcon("flame")}<span>${fireLabel}</span>` +
             (isNearAny ? `<span class="spot-hint">${escapeHtml(contextHint)}</span>` : "");
         } else if (isOverloadedBreaker) {
           label.innerHTML = `${svgIcon("warning")}<span>电网过载</span><span class="spot-hint">[E] 复位</span>`;
         } else if (showSkill && skill) {
           label.innerHTML = `${this.skillMarkup(skill)}<small></small>`;
           label.dataset.step = "";
+        } else if (st.needsBalance) {
+          label.innerHTML =
+            `<span class="spot-name">${escapeHtml(spec.label)}</span>` +
+            `<span class="spot-hint">${!activeHand ? "按 E 放入配平管并启动" : "需空手配平"}</span>`;
         } else if (st.left > 0) {
           label.innerHTML = `<span class="spot-name">${escapeHtml(spec.label)}</span><span class="meter"><i></i></span><small></small>`;
         } else if (st.ready) {
-          label.innerHTML = `${itemImg(st.out, "mini")}<span>${
-            safetySeconds ? `过热前 ${safetySeconds}s · 取走` : "完成 · 取走"
-          }</span>`;
+          label.innerHTML = analysisReady
+            ? `${itemImg(st.out, "mini")}<span>按 E 签收实验数据报告</span>`
+            : `${itemImg(st.out, "mini")}<span>${
+                safetySeconds ? `过热前 ${safetySeconds}s · 取走` : "完成 · 取走"
+              }</span>`;
+        } else if (st.kind === "safety_control") {
+          const safetyName = spec.safetyLabel ?? spec.label;
+          label.innerHTML =
+            `<span class="spot-dot"></span><span>${escapeHtml(safetyName)}</span>` +
+            `<span class="spot-safety ${st.safetyEnabled ? "on" : "off"}">${st.safetyEnabled ? "已开启" : "未开启"}</span>` +
+            (contextHint ? `<span class="spot-hint">${escapeHtml(contextHint)}</span>` : "");
+        } else if (st.kind === "sand_bucket") {
+          const stockCls = st.stock <= 0 ? " empty" : st.stock <= 1 ? " low" : "";
+          const stockText =
+            st.stock <= 0 ? `已空 0/${st.maxStock}` : `余 ${st.stock}/${st.maxStock}`;
+          label.innerHTML =
+            `<span class="spot-dot"></span><span>${escapeHtml(spec.label)}</span>` +
+            `<span class="spot-stock${stockCls}">${stockText}</span>` +
+            (contextHint ? `<span class="spot-hint">${escapeHtml(contextHint)}</span>` : "");
         } else if (st.kind === "source") {
           const stockCls = st.stock <= 0 ? " empty" : st.stock <= 1 ? " low" : "";
           const stockText =
@@ -2847,7 +3008,9 @@ export class StageScene {
           const sy = Math.round(Math.max(projected.y, 90));
           const itemLabel = nearestDropped.isExtinguisher
             ? "CO₂ 灭火器"
-            : (this.discipline.items[nearestDropped.item]?.name ?? nearestDropped.item);
+            : nearestDropped.item === SAND_ITEM_ID
+              ? "消防黄沙"
+              : (this.discipline.items[nearestDropped.item]?.name ?? nearestDropped.item);
           const dropKey = `${nearestDropped.id}:${nearestDropped.item}`;
           if (dropKey !== this.lastDroppedKey) {
             this.lastDroppedKey = dropKey;
@@ -2877,35 +3040,61 @@ export class StageScene {
     this.syncFpReticle();
   }
 
-  private syncHud(dt: number): void {
-    // Live rolling RMB damage counter
-    const targetDamage = this.world.damageCost;
-    if (this.displayedDamage < targetDamage) {
-      const diff = targetDamage - this.displayedDamage;
-      const step = Math.max(1800, diff * 9.5) * Math.max(dt, 1 / 60);
-      this.displayedDamage =
-        diff < 80 ? targetDamage : Math.min(targetDamage, this.displayedDamage + step);
-    } else if (this.displayedDamage > targetDamage) {
-      this.displayedDamage = targetDamage;
+  private syncHud(_dt: number): void {
+    // 0-5★ Safety Alert HUD & Incident Counter
+    const incidentCount = this.world.incidents.length;
+    if (this.lastIncidentCount !== incidentCount) {
+      this.lastIncidentCount = incidentCount;
+      this.alertIncidentsEl.textContent = `${incidentCount} 起`;
     }
 
-    const damageText = formatRmb(this.displayedDamage);
-    if (this.damageValueEl.textContent !== damageText) {
-      this.damageValueEl.textContent = damageText;
-    }
-
-    // GTA 5-Star alert meter & subtle edge vignette
     if (this.lastAlertLevel !== this.world.alertLevel) {
       this.lastAlertLevel = this.world.alertLevel;
       this.alertStarsEl.innerHTML = alertStarsHtml(this.world.alertLevel);
       this.alertStarsEl.setAttribute("aria-label", `警戒等级 ${this.world.alertLevel} 星`);
-      this.damageBoxEl.classList.toggle(
+      this.alertLabelEl.textContent =
+        this.world.alertLevel >= 5
+          ? "全舱封锁"
+          : this.world.alertLevel >= 3
+            ? "高危警报"
+            : this.world.alertLevel >= 2
+              ? "安全警告"
+              : "警报";
+      this.alertBoxEl.classList.toggle(
         "alert-mid",
         this.world.alertLevel >= 1 && this.world.alertLevel <= 2,
       );
-      this.damageBoxEl.classList.toggle("alert-high", this.world.alertLevel >= 3);
+      this.alertBoxEl.classList.toggle(
+        "alert-high",
+        this.world.alertLevel >= 3 && this.world.alertLevel < 5,
+      );
+      this.alertBoxEl.classList.toggle("alert-lockdown", this.world.alertLevel >= 5);
       this.alertVignetteEl.classList.toggle("alert-high", this.world.alertLevel >= 3);
       this.alertVignetteEl.classList.toggle("alert-lockdown", this.world.alertLevel >= 5);
+    }
+
+    // Current Room Indicator Pill (gracefully hides if level.lab?.rooms is absent)
+    const activePlayer =
+      this.world.players.find((p) => p.id === this.world.activePlayerId) ?? this.world.players[0];
+    if (this.roomPillEl) {
+      const rooms = this.level.lab?.rooms;
+      const roomKey =
+        this.world.mode === "running" && rooms && rooms.length > 0
+          ? (activePlayer?.currentRoomId ?? "")
+          : "";
+      if (this.lastRoomId !== roomKey) {
+        this.lastRoomId = roomKey;
+        const room = roomKey && rooms ? rooms.find((r) => r.id === roomKey) : undefined;
+        if (room) {
+          this.roomPillEl.textContent = `📍 ${room.name}`;
+          this.roomPillEl.className = room.ambientHazard ? `room-hazard-${room.ambientHazard}` : "";
+          this.roomPillEl.hidden = false;
+        } else {
+          this.roomPillEl.hidden = true;
+          this.roomPillEl.className = "";
+          this.roomPillEl.textContent = "";
+        }
+      }
     }
 
     // Integrity / Cleanliness meter
@@ -2919,8 +3108,6 @@ export class StageScene {
     }
 
     // Player HP + Burn/Toxic Status HUD
-    const activePlayer =
-      this.world.players.find((p) => p.id === this.world.activePlayerId) ?? this.world.players[0];
     if (activePlayer && this.hpBoxEl && this.hpValueEl && this.hpFillEl && this.hpStatusEl) {
       const hpInt = Math.max(0, Math.min(activePlayer.maxHp, Math.ceil(activePlayer.hp)));
       if (this.lastHpInt !== hpInt) {
@@ -3077,9 +3264,14 @@ export class StageScene {
         : undefined;
     const holdingHand = activePlayer?.hand ?? "";
     const holdingExt = holdingHand === EXTINGUISHER_ITEM_ID;
+    const holdingSand = holdingHand === SAND_ITEM_ID;
     const nearExtCabinet = Boolean(
       activePlayer?.nearestStation &&
       this.world.stations[activePlayer.nearestStation]?.kind === "extinguisher",
+    );
+    const nearSandBucket = Boolean(
+      activePlayer?.nearestStation &&
+      this.world.stations[activePlayer.nearestStation]?.kind === "sand_bucket",
     );
 
     let tipKey: string;
@@ -3092,10 +3284,15 @@ export class StageScene {
       tipHtml =
         `${svgIcon("extinguisher")}CO₂ 灭火器柜 · ` +
         `<kbd>E</kbd> 放回归位 · <kbd>左键</kbd>/<kbd>Q</kbd> 喷射`;
+    } else if (holdingSand && nearSandBucket) {
+      tipKey = "sand:bucket";
+      tipHtml = `消防沙桶 · <kbd>E</kbd> 归位消防砂 · <kbd>左键</kbd>/<kbd>Q</kbd> 撒沙灭火`;
     } else if (nearestDropped) {
       const dropName = nearestDropped.isExtinguisher
         ? "CO₂ 灭火器"
-        : (this.discipline.items[nearestDropped.item]?.name ?? nearestDropped.item);
+        : nearestDropped.item === SAND_ITEM_ID
+          ? "消防黄沙"
+          : (this.discipline.items[nearestDropped.item]?.name ?? nearestDropped.item);
       const surface = nearestDropped.onBench ? "台面上的" : "地上的";
       const iconHtml = nearestDropped.isExtinguisher
         ? svgIcon("extinguisher")
@@ -3106,12 +3303,14 @@ export class StageScene {
       const guideText =
         this.world.guidance.text ||
         (this.world.researchCompleted
-          ? "全部实验已完成 · 按 F 抛掷砸瓶、G 随地放下或取灭火器乱喷，随时点「结算报告」"
+          ? "全部实验已完成 · 按 F 抛掷砸瓶、G 随地放下或取灭火器自由探索，随时点「结算报告」"
           : "自由探索中 · 按 E 互动、空格跳跃攀爬、G 精准放置、F 抛掷");
       const handHintsHtml = holdingHand
         ? holdingExt
           ? `<span class="tip-keys"><kbd>左键/Q</kbd> 喷射灭火/干冰 · <kbd>G</kbd> 放下 · <kbd>F</kbd> 抛掷</span>`
-          : `<span class="tip-keys"><kbd>E</kbd> 互动 · <kbd>G</kbd> 精准放置 · <kbd>R</kbd> 旋转 · <kbd>F</kbd> 抛掷</span>`
+          : holdingSand
+            ? `<span class="tip-keys"><kbd>左键/Q</kbd> 撒沙覆盖灭火 · <kbd>G</kbd> 放下 · <kbd>F</kbd> 抛掷</span>`
+            : `<span class="tip-keys"><kbd>E</kbd> 互动 · <kbd>G</kbd> 精准放置 · <kbd>R</kbd> 旋转 · <kbd>F</kbd> 抛掷</span>`
         : "";
       tipKey = `guide:${this.world.guidance.iconKey}:${holdingHand}:${guideText}`;
       tipHtml =
@@ -3160,12 +3359,14 @@ export class StageScene {
         ...this.world.discoveredAccidents,
       ]);
       const completedBays = this.completedBayCount();
-      const totalDmg = totalMaxDamage(this.save);
+      const highestAlert = LEVELS.reduce(
+        (max, lvl) => Math.max(max, this.save.levels[lvl.id]?.maxAlertLevel ?? 0),
+        0,
+      );
 
       const cards = LEVELS.map((lvl) => {
         const p = this.save.levels[lvl.id];
         const done = Boolean(p?.researchCompleted);
-        const maxDmg = p?.maxDamageCost ?? 0;
         const maxAlert = p?.maxAlertLevel ?? 0;
         return (
           `<button class="sf-progress-card" data-jump-bay="${lvl.id}">` +
@@ -3173,7 +3374,7 @@ export class StageScene {
             done ? "sf-badge-done" : "sf-badge-idle"
           }">${done ? "✓ 已结题" : "未结题"}</span></div>` +
           `<strong>${escapeHtml(lvl.title)}</strong>` +
-          `<small>最高定损 ${formatRmb(maxDmg)} · 最高警戒 ${maxAlert}★</small>` +
+          `<small>${done ? "科研已结题" : "待结题"} · 最高警戒 ${maxAlert}★</small>` +
           `</button>`
         );
       }).join("");
@@ -3194,9 +3395,9 @@ export class StageScene {
         `</div>` +
         `<div class="panel-body">` +
         `<div class="archive-kpis">` +
-        `<div class="archive-kpi"><small>结题进度</small><b>${completedBays}/${LEVELS.length} 舱结题</b></div>` +
-        `<div class="archive-kpi dmg"><small>累计最高定损总额</small><b>${formatRmb(totalDmg)}</b></div>` +
-        `<div class="archive-kpi"><small>事故图鉴收集</small><b>${discoveredSet.size}/${allHazards.length} 项</b></div>` +
+        `<div class="archive-kpi"><small>科研结题状态</small><b>${completedBays}/${LEVELS.length} 舱结题</b></div>` +
+        `<div class="archive-kpi alert"><small>最高警戒纪录</small><b>${highestAlert}★</b></div>` +
+        `<div class="archive-kpi"><small>已发现科学事故</small><b>${discoveredSet.size}/${allHazards.length} 项</b></div>` +
         `</div>` +
         `<div class="sf-progress-grid">${cards}</div>` +
         `<div class="sf-safety-box"><strong>已解锁科学事故图鉴（悬停查看原理）</strong><div class="sf-hazard-pills">${hazardPills}</div></div>` +
@@ -3236,8 +3437,8 @@ export class StageScene {
         `<div class="manual-controls-grid">` +
         `<div class="manual-key-item span-2"><kbd>左键</kbd><span>锁定鼠标环顾与互动（持灭火器时直接喷射，不误放回），右键抛掷，<kbd>Esc</kbd> 解锁</span></div>` +
         `<div class="manual-key-item"><kbd>空格</kbd><span>跳跃与攀爬实验台</span></div>` +
-        `<div class="manual-key-item"><kbd>E</kbd><span>交互 / 倒液 / 灭火器归位 / 拾取 / 擦残液</span></div>` +
-        `<div class="manual-key-item"><kbd>左键 / Q</kbd><span>使用手持工具（喷射 CO₂ 灭火器）</span></div>` +
+        `<div class="manual-key-item"><kbd>E</kbd><span>交互 / 开关安全阀 / 离心配平 / 签收数据 / 拾取</span></div>` +
+        `<div class="manual-key-item"><kbd>左键 / Q</kbd><span>使用手持工具（喷射 CO₂ 灭火器或撒消防黄沙）</span></div>` +
         `<div class="manual-key-item"><kbd>WASD / Shift</kbd><span>自由移动 / 冲刺</span></div>` +
         `<div class="manual-key-item"><kbd>G / R</kbd><span>精准放置与旋转角度 / 补领耗尽试剂</span></div>` +
         `<div class="manual-key-item"><kbd>F / 右键</kbd><span>抛掷与桌面滑行（瞄准台面划过桌面）</span></div>` +
@@ -3263,10 +3464,11 @@ export class StageScene {
         `<div class="panel-footer"><div class="panel-actions"><button class="primary" id="return">${svgIcon("check")}知道了</button></div></div>`;
     } else if (type === "pause") {
       const doneCount = this.world.experiments.filter((e) => e.completed).length;
+      const integrityName = this.level.disciplineId === "bio" ? "洁净度" : "完好度";
       html =
         `${closeBtn}<div class="sf-verdict-eyebrow">SESSION PAUSED · BAY ${this.level.code}</div>` +
         `<h2>实验暂停</h2>` +
-        `<p>${escapeHtml(this.level.title)} · 已完成 <b>${doneCount}/${this.world.experiments.length}</b> 项实验 · 当前定损 <b>${formatRmb(this.world.damageCost)}</b> · 用时 ${formatTime(this.world.elapsed)}</p>` +
+        `<p>${escapeHtml(this.level.title)} · 已完成 <b>${doneCount}/${this.world.experiments.length}</b> 项实验 · 当前警戒 <b>${this.world.alertLevel}★</b>（${integrityName} ${Math.round(this.world.integrity)}%） · 用时 ${formatTime(this.world.elapsed)}</p>` +
         `<div class="panel-actions">` +
         `<button class="primary" id="return">${svgIcon("play")}继续游玩</button>` +
         `<button class="secondary" id="pause-report">查看结算报告</button>` +
