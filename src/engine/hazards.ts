@@ -1,6 +1,7 @@
 import { clamp, distance } from "./navigation.ts";
 import {
   EXTINGUISHER_ITEM_ID,
+  SAND_ITEM_ID,
   canOccupy,
   getElevatedWalkBounds,
   pushDroppedItem,
@@ -214,7 +215,11 @@ export function damagePlayer(
       const surface = surfaceHeightAt(level, x, y);
       const z = surface + 0.12;
       const dropId = ++world.droppedSeq;
-      const dropColor = isExtinguisher ? "#c4382f" : "#8fd5e8";
+      const dropColor = isExtinguisher
+        ? "#c4382f"
+        : droppedItem === SAND_ITEM_ID
+          ? "#d9b775"
+          : "#8fd5e8";
       pushDroppedItem(world, {
         id: dropId,
         item: droppedItem,
@@ -606,7 +611,7 @@ export function clearHazardWithSand(
 
   const [ax, ay] = spec.anchor;
   events.push({ type: "hazardCleared", stationId: station.id });
-  events.push({ type: "sound", sfx: "extinguish" });
+  events.push({ type: "sound", sfx: "sand_douse" });
   events.push({ type: "burst", x: ax, y: ay, color: "#e5c17b", count: 26 });
   const msg = wasMetal
     ? `消防黄沙有效隔绝氧气，${spec.label}金属火已扑灭`

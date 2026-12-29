@@ -11,6 +11,7 @@ import {
 import {
   boundedPosition,
   clamp,
+  computeRoomVoidObstacles,
   distance,
   findRoomAt,
   floorToStage,
@@ -26,8 +27,10 @@ import type {
   PlayerId,
   PlayerInputFrame,
   PlayerState,
+  PortalKind,
   RecipeDefinition,
   SimEvent,
+  SoundEffectId,
   StationState,
   ThrownItemState,
   Vec2,
@@ -57,6 +60,7 @@ import {
   getAimVector,
   getItemName,
   getStationSpec,
+  isInsideRoomUnion,
   pickupDroppedItemById,
   pickupNearbyDroppedItem,
   pushDroppedItem,
@@ -150,6 +154,20 @@ function remainingNeededItems(
   return [...needed];
 }
 
+function doorSoundForPortal(kind: PortalKind, opening: boolean): SoundEffectId {
+  switch (kind) {
+    case "fire-door":
+      return opening ? "door_fire_open" : "door_fire_close";
+    case "airlock":
+      return opening ? "door_airlock_open" : "door_airlock_close";
+    case "mag-shield":
+      return opening ? "door_mag_open" : "door_mag_close";
+    case "sliding-glass":
+    default:
+      return opening ? "door_glass_open" : "door_glass_close";
+  }
+}
+
 export function createWorld(
   level: LevelDefinition,
   discipline: DisciplineDefinition,
@@ -202,9 +220,11 @@ export function createWorld(
   }
 
   const doorOpen: Record<string, number> = {};
+  const doorDesiredOpen: Record<string, boolean> = {};
   for (const portal of level.lab?.portals ?? []) {
     if (isPortalWalkable(portal)) {
       doorOpen[portal.id] = 0;
+      doorDesiredOpen[portal.id] = false;
     }
   }
 
@@ -277,6 +297,7 @@ export function createWorld(
     lockdownTriggered: false,
     incidents: [],
     doorOpen,
+    doorDesiredOpen,
     droppedItems: [],
     orders,
     players,
@@ -766,7 +787,7 @@ function deliverOrder(
             : `+${earned}`,
       color: throwBonus > 0 || analysisSummary ? "#19a88e" : undefined,
     },
-    { type: "sound", sfx: "ok" },
+    { type: "sound", sfx: analysisSummary !== undefined ? "analysis_report" : "ok" },
   );
   if (analysisSummary === undefined && level.lab?.layout === "scifi") {
     world.robotDeliverUntil = world.elapsed + 1.35;
@@ -887,7 +908,7 @@ export function interactAtStation(
   if (station.kind === "safety_control") {
     station.safetyEnabled = !station.safetyEnabled;
     const label = spec.safetyLabel ?? spec.label;
-    events.push({ type: "sound", sfx: "switch" });
+    events.push({ type: "sound", sfx: station.safetyEnabled ? "safety_on" : "safety_off" });
     say(
       world,
       station.safetyEnabled ? `已开启${label}` : `已关闭${label}`,
@@ -920,7 +941,7 @@ export function interactAtStation(
       player.handFreshUntil = 0;
       clearDecanting(player);
       emitTransfer(world, discipline, player, SAND_ITEM_ID, station.id, true, station.kind, events);
-      events.push({ type: "sound", sfx: "pop" });
+      events.push({ type: "sound", sfx: "sand_scoop" });
       say(world, "已舀取消防黄沙！靠近金属火或化学火按 E / 左键 / Q 覆盖扑灭", "good", 1.8, events);
     } else if (player.hand === SAND_ITEM_ID) {
       station.stock = Math.min(Math.max(6, station.maxStock), station.stock + 1);
@@ -1019,15 +1040,15 @@ export function interactAtStation(
   if (station.kind === "processor") {
     const candidates = getRecipesForStation(discipline, station.stationType);
     if (station.ready) {
-      if (player.hand) {
-        say(world, "先腾出手，可以把样品放到暂存台", "warn", 1.7, events);
-        events.push({ type: "sound", sfx: "bad" });
-        return;
-      }
       const produced = station.out;
       const activeRecipe =
         (station.activeRecipeId ? discipline.recipes[station.activeRecipeId] : undefined) ??
         discipline.recipes[produced];
+      if (player.hand && activeRecipe?.mode !== "analysis") {
+        say(world, "先腾出手，可以把样品放到暂存台", "warn", 1.7, events);
+        events.push({ type: "sound", sfx: "bad" });
+        return;
+      }
       station.ready = false;
       station.needsBalance = false;
       station.input = [];
@@ -1082,7 +1103,7 @@ export function interactAtStation(
       station.left = dur;
       station.taps = 0;
       station.heat = 0;
-      events.push({ type: "sound", sfx: "ok" });
+      events.push({ type: "sound", sfx: "balance_lock" });
       say(world, "已放入对称配平管并合盖启动！", "good", 1.8, events);
       if (pendingRecipe) {
         checkSafetyRequirement(world, level, discipline, station, spec, pendingRecipe, events);
@@ -1746,12 +1767,23 @@ function resolveThrownLanding(
   }
 
   // 3. Missed or intentionally hurled at floor -> visceral borosilicate shatter + persistent mess + damage cost!
-  const safeSpill = boundedPosition(
+  const spillObstacles =
+    level.lab?.rooms && level.lab.rooms.length > 0
+      ? [...level.obstacles, ...computeRoomVoidObstacles(level.lab.rooms, level.lab.portals, 0.28)]
+      : level.obstacles;
+  let safeSpill = boundedPosition(
     clamp(thrown.to.x, level.bounds.minX + 0.3, level.bounds.maxX - 0.3),
     clamp(thrown.to.y, level.bounds.minY + 0.3, level.bounds.maxY - 0.3),
     level.bounds,
-    level.obstacles,
+    spillObstacles,
   );
+  if (
+    level.lab?.rooms &&
+    level.lab.rooms.length > 0 &&
+    !isInsideRoomUnion(level, safeSpill.x, safeSpill.y, 0.28)
+  ) {
+    safeSpill = boundedPosition(thrown.from.x, thrown.from.y, level.bounds, spillObstacles);
+  }
   const spillX = safeSpill.x;
   const spillY = safeSpill.y;
   const isLiquid = Boolean(discipline.items[thrown.item]?.pourColor);
@@ -2363,22 +2395,30 @@ export function stepWorld(
           radius: 4.5,
           strength: 11.0,
         },
-        { type: "sound", sfx: "explosion" },
+        { type: "sound", sfx: "mag_pull" },
         { type: "shake", intensity: 16, duration: 0.5 },
       );
       say(world, `🧲 ${mh.title}！${mh.detail}`, "danger", 3.2, events);
     }
   }
 
-  // Smoothly open/close walkable door portals when any player is within 1.85m
+  // Smoothly open/close walkable door portals with hysteresis (open < 1.85m, close > 2.15m)
   if (level.lab?.portals) {
     for (const portal of level.lab.portals) {
       if (!isPortalWalkable(portal)) continue;
-      const someoneNear = world.players.some(
-        (p) => Math.hypot(p.x - portal.x, p.y - portal.z) <= 1.85,
-      );
+      let minDist = Number.POSITIVE_INFINITY;
+      for (const p of world.players) {
+        const d = Math.hypot(p.x - portal.x, p.y - portal.z);
+        if (d < minDist) minDist = d;
+      }
+      const wasDesired = world.doorDesiredOpen[portal.id] ?? false;
+      const nextDesired = wasDesired ? minDist <= 2.15 : minDist < 1.85;
+      if (nextDesired !== wasDesired) {
+        world.doorDesiredOpen[portal.id] = nextDesired;
+        events.push({ type: "sound", sfx: doorSoundForPortal(portal.kind, nextDesired) });
+      }
       const cur = world.doorOpen[portal.id] ?? 0;
-      const next = someoneNear ? Math.min(1, cur + dt * 4.5) : Math.max(0, cur - dt * 3.2);
+      const next = nextDesired ? Math.min(1, cur + dt * 4.5) : Math.max(0, cur - dt * 3.2);
       world.doorOpen[portal.id] = Math.round(next * 10000) / 10000;
     }
   }

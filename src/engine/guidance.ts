@@ -118,6 +118,28 @@ function emergencyGuidance(
         }
       }
       const sandSpec = level.stations.find((s) => s.kind === "sand_bucket");
+      const sandSt = sandSpec ? world.stations[sandSpec.id] : undefined;
+      if (sandSt && sandSt.stock <= 0) {
+        if (world.players.some((p) => p.id !== player.id && p.hand === SAND_ITEM_ID)) {
+          return {
+            targetStationId: burningStation.id,
+            text: "金属/高温火情！消防黄沙在队友手中，快配合扑灭火势",
+            iconKey: "",
+          };
+        }
+        if (world.droppedItems.some((d) => d.item === SAND_ITEM_ID)) {
+          return {
+            targetStationId: "",
+            text: "金属/高温火情！消防沙桶已空，快去捡回场内的消防黄沙",
+            iconKey: "",
+          };
+        }
+        return {
+          targetStationId: "",
+          text: "金属/高温火情！消防沙桶已空，请找回场内消防黄沙",
+          iconKey: "",
+        };
+      }
       if (sandSpec) {
         return {
           targetStationId: sandSpec.id,

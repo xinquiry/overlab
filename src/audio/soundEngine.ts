@@ -228,6 +228,46 @@ export class SoundEngine {
       this.playDecant(audio);
       return;
     }
+    if (sfx === "door_glass_open" || sfx === "door_glass_close") {
+      this.playDoorGlass(audio, sfx === "door_glass_open");
+      return;
+    }
+    if (sfx === "door_fire_open" || sfx === "door_fire_close") {
+      this.playDoorFire(audio, sfx === "door_fire_open");
+      return;
+    }
+    if (sfx === "door_airlock_open" || sfx === "door_airlock_close") {
+      this.playDoorAirlock(audio, sfx === "door_airlock_open");
+      return;
+    }
+    if (sfx === "door_mag_open" || sfx === "door_mag_close") {
+      this.playDoorMag(audio, sfx === "door_mag_open");
+      return;
+    }
+    if (sfx === "safety_on" || sfx === "safety_off") {
+      this.playSafetyToggle(audio, sfx === "safety_on");
+      return;
+    }
+    if (sfx === "sand_scoop") {
+      this.playSandScoop(audio);
+      return;
+    }
+    if (sfx === "sand_douse") {
+      this.playSandDouse(audio);
+      return;
+    }
+    if (sfx === "balance_lock") {
+      this.playBalanceLock(audio);
+      return;
+    }
+    if (sfx === "analysis_report") {
+      this.playAnalysisReport(audio);
+      return;
+    }
+    if (sfx === "mag_pull") {
+      this.playMagPull(audio);
+      return;
+    }
 
     const song = SFX_SONGS[sfx];
     if (!song) return;
@@ -596,6 +636,424 @@ export class SoundEngine {
       osc.start(t);
       osc.stop(t + 0.055);
     });
+  }
+
+  private playDoorGlass(audio: AudioContext, opening: boolean): void {
+    // Clean pneumatic/electric glass slide whoosh + soft proximity sensor chime
+    this.playShapedNoise(audio, {
+      duration: opening ? 0.28 : 0.26,
+      startFreq: opening ? 620 : 1850,
+      endFreq: opening ? 2100 : 520,
+      volume: 0.056,
+      filterType: "bandpass",
+      q: 2.0,
+      attack: 0.035,
+    });
+    this.playSweep(
+      audio,
+      opening ? 270 : 390,
+      opening ? 410 : 230,
+      opening ? 0.22 : 0.2,
+      "sine",
+      0.022,
+    );
+    if (opening) {
+      this.playGlassChime(audio, [1046.5, 1318.5], 0.055, 0.026, 0.16);
+    } else {
+      this.playGlassChime(audio, [987.77, 783.99], 0.048, 0.02, 0.13);
+      // Soft cushioned rubber gasket close thump
+      this.playSweep(audio, 138, 66, 0.075, "sine", 0.042, 0.2);
+    }
+  }
+
+  private playDoorFire(audio: AudioContext, opening: boolean): void {
+    const now = audio.currentTime;
+    // Heavy industrial steel fire-door low rumble slide
+    this.playShapedNoise(audio, {
+      duration: opening ? 0.36 : 0.34,
+      startFreq: opening ? 240 : 420,
+      endFreq: opening ? 480 : 165,
+      volume: 0.088,
+      filterType: "bandpass",
+      q: 1.3,
+      attack: 0.03,
+    });
+
+    const rumble = audio.createOscillator();
+    const rumbleFilter = audio.createBiquadFilter();
+    const rumbleGain = audio.createGain();
+    const dur = opening ? 0.34 : 0.31;
+    rumble.type = "sawtooth";
+    rumble.frequency.setValueAtTime(opening ? 88 : 118, now);
+    rumble.frequency.exponentialRampToValueAtTime(opening ? 132 : 58, now + dur);
+    rumbleFilter.type = "lowpass";
+    rumbleFilter.frequency.value = 260;
+    rumbleGain.gain.setValueAtTime(0.0001, now);
+    rumbleGain.gain.linearRampToValueAtTime(0.052, now + 0.03);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    rumble.connect(rumbleFilter).connect(rumbleGain).connect(this.getOutput(audio));
+    rumble.start(now);
+    rumble.stop(now + dur + 0.02);
+
+    if (opening) {
+      // Initial steel latch release click
+      this.playSweep(audio, 360, 165, 0.06, "triangle", 0.068);
+      this.playSweep(audio, 740, 560, 0.05, "sine", 0.034, 0.015);
+    } else {
+      // Sturdy metallic latch clunk on close
+      const clunkAt = 0.25;
+      this.playSweep(audio, 130, 44, 0.13, "sine", 0.135, clunkAt);
+      this.playShapedNoise(audio, {
+        duration: 0.075,
+        startFreq: 1150,
+        endFreq: 280,
+        volume: 0.085,
+        filterType: "bandpass",
+        q: 1.8,
+        attack: 0.004,
+        delay: clunkAt,
+      });
+      this.playMetallicPartials(audio, [440, 810, 1260], 0.15, 0.04, clunkAt, 4.2);
+    }
+  }
+
+  private playDoorAirlock(audio: AudioContext, opening: boolean): void {
+    // Cleanroom interlock dual-beep
+    const notes = opening ? [1174.66, 1567.98] : [1318.5, 987.77];
+    const base = audio.currentTime;
+    notes.forEach((freq, idx) => {
+      const t = base + idx * 0.072;
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(opening ? 0.04 : 0.036, t + 0.007);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.068);
+      osc.connect(gain).connect(this.getOutput(audio));
+      osc.start(t);
+      osc.stop(t + 0.08);
+    });
+
+    // Pressurized HEPA air hiss release / re-pressurization
+    this.playShapedNoise(audio, {
+      duration: opening ? 0.32 : 0.24,
+      startFreq: opening ? 3400 : 1450,
+      endFreq: opening ? 1320 : 2850,
+      volume: opening ? 0.075 : 0.058,
+      filterType: "bandpass",
+      q: 1.1,
+      attack: 0.028,
+      delay: 0.09,
+    });
+    if (opening) {
+      this.playSweep(audio, 250, 440, 0.12, "sine", 0.034, 0.09);
+    } else {
+      this.playSweep(audio, 145, 70, 0.09, "sine", 0.058, 0.26);
+    }
+  }
+
+  private playDoorMag(audio: AudioContext, opening: boolean): void {
+    const now = audio.currentTime;
+    const dur = opening ? 0.38 : 0.34;
+
+    // Deep resonant electromagnetic thrum
+    const sub = audio.createOscillator();
+    const harm = audio.createOscillator();
+    const filter = audio.createBiquadFilter();
+    const gain = audio.createGain();
+
+    sub.type = "sine";
+    sub.frequency.setValueAtTime(opening ? 68 : 110, now);
+    sub.frequency.exponentialRampToValueAtTime(opening ? 112 : 52, now + dur);
+
+    harm.type = "triangle";
+    harm.frequency.setValueAtTime(opening ? 136 : 220, now);
+    harm.frequency.exponentialRampToValueAtTime(opening ? 224 : 104, now + dur);
+
+    const harmMix = audio.createGain();
+    harmMix.gain.value = 0.4;
+
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(opening ? 260 : 420, now);
+    filter.frequency.exponentialRampToValueAtTime(opening ? 460 : 190, now + dur);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.095, now + 0.035);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    sub.connect(filter);
+    harm.connect(harmMix).connect(filter);
+    filter.connect(gain).connect(this.getOutput(audio));
+    sub.start(now);
+    harm.start(now);
+    sub.stop(now + dur + 0.03);
+    harm.stop(now + dur + 0.03);
+
+    if (opening) {
+      // Heavy RF-shielded gasket seal release
+      this.playSweep(audio, 540, 210, 0.075, "triangle", 0.068);
+      this.playShapedNoise(audio, {
+        duration: 0.16,
+        startFreq: 2100,
+        endFreq: 760,
+        volume: 0.06,
+        filterType: "bandpass",
+        q: 1.5,
+        attack: 0.012,
+      });
+    } else {
+      // Heavy magnetic seal latch engage
+      const lockAt = 0.25;
+      this.playSweep(audio, 98, 42, 0.15, "sine", 0.14, lockAt);
+      this.playMetallicPartials(audio, [310, 620, 960], 0.18, 0.038, lockAt, 4.5);
+    }
+  }
+
+  private playSafetyToggle(audio: AudioContext, enabled: boolean): void {
+    // Crisp industrial toggle click
+    this.playSweep(audio, enabled ? 980 : 760, enabled ? 1420 : 420, 0.035, "triangle", 0.062);
+    this.playShapedNoise(audio, {
+      duration: 0.032,
+      startFreq: 2600,
+      endFreq: 1100,
+      volume: 0.055,
+      filterType: "bandpass",
+      q: 2.2,
+      attack: 0.003,
+    });
+
+    if (enabled) {
+      // Airflow / valve ramp-up + subtle confirmation tone
+      this.playShapedNoise(audio, {
+        duration: 0.36,
+        startFreq: 420,
+        endFreq: 1720,
+        volume: 0.066,
+        filterType: "bandpass",
+        q: 1.2,
+        attack: 0.09,
+        delay: 0.03,
+      });
+      this.playSweep(audio, 220, 440, 0.24, "sine", 0.044, 0.035);
+      this.playGlassChime(audio, [659.25, 880], 0.055, 0.034, 0.22);
+    } else {
+      // Soft spin-down click & airflow decay
+      this.playShapedNoise(audio, {
+        duration: 0.28,
+        startFreq: 1480,
+        endFreq: 310,
+        volume: 0.052,
+        filterType: "bandpass",
+        q: 1.2,
+        attack: 0.015,
+        delay: 0.02,
+      });
+      this.playSweep(audio, 390, 145, 0.22, "sine", 0.042, 0.025);
+    }
+  }
+
+  private playSandScoop(audio: AudioContext): void {
+    // Soft metal scoop rim tap + dry granular silica rustle
+    this.playSweep(audio, 540, 300, 0.045, "triangle", 0.034);
+    this.playShapedNoise(audio, {
+      duration: 0.27,
+      startFreq: 2600,
+      endFreq: 4600,
+      volume: 0.09,
+      filterType: "bandpass",
+      q: 1.3,
+      attack: 0.03,
+      granularHz: 85,
+    });
+    this.playShapedNoise(audio, {
+      duration: 0.16,
+      startFreq: 4200,
+      endFreq: 2400,
+      volume: 0.052,
+      filterType: "highpass",
+      q: 0.9,
+      attack: 0.018,
+      delay: 0.08,
+      granularHz: 110,
+    });
+  }
+
+  private playSandDouse(audio: AudioContext): void {
+    // Heavy muffled sand smothering thud + dense granular splash + dying ember hiss
+    this.playSweep(audio, 128, 46, 0.2, "sine", 0.175);
+    this.playShapedNoise(audio, {
+      duration: 0.34,
+      startFreq: 1950,
+      endFreq: 380,
+      volume: 0.13,
+      filterType: "bandpass",
+      q: 0.9,
+      attack: 0.016,
+      granularHz: 68,
+    });
+    this.playShapedNoise(audio, {
+      duration: 0.22,
+      startFreq: 3200,
+      endFreq: 1100,
+      volume: 0.046,
+      filterType: "highpass",
+      q: 0.8,
+      attack: 0.025,
+      delay: 0.08,
+    });
+  }
+
+  private playBalanceLock(audio: AudioContext): void {
+    // Crisp twin-click inserting counterbalance tube
+    this.playSweep(audio, 1480, 920, 0.034, "triangle", 0.052, 0);
+    this.playSweep(audio, 1660, 1060, 0.034, "triangle", 0.056, 0.072);
+    // Solid centrifuge lid latch clunk
+    this.playSweep(audio, 250, 98, 0.095, "triangle", 0.095, 0.155);
+    this.playMetallicPartials(audio, [720, 1180], 0.11, 0.034, 0.155, 4.0);
+    // Brief rotor spin-up whirr
+    this.playSweep(audio, 175, 520, 0.24, "sine", 0.042, 0.21);
+  }
+
+  private playAnalysisReport(audio: AudioContext): void {
+    // Subtle instrument confirmation blip + pleasant crisp 3-note verification chime
+    this.playSweep(audio, 1760, 1980, 0.035, "sine", 0.022);
+    this.playGlassChime(audio, [659.25, 880.0, 1318.5], 0.075, 0.064, 0.54);
+  }
+
+  private playMagPull(audio: AudioContext): void {
+    const now = audio.currentTime;
+
+    // 1. Dramatic rising electromagnetic hum with subtle 24Hz field tremor
+    const humDur = 0.28;
+    const hum = audio.createOscillator();
+    const humHarm = audio.createOscillator();
+    const lfo = audio.createOscillator();
+    const lfoGain = audio.createGain();
+    const humFilter = audio.createBiquadFilter();
+    const humGain = audio.createGain();
+
+    hum.type = "sawtooth";
+    hum.frequency.setValueAtTime(72, now);
+    hum.frequency.exponentialRampToValueAtTime(290, now + humDur);
+
+    humHarm.type = "triangle";
+    humHarm.frequency.setValueAtTime(144, now);
+    humHarm.frequency.exponentialRampToValueAtTime(580, now + humDur);
+
+    lfo.type = "sine";
+    lfo.frequency.value = 24;
+    lfoGain.gain.value = 18;
+    lfo.connect(lfoGain).connect(hum.frequency);
+
+    humFilter.type = "lowpass";
+    humFilter.Q.value = 3.2;
+    humFilter.frequency.setValueAtTime(240, now);
+    humFilter.frequency.exponentialRampToValueAtTime(1350, now + humDur);
+
+    humGain.gain.setValueAtTime(0.0001, now);
+    humGain.gain.linearRampToValueAtTime(0.115, now + 0.05);
+    humGain.gain.linearRampToValueAtTime(0.14, now + humDur - 0.03);
+    humGain.gain.exponentialRampToValueAtTime(0.0001, now + humDur + 0.04);
+
+    hum.connect(humFilter);
+    humHarm.connect(humFilter);
+    humFilter.connect(humGain).connect(this.getOutput(audio));
+    hum.start(now);
+    humHarm.start(now);
+    lfo.start(now);
+    hum.stop(now + humDur + 0.05);
+    humHarm.stop(now + humDur + 0.05);
+    lfo.stop(now + humDur + 0.05);
+
+    // 2. Heavy steel-cylinder-on-superconducting-magnet metallic clang at +0.23s
+    const clangAt = 0.23;
+    this.playSweep(audio, 145, 34, 0.26, "sine", 0.24, clangAt);
+    this.playShapedNoise(audio, {
+      duration: 0.14,
+      startFreq: 2400,
+      endFreq: 420,
+      volume: 0.15,
+      filterType: "bandpass",
+      q: 1.4,
+      attack: 0.003,
+      delay: clangAt,
+    });
+    this.playMetallicPartials(audio, [490, 845, 1310, 1960], 0.44, 0.052, clangAt, 5.2);
+  }
+
+  private playMetallicPartials(
+    audio: AudioContext,
+    freqs: readonly number[],
+    duration: number,
+    volume: number,
+    delay = 0,
+    q = 4.0,
+  ): void {
+    const t = audio.currentTime + delay;
+    freqs.forEach((freq, idx) => {
+      const osc = audio.createOscillator();
+      const bp = audio.createBiquadFilter();
+      const gain = audio.createGain();
+      osc.type = idx === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.975, t + duration);
+      bp.type = "bandpass";
+      bp.frequency.value = freq;
+      bp.Q.value = q;
+      const weight = volume * Math.pow(0.76, idx);
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(weight, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+      osc.connect(bp).connect(gain).connect(this.getOutput(audio));
+      osc.start(t);
+      osc.stop(t + duration + 0.02);
+    });
+  }
+
+  private playShapedNoise(
+    audio: AudioContext,
+    opts: {
+      duration: number;
+      startFreq: number;
+      endFreq: number;
+      volume: number;
+      filterType?: BiquadFilterType;
+      q?: number;
+      attack?: number;
+      delay?: number;
+      granularHz?: number;
+    },
+  ): void {
+    const sampleRate = audio.sampleRate;
+    const frameCount = Math.max(1, Math.floor(sampleRate * opts.duration));
+    const buffer = audio.createBuffer(1, frameCount, sampleRate);
+    const data = buffer.getChannelData(0);
+    const granHz = opts.granularHz ?? 0;
+    for (let i = 0; i < frameCount; i++) {
+      const mod = granHz > 0 ? 0.55 + 0.45 * Math.sin((i / sampleRate) * granHz * Math.PI * 2) : 1;
+      data[i] = (Math.random() * 2 - 1) * mod;
+    }
+
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = audio.createBiquadFilter();
+    filter.type = opts.filterType ?? "bandpass";
+    if (opts.q !== undefined) filter.Q.value = opts.q;
+    const now = audio.currentTime + (opts.delay ?? 0);
+    filter.frequency.setValueAtTime(opts.startFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, opts.endFreq), now + opts.duration);
+
+    const attack = Math.min(opts.duration * 0.45, Math.max(0.003, opts.attack ?? 0.015));
+    const gain = audio.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(opts.volume, now + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + opts.duration);
+
+    src.connect(filter).connect(gain).connect(this.getOutput(audio));
+    src.start(now);
+    src.stop(now + opts.duration + 0.02);
   }
 
   private playSweep(
