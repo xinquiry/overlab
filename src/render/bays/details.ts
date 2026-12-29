@@ -1,3 +1,4 @@
+import { counterHeight } from "../labRoom.ts";
 import * as T from "three";
 import { group, type LabModels } from "../labModels.ts";
 
@@ -89,7 +90,11 @@ export function instrumentScreen(
     last = t;
     if (st.onFire || st.charred) set(st.onFire ? "OVERHEAT" : "OFFLINE", true);
     else if (w.powerOverload) set("BUS FAULT", true);
-    else set(read(st, w.mode === "ready", t), st.left > 0 && st.heat > 0.9 ? "amber" : false);
+    else
+      set(
+        read(st, w.mode === "ready", t),
+        st.needsBalance || (st.left > 0 && st.heat > 0.9) ? "amber" : false,
+      );
   });
 }
 
@@ -147,4 +152,194 @@ export function wallStation(
   for (const x of [-1.18, 1.18])
     for (const y of [-0.56, 0.56])
       m.tube(mount, m.steel, x, y, 0.017, 0.025, 0.11).rotation.x = Math.PI / 2;
+}
+
+// Instrument-local data displays. Sample the trace once, then reveal it at
+// acquisition speed. Only an active scan uploads new pixels.
+export function liveTrace(
+  m: LabModels,
+  root: T.Group,
+  type: string,
+  width: number,
+  height: number,
+) {
+  const { brush: c, canvas, panel, map } = display(m, root, width, height, 512, 1.52);
+  panel.position.z = 0.007;
+  const h = canvas.height,
+    baseline = h - 34;
+  const ir = type === "ftir",
+    pcr = type === "qpcr",
+    nmr = type === "nmr",
+    gc = type === "gc_gantry";
+  const axis = ir
+    ? "4000      cm⁻¹      400"
+    : nmr
+      ? "10      δ ppm      0"
+      : pcr
+        ? "0      CYCLES      40"
+        : "0       min       10";
+  const title = ir
+    ? "FTIR · %T"
+    : nmr
+      ? "¹H NMR"
+      : pcr
+        ? "qPCR · RFU"
+        : gc
+          ? "GC · FID"
+          : "HPLC · UV";
+  const peaks: [number, number, number][] = ir
+    ? [
+        [0.15, 0.054, 0.46],
+        [0.3, 0.013, 0.28],
+        [0.63, 0.019, 0.9],
+        [0.74, 0.018, 0.36],
+        [0.82, 0.013, 0.7],
+        [0.87, 0.01, 0.49],
+      ]
+    : nmr
+      ? [
+          [0.25, 0.005, 0.41],
+          [0.27, 0.005, 0.48],
+          [0.57, 0.004, 0.38],
+          [0.59, 0.004, 0.82],
+          [0.61, 0.004, 0.38],
+          [0.83, 0.005, 0.88],
+          [0.85, 0.005, 0.87],
+        ]
+      : gc
+        ? [
+            [0.12, 0.01, 0.4],
+            [0.23, 0.009, 0.6],
+            [0.52, 0.012, 0.93],
+            [0.57, 0.011, 0.25],
+            [0.8, 0.016, 0.5],
+          ]
+        : [
+            [0.22, 0.022, 0.36],
+            [0.42, 0.023, 0.84],
+            [0.7, 0.025, 0.51],
+            [0.82, 0.03, 0.24],
+          ];
+  const traces = (
+    pcr ? ["#59efb5", "#68cdff", "#ffaa68"] : [ir ? "#5bdffc" : nmr ? "#ffbb53" : "#71ffd2"]
+  ).map((ink, i) => {
+    const path = new Path2D();
+    for (let j = 0; j <= 464; j++) {
+      const x = j / 464;
+      let y = 0.012 * Math.sin(122 * x);
+      if (pcr) y += (0.91 - 0.16 * i) / (1 + Math.exp(-29 * (x - 0.42 - 0.13 * i)));
+      else
+        for (const [center, spread, amp] of peaks) {
+          const u = (x - center) / spread;
+          y += amp * (nmr ? 1 / (1 + u * u) : Math.exp(-u * u));
+        }
+      path.lineTo(24 + j, baseline - 6 - (baseline - 57) * (ir ? 1 - y : y));
+    }
+    return { ink, path };
+  });
+  let last = -1;
+  return (st: StationState, preview: boolean, t: number) => {
+    const fault = st.charred || st.onFire;
+    const progress = fault
+      ? -1
+      : st.ready
+        ? 1
+        : st.left > 0
+          ? 1 - st.left / Math.max(st.duration, 0.001)
+          : preview
+            ? 0.35 + (t % 6) * 0.105
+            : 0;
+    const frame = fault ? -2 : st.ready ? 81 : Math.floor(progress * 80);
+    if (frame === last) return;
+    last = frame;
+    c.fillStyle = "#051626";
+    c.fillRect(0, 0, 512, h);
+    c.fillStyle = "#20384c";
+    for (let j = 0; j <= 8; j++) c.fillRect(24 + j * 58, 44, 2, baseline - 44);
+    for (let j = 0; j <= 4; j++) c.fillRect(24, 44 + (j * (baseline - 44)) / 4, 464, 2);
+    c.fillStyle = "#e1f7ff";
+    c.font = "bold 26px Menlo, monospace";
+    c.textAlign = "left";
+    c.fillText(title, 19, 31);
+    c.textAlign = "right";
+    c.fillStyle = fault ? "#ff6643" : st.ready ? "#45ff92" : "#87d3ff";
+    c.fillText(
+      fault ? "OFFLINE" : st.ready ? "● VALIDATED" : progress > 0 ? "ACQUIRING" : "STANDBY",
+      493,
+      31,
+    );
+    c.textAlign = "center";
+    c.font = "21px Menlo, monospace";
+    c.fillStyle = "#a9cce5";
+    c.fillText(axis, 256, h - 8);
+    if (progress > 0) {
+      c.save();
+      const span = 464 * progress;
+      c.beginPath();
+      c.rect(24, 40, span, h - 68);
+      c.clip();
+      c.lineWidth = 4;
+      for (const { ink, path } of traces) {
+        c.strokeStyle = ink;
+        c.stroke(path);
+      }
+      if (!st.ready) {
+        c.fillStyle = "#f7feff";
+        c.fillRect(21 + span, 44, 3, baseline - 44);
+      }
+      c.restore();
+    }
+    map.needsUpdate = true;
+  };
+}
+
+// The legacy prop sets were surveyed for one particular U-shaped worktop.
+// In suites, choose vacant cabinet bays and reserve space for the complete
+// workstation (including drawer travel), not just the instrument's origin.
+export function suiteProps(ctx: BayRenderContext) {
+  const lab = ctx.level.lab;
+  if (!lab?.rooms?.length) return false;
+  const occupied = Object.entries(lab.positions).map(([id, [x, z]]) => ({
+    x,
+    z,
+    r: id === "deliver" ? 2 : 1.05,
+  }));
+  for (const p of lab.portals ?? []) occupied.push({ x: p.x, z: p.z, r: p.width / 2 + 0.48 });
+  let count = 0;
+  for (const bench of lab.benches ?? []) {
+    if (bench.bays < 4 || bench.d < 0.95) continue;
+    const yaw = bench.angle ?? 0;
+    for (let slot = 0; slot < bench.bays; slot++) {
+      const offset = ((slot + 0.5) / bench.bays - 0.5) * bench.w;
+      const x = bench.x + offset * Math.cos(yaw),
+        z = bench.z - offset * Math.sin(yaw);
+      if (
+        !lab.rooms.some(
+          (r) => x > r.minX + 0.4 && x < r.maxX - 0.4 && z > r.minZ + 0.4 && z < r.maxZ - 0.4,
+        )
+      )
+        continue;
+      if (occupied.some((o) => Math.abs(o.x - x) < o.r + 0.33 && Math.abs(o.z - z) < o.r + 0.33))
+        continue;
+      occupied.push({ x, z, r: 0.43 });
+      const balance = count === 0 && lab.bayPreset !== "bio";
+      const prop = group(ctx.scene, x, counterHeight, z);
+      ctx.loadGlbInto(prop, balance ? "balance.glb" : "rack.glb", balance ? 0.35 : 0.18, yaw);
+      if (balance)
+        ctx.addPropPickBox(
+          "analytical_balance",
+          "analytical_balance",
+          "精密分析天平",
+          x,
+          counterHeight,
+          z,
+          0.55,
+          0.45,
+          0.55,
+        );
+      if (++count >= 3) return true;
+      break;
+    }
+  }
+  return true;
 }

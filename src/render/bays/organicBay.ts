@@ -1,7 +1,8 @@
+import { suiteProps } from "./details.ts";
 import * as T from "three";
 import { instrumentReadout, exhaust, wallDetails } from "./organicDetails.ts";
 import { group, liquids } from "../labModels.ts";
-import { counterHeight } from "../labRoom.ts";
+import { counterHeight, dockYaw } from "../labRoom.ts";
 import type { StationState } from "../../engine/types.ts";
 import type { BayRenderContext, BayRenderPlugin } from "./types.ts";
 
@@ -32,6 +33,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
     guideColor: "#1b8a7a",
   },
   mountRoomProps(ctx) {
+    if (suiteProps(ctx)) return;
     const { scene: room, southWall: south, loadGlbInto } = ctx;
     loadGlbInto(group(room, 5.82, counterHeight, -2.21), "rack.glb", 0.18, -Math.PI / 2);
     const bx = -1.7,
@@ -61,21 +63,22 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       0.8,
     );
 
-    const hoodSlot = group(room, -5.42, counterHeight, -3.64);
-    exhaust(ctx, hoodSlot);
-    loadGlbInto(hoodSlot, "fume_hood.glb", 1.42, 0.18);
-    ctx.addPropPickBox(
-      "fume_hood",
-      "fume_hood",
-      "通风橱",
-      -5.42,
-      counterHeight,
-      -3.64,
-      1.4,
-      1.42,
-      1.25,
-    );
-
+    if (!ctx.level.stations.some((s) => s.id.includes("fume_hood"))) {
+      const hoodSlot = group(room, -5.42, counterHeight, -3.64);
+      exhaust(ctx, hoodSlot);
+      loadGlbInto(hoodSlot, "fume_hood.glb", 1.42, 0.18);
+      ctx.addPropPickBox(
+        "fume_hood",
+        "fume_hood",
+        "通风橱",
+        -5.42,
+        counterHeight,
+        -3.64,
+        1.4,
+        1.42,
+        1.25,
+      );
+    }
     // Architectural lab potted plant
     const plant = group(room, -5.89, counterHeight, 2.13);
     loadGlbInto(plant, "plant.glb", 0.87);
@@ -130,6 +133,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       y = 0.036,
     ) => {
       let animate: ReturnType<typeof setup> | undefined;
+      rotation = dockYaw(ctx.level, station, x, z, rotation);
       const show = instrumentReadout(m, base, file, rotation);
       ctx.loadGlbInto(
         base,

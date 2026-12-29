@@ -3,7 +3,8 @@ import { syncDroppedItemPosition } from "../engine/simulation.ts";
 import type { DroppedItemState, LevelDefinition, SimEvent, WorldState } from "../engine/types.ts";
 import type { LabPhysicsWorld, BodyTransform } from "../physics/labPhysics.ts";
 import { group, LabModels, sampleRack } from "./labModels.ts";
-import { counterHeight } from "./labRoom.ts";
+import { isBlocked, isPointInRoomUnion } from "../engine/navigation.ts";
+import { counterHeight, benchAt } from "./labRoom.ts";
 import type { BayRenderContext } from "./bays/types.ts";
 
 const playerIds = ["p1", "p2"] as const;
@@ -36,6 +37,30 @@ export class PhysicalProps {
     this.stock = sampleRack(m, scene, items);
     // Put the casters on the aisle side of the cabinets, within walking bounds.
     this.stool = group(scene, level.bounds.maxX - 0.43, 0, level.bounds.maxY - 0.42);
+    if (level.lab?.rooms?.length) {
+      const { rooms, portals } = level.lab;
+      // The bounding-box corner may be an exterior recess. Search inward
+      // from each room's service aisle for an unobstructed caster footprint.
+      findSlot: for (const r of rooms)
+        for (let z = r.maxZ - 0.55; z > r.minZ; z -= 0.4)
+          for (let x = r.maxX - 0.55; x > r.minX; x -= 0.4) {
+            if (portals?.some((p) => Math.hypot(p.x - x, p.z - z) < p.width / 2 + 0.92)) continue;
+            if (Object.values(level.spawns).some((p) => Math.hypot(p.x - x, p.y - z) < 0.95))
+              continue;
+            if (!isPointInRoomUnion(rooms, portals, x, z, 0.36) || isBlocked(x, z, level.obstacles))
+              continue;
+            if (
+              [-0.35, 0.35].some((dx) => [-0.35, 0.35].some((dz) => benchAt(level, x + dx, z + dz)))
+            )
+              continue;
+            if (
+              level.stations.some((s) => s.docks.some(([a, b]) => Math.hypot(x - a, z - b) < 0.82))
+            )
+              continue;
+            this.stool.position.set(x, 0, z);
+            break findSlot;
+          }
+    }
     load(this.stool, "stool.glb", 0.61, -0.36, undefined, 0, false);
   }
   prepare() {

@@ -1,11 +1,21 @@
 import * as T from "three";
-import { hatchTrim } from "./bays/bioDetails.ts";
-import { manifold } from "./bays/details.ts";
+import { exhaust } from "./bays/organicDetails.ts";
+import { hatchTrim, hepaTrunk } from "./bays/bioDetails.ts";
+import { manifold, display } from "./bays/details.ts";
 import { openingShot } from "./bays/openingShot.ts";
-import { courtyard, sunbeams } from "./courtyard.ts";
+import { courtyard, sunbeams, suiteLighting, suiteFacade, roomPalette } from "./courtyard.ts";
 import { PostPipeline } from "./postPipeline.ts";
 import { bindReflections, hasAuthoredShader } from "./architecturalEnv.ts";
-import { counterHeight, roomSize, benchAt } from "./labRoom.ts";
+import {
+  counterHeight,
+  roomSize,
+  benchAt,
+  roomAt,
+  suiteWalls,
+  portalCuts,
+  ceilingAt,
+  dockYaw,
+} from "./labRoom.ts";
 import { isShared, retainStageMaterial } from "./sharedResources.ts";
 import { LabPhysicsWorld } from "../physics/labPhysics.ts";
 import { PhysicalProps } from "./physicalProps.ts";
@@ -13,6 +23,7 @@ import { nextFrame } from "./preloader.ts";
 import { loadGlbTemplate, microFinish } from "./glbCache.ts";
 import type {
   LevelDefinition,
+  PartitionSpec,
   LevelStationSpec,
   SimEvent,
   StationState,
@@ -346,7 +357,7 @@ export class SciFiLabRenderer {
       2,
     );
     bounce.position.set(0, 3.68, 0.46);
-    this.scene.add(bounce);
+    if (!level.lab?.rooms?.length) this.scene.add(bounce);
 
     this.vfx = new RealisticVfxSystem(this.scene, this.level);
     this.floorMaps = buildPorcelainFloorMaps(level);
@@ -691,7 +702,7 @@ export class SciFiLabRenderer {
         if (this.viewMode === "first-person") return;
         this.craneTime = 3;
         const minDist = this.viewMode === "showcase" ? 3.5 : 6.2;
-        const maxDist = 17.5;
+        const maxDist = Math.max(17.5, this.shot.endDistance * 1.16);
         this.desiredDistance = T.MathUtils.clamp(
           this.desiredDistance + e.deltaY * 0.0065,
           minDist,
@@ -752,7 +763,7 @@ export class SciFiLabRenderer {
       }
     } else if (mode === "orbit") {
       this.desiredPitch = 0.86;
-      this.desiredDistance = 12.2;
+      this.desiredDistance = this.level.lab?.rooms?.length ? this.shot.endDistance : 12.2;
       this.desiredFov = 38;
       // First-person pitch can be negative and its position can be below a
       // worktop during a fall. Start orbit from its own pose immediately.
@@ -909,8 +920,10 @@ export class SciFiLabRenderer {
     if (
       ray.intersectPlane(this.floorPlane, hit) &&
       hit.distanceToSquared(ray.origin) < nearest &&
-      Math.abs(hit.x) <= this.dimensions.width / 2 &&
-      Math.abs(hit.z) <= this.dimensions.depth / 2
+      (this.level.lab?.rooms?.length
+        ? roomAt(this.level, hit.x, hit.z)
+        : Math.abs(hit.x) <= this.dimensions.width / 2 &&
+          Math.abs(hit.z) <= this.dimensions.depth / 2)
     ) {
       return { kind: "surface", x: hit.x, y: hit.z, z: 0, onBench: false };
     }
@@ -941,6 +954,11 @@ export class SciFiLabRenderer {
     this.renderer.setDrawingBufferSize(width, height, ratio);
     this.post.resize(width, height);
     this.camera.aspect = width / height;
+    if (this.level.lab?.rooms?.length) {
+      this.shot.endDistance = openingShot(this.level, this.camera.aspect).endDistance;
+      if (this.viewMode === "showcase" && !this.isDragging)
+        this.desiredDistance = this.shot.endDistance;
+    }
     this.camera.updateProjectionMatrix();
   }
 
@@ -952,6 +970,7 @@ export class SciFiLabRenderer {
     microFinish(m.steel, true);
     const { width, depth, height } = this.dimensions;
     const north = -depth / 2;
+    const rooms = this.level.lab?.rooms;
     const gallery = this.level.lab?.architecture === "radial-hub";
     const sterile = this.level.lab?.architecture === "cleanroom-suite";
 
@@ -979,7 +998,7 @@ export class SciFiLabRenderer {
     const panelD = gallery ? 1.86 : sterile ? 1.12 : 0.72;
     // Ceiling troffers reflected by the polished resin and glazed tiles.
     // Intersect the reflected camera ray with the actual ceiling plane.
-    for (const surface of [epoxyMat, floorMat]) {
+    for (const surface of rooms?.length ? [] : [epoxyMat, floorMat]) {
       surface.customProgramCacheKey = () => `ceiling-${height}-${panelW}-${panelD}`;
       surface.onBeforeCompile = (shader) => {
         shader.vertexShader =
@@ -1065,10 +1084,31 @@ export class SciFiLabRenderer {
     );
 
     // Porcelain tiled floor
-    const floor = m.box(room, floorMat, 0, -0.06, 0, width, 0.12, depth);
-    // A recessed plinth and shadow-catching studio sweep close the frame at
-    // the widest overhead zoom, even when both adjacent walls are cut away.
-    m.box(room, frameDarkMat, 0, -0.16, 0, width + 0.08, 0.12, depth + 0.08);
+    const floors: T.Mesh[] = [];
+    if (rooms?.length) {
+      this.ceilingGroup = group(room, 0, height, 0);
+      for (const r of rooms) {
+        const x = (r.minX + r.maxX) / 2,
+          z = (r.minZ + r.maxZ) / 2,
+          w = r.maxX - r.minX,
+          d = r.maxZ - r.minZ;
+        const mat = floorMat.clone();
+        mat.color.set(roomPalette(r).floorColor);
+        // The baked AO and grout atlas is in world space. Crop each slab to
+        // its actual footprint rather than stretching the atlas per room.
+        const slab = new T.BoxGeometry(w, 0.12, d);
+        const uv = slab.getAttribute("uv"),
+          pos = slab.getAttribute("position");
+        for (let i = 0; i < uv.count; i++)
+          uv.setXY(i, 0.5 + (x + pos.getX(i)) / width, 0.5 - (z + pos.getZ(i)) / depth);
+        floors.push(m.mesh(room, slab, mat, x, -0.06, z));
+        m.box(room, frameDarkMat, x, -0.16, z, w, 0.12, d);
+        suiteLighting(m, this.ceilingGroup, room, r);
+      }
+    } else {
+      floors.push(m.box(room, floorMat, 0, -0.06, 0, width, 0.12, depth));
+      m.box(room, frameDarkMat, 0, -0.16, 0, width + 0.08, 0.12, depth + 0.08);
+    }
     const ground = m.surface(
       room,
       m.finish("studio-sweep", { color: theme.fogColor ?? palette.skyColor, roughness: 0.95 }),
@@ -1079,10 +1119,11 @@ export class SciFiLabRenderer {
     ground.castShadow = false;
     // Three shares one internal depth material across ordinary sun-shadow
     // casters. Capture it on the first pass so its shader is released too.
-    floor.onBeforeShadow = (_r, _scene, _camera, _shadow, _geo, depth) => {
-      retainStageMaterial(depth);
-      floor.onBeforeShadow = () => {};
-    };
+    for (const floor of floors)
+      floor.onBeforeShadow = (_r, _scene, _camera, _shadow, _geo, depth) => {
+        retainStageMaterial(depth);
+        floor.onBeforeShadow = () => {};
+      };
 
     // Draw identical cabinet fronts and handles as instances. Baking copies
     // every vertex of hundreds of rounded drawers on each bay switch.
@@ -1101,7 +1142,7 @@ export class SciFiLabRenderer {
       if (z < -3 || Math.abs(angle) === Math.PI / 2) manifold(m, b, w, d);
       m.box(b, recessMat, 0, 0.075, 0, w - 0.14, 0.15, d - 0.18);
       m.box(b, cabinetMat, 0, 0.51, 0, w - 0.06, 0.74, d - 0.1, 0.015);
-      if (id === "south-wall") {
+      if (!rooms?.length && id === "south-wall") {
         const locations: Record<string, number> = {
           "organic-01": -1.85,
           "inorganic-02": 2.05,
@@ -1176,7 +1217,9 @@ export class SciFiLabRenderer {
       buildCabinetBench(bench.id, bench.x, bench.z, bench.w, bench.d, bench.bays, bench.angle);
     }
     m.instanceRepeats(cabinets);
-    this.mountPartitions(room);
+    const { exterior, partitions } = suiteWalls(this.level);
+    this.mountPartitions(room, partitions);
+    this.mountPortals(room);
     if (this.level.airShowers?.length) this.mountCleanroom(room);
     if (gallery) this.mountHubRings(room);
     for (const zone of this.level.iceZones ?? []) {
@@ -1195,6 +1238,47 @@ export class SciFiLabRenderer {
           ),
         );
       }
+    }
+
+    if (rooms?.length) {
+      let courtyardZ = Infinity;
+      const south = group(room);
+      for (const { room: r, x, z, nx, nz, length } of exterior) {
+        const wall = wallSegment(nx, nz, nx * x + nz * z - 0.08);
+        wall.position.set(x, 0, z);
+        wall.rotation.y = Math.atan2(-nx, -nz);
+        if (suiteFacade(m, wall, r, length, nz < 0, windowGlassMat))
+          courtyardZ = Math.min(courtyardZ, z);
+        if (nx && length >= 4.1) {
+          // Centre the bay's wall display on the exposed run.
+          const panel = group(
+            wall,
+            nx * (this.level.lab?.bayPreset === "organic" ? 3.27 : 3.31),
+            0,
+            0,
+          );
+          const update = this.plugin?.mountWall(panel, m, nx);
+          if (update) this.updates.push((w, _dt, t) => update(w, t));
+        }
+      }
+      if (Number.isFinite(courtyardZ)) {
+        // Keep the full-width neighbouring facade beyond the furthest
+        // north wall, including solid kiln and recessed annex returns.
+        courtyardZ = Math.min(...rooms.map((r) => r.minZ));
+        const garden = wallSegment(0, -1, -courtyardZ - 0.1);
+        courtyard(
+          garden,
+          m,
+          courtyardZ,
+          width,
+          height - 0.49,
+          this.sunLight,
+          this.level.lab?.architecture ?? "atrium",
+          theme.windowTint,
+        );
+      }
+      this.mountBeacons(this.ceilingGroup);
+      return south;
     }
 
     const windows = wallSegment(0, -1, depth / 2 - 0.29);
@@ -1361,13 +1445,17 @@ export class SciFiLabRenderer {
     // Keep light counts stable even in cutaway views and at zero alert.
     const beams: T.SpotLight[] = [];
     for (const sign of [-1, 1]) {
-      const x = width * 0.29 * sign,
-        z = sign * 0.66;
-      this.models.tube(grid, this.models.steel, x, -0.052, z, 0.165, 0.104);
-      this.models.tube(grid, lens, x, -0.17, z, 0.121, 0.14, 0.108);
-      this.models.ring(grid, this.models.steel, x, -0.24, z, 0.108, 0.014);
+      const rooms = this.level.lab?.rooms;
+      const r = rooms?.[sign < 0 ? 0 : rooms.length - 1];
+      const x = r ? (r.minX + r.maxX) / 2 : width * 0.29 * sign,
+        z = r ? (r.minZ + r.maxZ) / 2 + sign * 0.66 : sign * 0.66;
+      const top = ceilingAt(this.level, x, z);
+      const mount = group(grid, 0, top - height, 0);
+      this.models.tube(mount, this.models.steel, x, -0.052, z, 0.165, 0.104);
+      this.models.tube(mount, lens, x, -0.17, z, 0.121, 0.14, 0.108);
+      this.models.ring(mount, this.models.steel, x, -0.24, z, 0.108, 0.014);
       const beam = new T.SpotLight("#ffa438", 0, 13, 0.62, 0.72, 1.5);
-      beam.position.set(x, height - 0.27, z);
+      beam.position.set(x, top - 0.27, z);
       if (sign < 0) {
         // Keep the shader's shadow sampler count stable. Freeze this map
         // between emergencies and reuse the same spotlight for flame shadows.
@@ -1501,76 +1589,309 @@ export class SciFiLabRenderer {
     );
   }
 
-  private mountPartitions(room: T.Group) {
-    const m = this.models;
-    for (const p of this.level.lab?.partitions ?? []) {
-      const bottom = p.passThroughZ === undefined ? 0 : 1.9;
-      const height = p.kind === "low-wall" ? 1.35 : 2.6;
-      this.partitionBounds.push(
-        new T.Box3(
-          new T.Vector3(p.x - p.w / 2, bottom, p.z - p.d / 2),
-          new T.Vector3(p.x + p.w / 2, height, p.z + p.d / 2),
-        ),
-      );
-      const glass = p.kind === "glass";
-      const top = p.kind === "low-wall" ? 1.12 : glass ? 2.74 : 2.51;
-      const frame = group(room, p.x, 0, p.z);
+  private mountPartitions(room: T.Group, partitions: PartitionSpec[]) {
+    const m = this.models,
+      portals = this.level.lab?.portals ?? [];
+    const paints = {
+      refractory: "#b99c81",
+      shielded: "#515968",
+      cleanroom: "#deeeec",
+      drywall: "#d7d8d2",
+      "low-wall": "#b6c2c6",
+      glass: "#c2e5ee",
+    };
+    const frost = m.finish("etched stripe", {
+      color: "#e2f5f6",
+      roughness: 0.54,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    for (const p of partitions) {
+      const alongZ = p.d >= p.w,
+        length = Math.max(p.w, p.d),
+        thickness = Math.min(p.w, p.d);
+      const glass = p.kind === "glass",
+        low = p.kind === "low-wall",
+        shield = p.kind === "shielded";
+      const top =
+        p.height ??
+        (low
+          ? 1.12
+          : this.level.lab?.rooms?.length
+            ? ceilingAt(this.level, p.x, p.z)
+            : glass
+              ? 2.74
+              : 2.51);
       const panel = glass
         ? borosilicate("#d7e4e8", 0.21, 0.15)
-        : m.finish("refractory", { color: "#c3b6a1", roughness: 0.87 });
-      const frost = m.finish("etched-glass", {
-        color: "#dce9ec",
-        roughness: 0.63,
-        envMapIntensity: 1.6,
-        transparent: true,
-        opacity: 0.52,
-        depthWrite: false,
-      });
-      const cap = glass
-        ? this.cleanroomTrim()
-        : m.finish("refractory coping", {
-            color: "#5b524b",
-            roughness: 0.91,
-            envMapIntensity: 0.48,
+        : m.finish("partition/" + p.kind, {
+            color: paints[p.kind],
+            roughness: shield ? 0.35 : 0.76,
+            metalness: shield ? 0.52 : 0.04,
           });
       if (glass) this.disposableMats.push(panel);
+      const frame = group(room, p.x, 0, p.z);
+      if (!alongZ) frame.rotation.y = Math.PI / 2;
+      const center = alongZ ? p.z : p.x;
+      const spans = portalCuts(portals, alongZ, alongZ ? p.x : p.z, thickness, {
+        start: center - length / 2,
+        end: center + length / 2,
+      });
       const section = (start: number, end: number, bottom: number) => {
-        if (end <= start) return;
         const mid = (start + end) / 2,
           span = end - start;
+        if (span < 0.001 || bottom >= top) return;
+        this.partitionBounds.push(
+          this.pickBox(
+            p.x + (alongZ ? 0 : mid),
+            bottom,
+            p.z + (alongZ ? mid : 0),
+            alongZ ? thickness : span,
+            top - bottom,
+            alongZ ? span : thickness,
+          ),
+        );
         m.box(
           frame,
           panel,
           0,
           (top + bottom) / 2,
           mid,
-          glass ? 0.028 : p.w - 0.024,
+          glass ? 0.027 : thickness - 0.012,
           top - bottom,
           span,
         );
-        if (glass && bottom < 1.4) m.box(frame, frost, 0, 1.25, mid, 0.033, 0.23, span);
-        if (!glass)
+        // A taller neighbour needs an opaque riser above the lower roof.
+        if (!low && this.level.lab?.rooms?.length) {
+          const x = p.x + (alongZ ? 0 : mid),
+            z = p.z + (alongZ ? mid : 0);
+          const higher = Math.max(
+            ...this.level.lab.rooms
+              .filter(
+                (r) =>
+                  x >= r.minX - 0.001 &&
+                  x <= r.maxX + 0.001 &&
+                  z >= r.minZ - 0.001 &&
+                  z <= r.maxZ + 0.001,
+              )
+              .map((r) => r.height ?? 4),
+          );
+          if (higher > top)
+            m.box(frame, "#87949e", 0, (higher + top) / 2, mid, thickness, higher - top, span);
+        }
+        if (glass && bottom < 1.2 && top > 1.45)
+          m.box(frame, frost, 0, 1.31, mid, 0.032, 0.19, span);
+        if (p.kind === "refractory")
           for (let y = bottom + 0.32; y < top; y += 0.32)
-            m.box(frame, "#8b8177", 0, y, mid, p.w - 0.021, 0.008, span);
+            m.box(frame, "#786855", 0, y, mid, thickness, 0.009, span);
+        if (shield || p.kind === "cleanroom") {
+          const seam = shield ? "#b57c53" : "#618989";
+          for (let z = start + 0.92; z < end; z += 0.92)
+            m.box(frame, seam, 0, (top + bottom) / 2, z, thickness, top - bottom, 0.012);
+          if (bottom < 1.2) m.box(frame, seam, 0, 1.2, mid, thickness + 0.018, 0.074, span);
+        }
         for (const z of [start, end])
-          m.box(frame, m.steel, 0, (top + bottom) / 2, z, p.w, top - bottom, 0.044);
-        m.box(frame, m.steel, 0, bottom + 0.024, mid, p.w + 0.014, 0.048, span);
-        m.box(frame, cap, 0, top, mid, p.w + 0.014, 0.048, span);
+          m.box(frame, m.steel, 0, (top + bottom) / 2, z, thickness, top - bottom, 0.043);
+        for (const y of [bottom + 0.027, top - 0.027])
+          m.box(frame, this.cleanroomTrim(), 0, y, mid, thickness + 0.01, 0.054, span);
       };
-      if (p.passThroughZ !== undefined && top > 2) {
-        const mid = p.passThroughZ - p.z;
-        const edge = 0.49;
-        section(-p.d / 2, mid - edge, counterHeight);
-        section(mid + edge, p.d / 2, counterHeight);
+      if (
+        p.passThroughZ !== undefined &&
+        top > 2 &&
+        !portals.some(
+          (q) =>
+            q.kind === "pass-through" &&
+            Math.abs(q.z - p.passThroughZ!) < 0.1 &&
+            Math.abs(q.x - p.x) < 0.15,
+        )
+      ) {
+        const mid = p.passThroughZ - p.z,
+          edge = 0.49;
+        section(-length / 2, mid - edge, counterHeight);
+        section(mid + edge, length / 2, counterHeight);
         section(mid - edge, mid + edge, 1.93);
         if (glass) hatchTrim(m, frame, mid, edge);
-        for (const side of [-1, 1]) {
-          m.box(frame, m.steel, 0, 1.94, mid + side * edge, 0.8, 0.064, 0.068);
-          m.box(frame, m.steel, side * 0.375, 1.94, mid, 0.055, 0.066, 0.98);
-          m.box(frame, m.steel, 0, counterHeight + 0.018, mid + side * edge, 0.85, 0.036, 0.052);
+        for (const sign of [-1, 1]) {
+          m.box(frame, m.steel, 0, 1.94, mid + sign * edge, 0.8, 0.064, 0.068);
+          m.box(frame, m.steel, sign * 0.375, 1.94, mid, 0.055, 0.066, 0.98);
+          m.box(frame, m.steel, 0, counterHeight + 0.018, mid + sign * edge, 0.85, 0.036, 0.052);
         }
-      } else section(-p.d / 2, p.d / 2, 0);
+      } else for (const { start, end } of spans) section(start - center, end - center, 0);
       m.bake(frame);
+    }
+  }
+
+  private mountPortals(room: T.Group) {
+    const m = this.models;
+    const glass = m.finish("safety glazing", {
+      color: "#95d8e6",
+      roughness: 0.11,
+      clearcoat: 1,
+      transparent: true,
+      opacity: 0.23,
+      depthWrite: false,
+    });
+    const copper = m.finish("RF shielding", { color: "#b67852", metalness: 0.74, roughness: 0.31 });
+    const steel = m.finish("fire leaf", { color: "#586068", metalness: 0.47, roughness: 0.46 });
+    for (const p of this.level.lab?.portals ?? []) {
+      const alongZ = p.orientation === "z",
+        w = p.width;
+      const air = p.kind === "airlock",
+        fire = p.kind === "fire-door",
+        mag = p.kind === "mag-shield",
+        hatch = p.kind === "pass-through";
+      const height = Math.max(
+        ...(this.level.lab?.rooms ?? [])
+          .filter((r) => r.id === p.fromRoom || r.id === p.toRoom)
+          .map((r) => r.height ?? 4),
+        2.8,
+      );
+      const frame = group(room, p.x, 0, p.z);
+      frame.name = p.id;
+      if (alongZ) frame.rotation.y = -Math.PI / 2;
+      const casing = mag ? copper : fire ? steel : m.steel;
+      const top = hatch ? 1.92 : 2.38,
+        bottom = hatch ? counterHeight : 0;
+      const block = (y: number, h: number, width: number, depth: number) =>
+        this.pickBox(p.x, y, p.z, alongZ ? depth : width, h, alongZ ? width : depth);
+      this.partitionBounds.push(block(top, height - top, w, 0.15));
+      m.box(
+        frame,
+        mag || fire ? steel : "#ccd7da",
+        0,
+        (height + top) / 2,
+        0,
+        w,
+        height - top,
+        0.15,
+      );
+      m.box(frame, casing, 0, top + 0.09, 0, w + 0.16, 0.18, 0.31);
+      for (const sign of [-1, 1])
+        m.box(frame, casing, (sign * w) / 2, (top + bottom) / 2, 0, 0.086, top - bottom, 0.29);
+      if (hatch) {
+        this.partitionBounds.push(block(0, top, w, 0.18));
+        m.box(frame, "#859aa5", 0, bottom / 2, 0, w, bottom, 0.16);
+        m.box(frame, m.steel, 0, bottom - 0.03, 0, w + 0.13, 0.06, 0.75);
+        for (const sign of [-1, 1]) {
+          m.box(frame, glass, 0, 1.445, sign * 0.107, w - 0.07, 0.95, 0.016);
+          for (const y of [1, 1.89])
+            m.box(frame, m.light("#9a83ff"), 0, y, sign * 0.132, w - 0.08, 0.019, 0.027);
+          m.box(frame, m.steel, 0.35 * w, 1.45, sign * 0.164, 0.025, 0.26, 0.044);
+        }
+        m.bake(frame);
+        continue;
+      }
+      const led = m.finish("interlock/" + p.id, { color: "#21383f", emissive: "#38cde4" });
+      m.box(frame, m.steel, 0, 0.005, 0, w + 0.1, 0.01, mag ? 0.71 : 0.33);
+      for (const sign of [-1, 1]) {
+        m.box(frame, "#1a2935", 0, 0.011, sign * 0.114, w, 0.005, 0.016);
+        m.box(frame, "#17232b", 0, top + 0.092, sign * (air ? 0.48 : 0.162), 0.39, 0.105, 0.035);
+        m.box(frame, led, 0, top + 0.092, sign * (air ? 0.5 : 0.184), 0.27, 0.042, 0.014);
+        if (air) m.box(frame, led, sign * (w / 2 - 0.04), top / 2, 0, 0.022, top, 0.334);
+      }
+      if (air) {
+        m.box(frame, m.steel, 0, top + 0.09, 0, w - 0.16, 0.19, 0.94);
+        for (const z of [-0.34, 0.34])
+          for (let i = -3; i <= 3; i++) {
+            m.tube(frame, steel, (i * w) / 8, top - 0.018, z, 0.047, 0.05, 0.031);
+            m.tube(frame, led, (i * w) / 8, top - 0.045, z, 0.02, 0.006);
+          }
+      }
+      if (fire || mag)
+        for (const sign of [-1, 1]) {
+          m.tube(frame, steel, 0, top + 0.19, sign * 0.14, 0.094, 0.028);
+          m.tube(frame, led, 0, top + 0.253, sign * 0.14, 0.075, 0.109);
+        }
+      if (mag) {
+        const mark = display(m, frame, w, 0.64, 1024, 1.2);
+        mark.panel.rotation.x = -Math.PI / 2;
+        mark.panel.position.y = 0.016;
+        const c = mark.brush;
+        c.fillStyle = "#ffbf0f";
+        c.fillRect(0, 0, 1024, mark.canvas.height);
+        c.fillStyle = "#141823";
+        c.transform(1, 0, -0.68, 1, 0, 0);
+        for (let i = 0; i < 1700; i += 142) c.fillRect(i, 0, 71, mark.canvas.height);
+      }
+      for (const sign of [-1, 1]) {
+        // A local +Z face looks towards -X on a Z-running partition.
+        // Sample across the threshold to label the room being entered.
+        const destination = roomAt(
+          this.level,
+          p.x + (alongZ ? sign * 0.25 : 0),
+          p.z - (alongZ ? 0 : sign * 0.25),
+        );
+        if (!destination && !mag) continue;
+        const plaque = group(frame, 0, top + 0.49, sign * 0.088);
+        if (sign < 0) plaque.rotation.y = Math.PI;
+        const { brush: b, canvas } = display(
+          m,
+          plaque,
+          Math.min(w, 1.52),
+          0.32,
+          1024,
+          mag ? 1.75 : 1.2,
+        );
+        b.fillStyle = mag ? "#ffb609" : "#132939";
+        b.fillRect(0, 0, 1024, canvas.height);
+        if (!mag && destination) {
+          b.fillStyle = roomPalette(destination).accent;
+          b.fillRect(0, 0, 36, canvas.height);
+        }
+        b.fillStyle = mag ? "#181b25" : "#edfcff";
+        b.font = "bold 76px sans-serif";
+        b.textAlign = "center";
+        b.textBaseline = "middle";
+        b.fillText(
+          mag ? "⚠ 强磁区 / 禁带铁磁物品" : destination!.name,
+          512,
+          canvas.height / 2,
+          965,
+        );
+      }
+      m.bake(frame);
+      const leaves = [-1, 1].map((sign) => {
+        const leaf = group(frame, (sign * w) / 4, 0, 0);
+        const width = w / 2;
+        if (fire || mag) {
+          const material = mag ? copper : steel;
+          if (mag) m.box(leaf, material, 0, top / 2, 0, width - 0.006, top, 0.085);
+          else {
+            m.box(leaf, material, 0, 0.664, 0, width - 0.006, 1.328, 0.085);
+            m.box(leaf, material, 0, 2.066, 0, width - 0.006, 0.628, 0.085);
+            m.box(leaf, glass, 0, 1.54, 0, width - 0.01, 0.428, 0.03);
+            for (const side of [-1, 1])
+              m.box(leaf, material, side * width * 0.409, 1.54, 0, 0.175 * width, 0.428, 0.085);
+            for (const y of [1.33, 1.75]) m.box(leaf, m.steel, 0, y, 0, width, 0.04, 0.096);
+          }
+          for (const y of [0.22, 1.12, 2.14])
+            m.box(leaf, mag ? steel : "#d34425", 0, y, 0, width, 0.098, 0.094);
+          m.box(leaf, mag ? "#feb51b" : "#ff8c33", 0, 1.19, 0, width, 0.022, 0.094);
+        } else {
+          m.box(leaf, glass, 0, top / 2, 0, width, top, 0.027);
+          for (const y of [0.056, top - 0.056]) m.box(leaf, m.steel, 0, y, 0, width, 0.112, 0.057);
+          for (const y of [1.11, 1.27])
+            m.box(leaf, air ? "#67cabe" : "#c8dfe5", 0, y, 0, width, 0.058, 0.033);
+        }
+        m.box(leaf, casing, (-sign * width) / 2, top / 2, 0, 0.036, top, 0.105);
+        m.bake(leaf);
+        const box = block(0, top, width, 0.07);
+        this.partitionBounds.push(box);
+        return { leaf, box, sign };
+      });
+      this.updates.push((world, _dt, t) => {
+        const open = world.doorOpen[p.id] ?? 0;
+        led.emissive.setHex(open > 0.1 ? 0x20ffc3 : fire || mag ? 0xff8416 : 0x17dbff);
+        led.emissiveIntensity = air && open > 0.1 ? 2.4 + 1.5 * Math.sin(10 * t) : 1.6;
+        for (const { leaf, sign, box } of leaves) {
+          const offset = sign * w * (0.25 + 0.5 * smooth(open, 0, 1));
+          leaf.position.x = offset;
+          const mid = (alongZ ? p.z : p.x) + offset;
+          box.min[p.orientation] = mid - w / 4;
+          box.max[p.orientation] = mid + w / 4;
+        }
+      });
     }
   }
 
@@ -1589,6 +1910,18 @@ export class SciFiLabRenderer {
       const w = shower.maxX - shower.minX,
         d = shower.maxY - shower.minY;
       const portal = group(room, shower.minX + w / 2, 0, shower.minY + d / 2);
+      const gate = this.level.lab?.portals?.find(
+        (p) =>
+          p.kind === "airlock" &&
+          p.x >= shower.minX &&
+          p.x <= shower.maxX &&
+          p.z >= shower.minY &&
+          p.z <= shower.maxY,
+      );
+      if (gate) {
+        this.mountShowerWash(shower.id, portal.position);
+        continue;
+      }
       const light = m.finish("nozzles-" + shower.id, { color: "#d6dee1", emissive: "#c6e6ff" });
       for (const side of [-1, 1]) {
         for (const z of [-d / 2, d / 2]) {
@@ -1609,23 +1942,29 @@ export class SciFiLabRenderer {
         m.box(portal, frame, 0, 2.4, (i * d) / 15, w - 0.36, 0.026, 0.042).rotation.x = -0.38;
       m.bake(portal);
 
-      const wash = new T.PointLight("#cbebff", 0, 3);
-      wash.position.y = 2.26;
-      wash.position.add(portal.position);
-      this.scene.add(wash);
-      this.showerFlashes.set(shower.id, 0);
-      this.updates.push((_world, dt) => {
-        const pulse = this.showerFlashes.get(shower.id)!;
-        light.emissiveIntensity = 0.7 + 6 * pulse;
-        wash.intensity = 0.5 + 4 * pulse;
-        this.showerFlashes.set(shower.id, Math.max(0, pulse - dt / 0.57));
-      });
+      this.mountShowerWash(shower.id, portal.position, light);
     }
+  }
+
+  private mountShowerWash(id: string, position: T.Vector3, light?: T.MeshStandardMaterial) {
+    const wash = new T.PointLight("#cbebff", 0, 3);
+    wash.position.y = 2.26;
+    wash.position.add(position);
+    this.scene.add(wash);
+    this.showerFlashes.set(id, 0);
+    this.updates.push((_world, dt) => {
+      const pulse = this.showerFlashes.get(id)!;
+      if (light) light.emissiveIntensity = 0.7 + 6 * pulse;
+      wash.intensity = 0.5 + 4 * pulse;
+      this.showerFlashes.set(id, Math.max(0, pulse - dt / 0.57));
+    });
   }
 
   private mountHubRings(room: T.Group) {
     const m = this.models,
-      hub = this.level.obstacles[0];
+      hub =
+        this.level.obstacles.find((o) => o.id === "robot-hub") ??
+        (!this.level.lab?.rooms?.length ? this.level.obstacles[0] : undefined);
     if (!hub) return;
     const rings = group(room, (hub.minX + hub.maxX) / 2, 0.007, (hub.minY + hub.maxY) / 2);
     const radius = Math.hypot(hub.maxX - hub.minX, hub.maxY - hub.minY) / 2;
@@ -1751,12 +2090,141 @@ export class SciFiLabRenderer {
     }
   }
 
+  private mountSafety(base: T.Group, spec: LevelStationSpec) {
+    const m = this.models,
+      id = spec.id;
+    const { x, y, z } = base.position;
+    const bucket = spec.kind === "sand_bucket",
+      gas = /argon|gas/.test(id),
+      bsc = /bsc|biosafety/.test(id),
+      hood = id.includes("fume_hood");
+    const height = bucket ? 0.62 : gas ? 1.52 : bsc ? 1.62 : hood ? 1.42 : 0.47;
+    const width = bucket ? 0.59 : gas ? 0.53 : bsc || hood ? 1.24 : 0.61;
+    this.stationBounds.push({ stationId: id, box: this.pickBox(x, y, z, width, height, width) });
+    const target = group(
+      base,
+      0,
+      height * (bucket ? 0.55 : gas ? 0.96 : 0.78),
+      bucket ? 0 : gas ? 0.06 : bsc ? 0.32 : hood ? 0.54 : 0.16,
+    );
+    this.handTargets.set(id, target);
+    this.inlets.set(id, target);
+    if (bucket) {
+      this.loadGlbInto(base, "fire_sand_bucket.glb", height, 0, (root) => {
+        const red = m.finish("fire enamel", {
+          color: "#db2417",
+          metalness: 0.28,
+          roughness: 0.32,
+          clearcoat: 0.62,
+        });
+        root.traverse((node) => {
+          if (
+            node instanceof T.Mesh &&
+            ["Powder coated steel", "Rolled red rim"].includes(node.material.name)
+          )
+            node.material = red;
+        });
+        m.oval(
+          root,
+          m.finish("silica", { color: "#e7b664", roughness: 0.97 }),
+          0,
+          0.21,
+          0.009,
+          0.145,
+          0.04,
+          0.096,
+        );
+      });
+      return;
+    }
+    const led = m.finish("safety/" + id, { color: "#2b3a3e", emissive: "#ffae10" });
+    let sash: JointRig | undefined,
+      wheel: JointRig | undefined,
+      upper: JointRig | undefined,
+      outer: JointRig | undefined;
+    if (gas) {
+      this.loadGlbInto(base, "gas_cylinder.glb", height, 0, (root) => {
+        wheel = captureJoint(root, "wheel_link", [0, 1, 0], "revolute");
+        upper = captureJoint(root, "upper_link", [0, 0, 1], "revolute");
+        outer = captureJoint(root, "outer_link", [0, 0, 1], "revolute");
+        for (const gauge of [upper, outer]) {
+          if (!gauge) continue;
+          const { x, y, z } = gauge.restPos;
+          m.ring(gauge.node.parent!, led, x, y, z + 0.005, 0.031, 0.0035).rotation.x = 0;
+        }
+        if (wheel) m.box(wheel.node, "#fff2bf", 0, 0.008, 0.019, 0.005, 0.003, 0.032);
+      });
+      m.ring(base, led, 0, 0.078, 0, 0.205, 0.008);
+    } else if (hood || bsc) {
+      if (hood) exhaust(this.bay, base);
+      else hepaTrunk(this.bay, base);
+      this.loadGlbInto(base, bsc ? "biosafety_cabinet.glb" : "fume_hood.glb", height, 0, (root) => {
+        sash = bsc
+          ? captureJoint(root, "sash_lift_link", [0, 0.987688, -0.156434], "prismatic")
+          : captureJoint(root, "sash_link", [0, 1, 0], "prismatic");
+        root.traverse((node) => {
+          if (
+            node instanceof T.Mesh &&
+            ["Opal tube", "Status green", "Blue backlight"].includes(node.material.name)
+          )
+            node.material = led;
+        });
+      });
+      const rail = group(base, 0, bsc ? 1.17 : 1.36, bsc ? 0.308 : 0.53);
+      m.box(rail, "#253742", 0, 0, 0, 0.98, 0.086, 0.074, 0.012);
+      for (let i = -5; i <= 5; i++) m.box(rail, led, i * 0.078, 0, 0.04, 0.068, 0.019, 0.01);
+      const flow = group(base);
+      const air = m.finish("air/" + id, {
+        color: "#a6edff",
+        emissive: "#a8fffe",
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      });
+      for (let i = -3; i <= 3; i++) m.box(flow, air, i * 0.11, 0, 0.17, 0.006, 0.107, 0.006);
+      m.bake(rail);
+      this.updates.push((world, _dt, t) => {
+        const phase = (t * 0.92) % 1;
+        flow.visible = !!world.stations[id]?.safetyEnabled;
+        flow.position.y = bsc ? 1.01 - phase * 0.38 : 0.24 + phase * 0.63;
+        air.opacity = 0.42 * Math.sin(phase * Math.PI);
+      });
+    } else {
+      m.box(base, m.steel, 0, 0.205, 0, 0.58, 0.41, 0.29, 0.03);
+      m.box(base, "#24303e", 0, 0.21, 0.147, 0.48, 0.32, 0.024, 0.012);
+      const rocker = group(base, 0, 0.21, 0.173);
+      m.box(rocker, "#344357", 0, 0, 0, 0.16, 0.22, 0.062, 0.018);
+      m.box(rocker, led, 0, 0.067, 0.033, 0.095, 0.025, 0.009);
+      m.tube(base, led, 0, 0.44, 0, 0.065, 0.055);
+      this.updates.push(
+        (world, dt) =>
+          (rocker.rotation.x = T.MathUtils.damp(
+            rocker.rotation.x,
+            world.stations[id]?.safetyEnabled ? -0.32 : 0.32,
+            14,
+            dt,
+          )),
+      );
+    }
+    this.updates.push((world, dt, t) => {
+      const on = world.stations[id]?.safetyEnabled;
+      led.emissive.setHex(on ? (bsc ? 0x84dfff : 0x10f69a) : 0xff8b14);
+      led.emissiveIntensity = on ? 2.4 : 1.4 + 1.17 * Math.sin(5 * t);
+      setJointValue(sash, bsc ? (on ? 0.18 : 0) : on ? 0 : -0.32, dt, 6);
+      setJointValue(wheel, on ? Math.PI * 1.55 : 0, dt, 4);
+      setJointValue(upper, on ? 0.85 : -0.75, dt, 7);
+      setJointValue(outer, on ? 1.32 : -0.8, dt, 5);
+    });
+  }
+
   private buildRealisticStation(spec: LevelStationSpec, [x, z]: [number, number]): void {
     const m = this.models;
     const base = group(this.scene, x, counterHeight, z);
     const bench = benchAt(this.level, x, z);
     const sideBench = bench && Math.abs(Math.sin(bench.angle ?? 0)) > 0.95;
-    if (sideBench) {
+    const safety = spec.kind === "safety_control" || spec.kind === "sand_bucket";
+    if (safety && !bench) base.position.y = 0;
+    if (sideBench && !this.level.lab?.rooms?.length) {
       x = bench.x + Math.sin(bench.angle ?? 0) * (bench.d / 2 - 0.57);
       base.position.x = x;
     }
@@ -1769,6 +2237,11 @@ export class SciFiLabRenderer {
     });
     const accent = spec.tint ?? this.level.theme.accentColor;
 
+    if (safety) {
+      base.rotation.y = dockYaw(this.level, spec.id, x, z, bench?.angle ?? 0);
+      this.mountSafety(base, spec);
+      return;
+    }
     if (spec.kind === "source") this.addStationPickBox(spec.id, x, z, 1.24, 0.36, 0.88);
     else if (spec.kind === "tray") this.addStationPickBox(spec.id, x, z, 1, 0.4, 0.86);
     else if (spec.kind === "bin") this.addStationPickBox(spec.id, x, z, 1.02, 0.68, 0.86);
@@ -1846,6 +2319,7 @@ export class SciFiLabRenderer {
     }
 
     if (spec.kind === "source") {
+      base.rotation.y = dockYaw(this.level, spec.id, x, z, 0);
       const item = spec.providesItem!;
       const liquidColor = liquids[item] ?? accent;
       this.createSpillTray(base, 1.24, 0.88, liquidColor);
@@ -1912,7 +2386,7 @@ export class SciFiLabRenderer {
       this.robotStatusLedMat = ledMat;
       this.disposableMats.push(ledMat);
 
-      const belt = group(base, 0.16, 0, -0.326);
+      const belt = group(base, 0.16, 0, this.level.lab?.rooms?.length ? -0.4 : -0.326);
       m.mountProp!(belt, "conveyor");
       for (const sign of [-1, 1]) m.box(belt, ledMat, sign * 0.566, 0.214, 0, 0.019, 0.005, 0.46);
       m.contact(belt, 0, 0, 1.69, 0.85);
@@ -3083,7 +3557,9 @@ export class SciFiLabRenderer {
       if (this.committed && !covered) this.craneTime = Math.min(3, this.craneTime + dt);
       const k = 1 - (1 - this.craneTime / 3) ** 3;
       const shot = this.shot;
-      const offset = T.MathUtils.clamp((1120 - this.vpWidth) / 300, 0, 1);
+      const offset = this.level.lab?.rooms?.length
+        ? 0
+        : T.MathUtils.clamp((1120 - this.vpWidth) / 300, 0, 1);
       this.showcaseTarget.set(
         mix(shot.x, shot.endX, k) - offset,
         mix(shot.y, shot.endY, k),
@@ -3159,7 +3635,7 @@ export class SciFiLabRenderer {
       return;
     }
     if (this.viewMode === "orbit") {
-      this.camTarget.set(0, 0.8, 0.25);
+      this.camTarget.set(this.dimensions.x, 0.8, this.dimensions.z + 0.25);
     } else {
       this.camTarget.copy(this.showcaseTarget);
     }
@@ -3198,7 +3674,8 @@ export class SciFiLabRenderer {
     this.camera.position.y = Math.max(counterHeight + 0.35, this.camera.position.y);
     this.camera.lookAt(this.currentLookAt);
 
-    this.ceilingGroup.visible = this.camera.position.y < this.dimensions.height - 0.28;
+    this.ceilingGroup.visible =
+      !this.level.lab?.rooms?.length && this.camera.position.y < this.dimensions.height - 0.28;
     for (const { wall, normal, distance } of this.cutaways) {
       wall.visible = normal.dot(this.camera.position) < distance;
       if (this.windowShadow && normal.z < 0) this.windowShadow.visible = !wall.visible;
