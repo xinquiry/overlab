@@ -1,8 +1,9 @@
+import { suiteProps } from "./details.ts";
 import { wallDetails, thermalStation, cryoManifold } from "./inorganicDetails.ts";
 import * as T from "three";
 import type { StationState } from "../../engine/types.ts";
 import { group } from "../labModels.ts";
-import { counterHeight } from "../labRoom.ts";
+import { counterHeight, dockYaw } from "../labRoom.ts";
 import type { BayRenderContext, BayRenderPlugin } from "./types.ts";
 
 // Imported finishes are shared across GLB instances. Only the illuminated
@@ -17,30 +18,6 @@ function illuminatedFinish(ctx: BayRenderContext, root: T.Group, name: string) {
   });
   if (finish) ctx.registerDisposableMat(finish);
   return finish;
-}
-
-function crystal(ctx: BayRenderContext, parent: T.Group, color: string, glow: string) {
-  const facets = ctx.models.finish("crystal " + color, {
-    color,
-    emissive: glow,
-    roughness: 0.13,
-    metalness: 0.48,
-    clearcoat: 1,
-    flatShading: true,
-  });
-  const gem = ctx.models.lathe(
-    parent,
-    facets,
-    [
-      [0, -1],
-      [0.86, -0.5],
-      [1, 0.36],
-      [0.44, 0.87],
-      [0, 1],
-    ],
-    7,
-  );
-  return { gem, facets };
 }
 
 type Animate = (
@@ -77,7 +54,8 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
   },
 
   mountRoomProps(ctx) {
-    cryoManifold(ctx);
+    if (suiteProps(ctx)) return;
+    if (ctx.level.lab?.positions.ln2) cryoManifold(ctx);
     const { scene, southWall, loadGlbInto, captureJoint, setJointValue } = ctx;
     for (const [id, color] of [
       ["furnace", "#ff6728"],
@@ -130,19 +108,22 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         led.emissiveIntensity = 1.5 + 0.9 * Math.sin(2.2 * t);
       });
     });
-    ctx.addPropPickBox(
-      "fire_sand_bucket",
-      "fire_sand_bucket",
-      "消防砂桶",
-      -4.77,
-      counterHeight,
-      3.36,
-      0.51,
-      0.56,
-      0.38,
-    );
-    loadGlbInto(group(scene, -4.77, counterHeight, 3.36), "fire_sand_bucket.glb", 0.56, Math.PI);
-
+    if (!ctx.level.stations.some((s) => s.kind === "sand_bucket")) {
+      ctx.addPropPickBox(
+        "fire_sand_bucket",
+        "fire_sand_bucket",
+        "消防砂桶",
+        -4.77,
+        counterHeight,
+        3.36,
+        0.51,
+        0.56,
+        0.38,
+      );
+      loadGlbInto(group(scene, -4.77, counterHeight, 3.36), "fire_sand_bucket.glb", 0.56, Math.PI);
+    }
+    if (ctx.level.stations.some((s) => s.kind === "safety_control" && /argon|gas/.test(s.id)))
+      return;
     ctx.addPropPickBox(
       "gas_cylinder",
       "gas_cylinder",
@@ -177,6 +158,7 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       setup: (root: T.Group) => Animate,
       parent = base,
     ) => {
+      rotation = dockYaw(ctx.level, id, pos[0], pos[1], rotation);
       thermalStation(ctx, base, id, rotation);
       let animate: Animate | undefined;
       let closeDelay = 0;
@@ -344,8 +326,28 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         });
         ctx.registerDisposableMat(ice);
         const wave = m.ring(base, ice, 0, 0.068, 0, 1, 0.032);
-        const { gem, facets } = crystal(ctx, root, "#69ebff", "#009ed7");
-        const halo = m.ring(root, frost, 0, 0.69, 0, 0.065, 0.002);
+        const puck = group(root, 0, 0.613, 0);
+        m.tube(
+          puck,
+          m.finish("YBCO ceramic", { color: "#191e26", roughness: 0.81 }),
+          0,
+          0.009,
+          0,
+          0.064,
+          0.018,
+        );
+        m.ring(puck, frost, 0, 0.015, 0, 0.062, 0.003);
+        const magnet = group(puck);
+        const nickel = m.finish("NdFeB nickel", {
+          color: "#d1d6dc",
+          roughness: 0.18,
+          metalness: 0.94,
+          envMapIntensity: 1.85,
+        });
+        m.tube(magnet, nickel, 0, 0, 0, 0.034, 0.039);
+        m.ring(magnet, m.steel, 0, 0.018, 0, 0.033, 0.0016);
+        m.box(magnet, "#ca3824", 0, 0.02, 0.016, 0.009, 0.001, 0.024);
+        m.box(magnet, "#344880", 0, 0.02, -0.016, 0.009, 0.001, 0.024);
         return (st, dt, t, preview, active, loading) => {
           const { insert, assist, quench } = imp;
           const vent = 0.24 + 0.11 * Math.sin(t * 7);
@@ -365,16 +367,12 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
           const shimmer = assist * (1.6 + 0.7 * Math.sin(t * 35));
           frost.emissiveIntensity = 0.12 + mist * (1.3 + 0.42 * Math.sin(5 * t)) + shimmer * 3;
           light.intensity = 0.14 * mist + 2.4 * quench ** 2 + shimmer * 0.48;
-          // Clear the hinged plug before the crystal grows above the neck.
-          const lift = T.MathUtils.smoothstep(cap?.current ?? 0, 1, 1.6);
-          gem.visible = (preview || st.ready) && lift > 0;
-          gem.position.set(0, 0.615 + lift * (0.13 + 0.012 * Math.sin(3 * t)), 0);
-          gem.scale.set(0.053 * lift, 0.074 * lift, 0.053 * lift);
-          gem.rotation.y = t * 1.6;
-          halo.visible = gem.visible;
-          halo.scale.setScalar(lift * (1 + 0.4 * assist));
-          halo.rotation.x = Math.PI / 2 + 0.18 * Math.sin(4 * t);
-          facets.emissiveIntensity = 0.8 + 0.32 * Math.sin(6 * t) + shimmer;
+          // The cap clears the ceramic before the field lifts the magnet.
+          const lift = T.MathUtils.smoothstep(cap?.current ?? 1.6, 1, 1.6);
+          puck.visible = (preview || st.ready) && lift > 0;
+          puck.scale.setScalar(lift);
+          magnet.position.y = 0.042 + lift * (0.082 + 0.009 * Math.sin(3.1 * t));
+          magnet.rotation.set(0.035 * Math.sin(t * 2), t * 1.36, 0.024 * Math.cos(t * 2));
           if (mist > 0) {
             inlet.getWorldPosition(port);
             vfx.emitCryoMist(id, port.x, port.y, port.z, dt, mist);
@@ -493,12 +491,12 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
 
           // The violet viewing port sits 35 mm below the chamber axis.
           const core = new T.SphereGeometry(0.061, 32, 20);
-          // A hot pink axis fades to violet against the quartz tube. Bake
+          // A blue-white axis fades to violet against the quartz tube. Bake
           // the radial profile once so only its power changes per frame.
           const vertices = core.getAttribute("position");
           const colors = new T.BufferAttribute(new Float32Array(vertices.count * 3), 3);
           const edge = new T.Color("#6814cb");
-          const center = new T.Color("#ff93fc");
+          const center = new T.Color("#79dfff");
           const tint = new T.Color();
           for (let i = 0; i < vertices.count; i++) {
             const radius = Math.hypot(vertices.getX(i), vertices.getY(i));
@@ -506,7 +504,13 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
             colors.setXYZ(i, tint.r, tint.g, tint.b);
           }
           core.setAttribute("color", colors);
-          const plasma = new T.MeshBasicMaterial({ vertexColors: true });
+          const plasma = new T.MeshBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.48,
+            blending: T.AdditiveBlending,
+            depthWrite: false,
+          });
           ctx.registerDisposableGeo(core);
           ctx.registerDisposableMat(plasma);
           const discharge = m.mesh(root, core, plasma, -0.044, 0.114, 0.078);
@@ -519,13 +523,17 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
             ? group(door.node, 0.094, -0.035, 0.009)
             : group(root, -0.044, 0.09, 0.162);
           const violet = m.finish("RF corona", { color: "#8d45ff", emissive: "#a547ff" });
-          const magenta = m.finish("RF filament", { color: "#ffc3ff", emissive: "#ff44ee" });
+          const filamentMat = m.finish("RF filament", { color: "#b4deff", emissive: "#488aff" });
           const rim = m.ring(viewport, violet, 0, 0, 0, 0.021, 0.002);
-          const filament = m.ring(viewport, magenta, 0, 0, 0.001, 0.014, 0.0012);
+          const filament = m.ring(viewport, filamentMat, 0, 0, 0.001, 0.014, 0.0012);
           rim.rotation.x = filament.rotation.x = 0;
-          const { gem, facets } = crystal(ctx, root, "#c084fc", "#962aff");
-          gem.position.set(-0.044, 0.125, 0.096);
-          gem.scale.set(0.04, 0.061, 0.04);
+          const ceramic = m.finish("RF sample", {
+            color: "#efe6cb",
+            roughness: 0.79,
+            emissive: "#6c7eff",
+          });
+          const disc = m.tube(root, ceramic, -0.044, 0.084, 0.083, 0.049, 0.012);
+          m.tube(root, m.steel, -0.044, 0.073, 0.083, 0.052, 0.009);
           return (st, dt, t, preview, active, loading, progress) => {
             const { insert, assist } = imp;
             const flash = insert ** 2;
@@ -542,18 +550,16 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
             setJointValue(power, active || preview || st.ready ? 0.4 : 0, dt, 15);
             const flicker = 0.13 * Math.sin(24 * t) + 0.09 * Math.cos(53 * t);
             const intensity = level * (1 + flicker) + 1.8 * assist ** 2 + 1.5 * flash;
-            // On the finishing tap the simulation is already ready. Keep the
-            // arc burst, but let the crystal replace the discharge immediately.
+            // Stop the discharge as soon as the chamber opens.
             discharge.visible = viewport.visible = !st.ready && intensity > 0;
             plasma.color.setScalar(2.6 * intensity);
             violet.emissiveIntensity = intensity * 3;
-            magenta.emissiveIntensity = intensity * 4;
+            filamentMat.emissiveIntensity = intensity * 4;
             filament.scale.setScalar(0.86 + flicker + 0.22 * assist);
             filament.rotation.z = t * 10;
             filament.scale.y *= 0.69;
-            gem.visible = st.ready;
-            gem.rotation.y = t * 1.7;
-            facets.emissiveIntensity = 0.8 + 0.26 * Math.sin(t * 5) + assist;
+            disc.visible = active || preview || st.ready || st.input.length > 0;
+            ceramic.emissiveIntensity = intensity * 0.65;
             light.intensity = 0.22 * intensity + (st.ready ? 0.15 : 0);
             if (active || assist > 0 || insert > 0) {
               viewport.getWorldPosition(port);

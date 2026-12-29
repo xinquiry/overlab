@@ -1,9 +1,10 @@
-import { wallDetails, busway, analyticalScreen } from "./robotDetails.ts";
+import { suiteProps } from "./details.ts";
+import { wallDetails, busway, analyticalScreen, exclusionZone } from "./robotDetails.ts";
 import * as T from "three";
 import { computeSkillValue } from "../../engine/simulation.ts";
 import type { StationState } from "../../engine/types.ts";
 import { group, makeSample, sampleRack, sampleScale } from "../labModels.ts";
-import { counterHeight } from "../labRoom.ts";
+import { counterHeight, dockYaw } from "../labRoom.ts";
 import type { BayRenderContext, BayRenderPlugin } from "./types.ts";
 
 const { smoothstep: smooth, lerp, damp } = T.MathUtils;
@@ -99,6 +100,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
   },
 
   mountRoomProps(ctx) {
+    if (suiteProps(ctx)) return;
     busway(ctx);
     const { scene, models: m, loadGlbInto, captureJoint, setJointValue } = ctx;
     for (const side of [-1, 1]) {
@@ -184,7 +186,9 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
       setup: (root: T.Group) => Animation,
       mount = base,
     ) => {
+      yaw = dockYaw(ctx.level, id, anchor.x, anchor.z, yaw);
       analyticalScreen(ctx, base, id, yaw);
+      if (spec.stationType === "nmr") exclusionZone(ctx, anchor.x, anchor.z, yaw);
       ctx.loadGlbInto(
         mount,
         file,
@@ -249,7 +253,8 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         const button = captureJoint(root, "button_link", [0, 0, -1], "prismatic");
         hand(button!.node);
         const bore = group(root, 0, 0.431, 0.069);
-        m.ring(bore, m.light(cobalt), 0, 0, 0, 0.043, 0.005);
+        const coil = indicator(ctx, cobalt);
+        for (let j = 0; j < 3; j++) m.ring(bore, coil, 0, j * 0.007, 0, 0.043, 0.0025);
         m.tube(plug!.node, m.steel, 0, -0.017, 0, 0.012, 0.035);
         const tube = group(plug!.node);
         m.tube(tube, m.lip, 0, 0.055, 0, 0.01, 0.11);
@@ -286,6 +291,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
           const power = (running ? 0.65 + tuned + pulse : st.ready ? 1 : 0.12) + 3 * imp.assist;
           cap.emissive.set(overload ? "#ff4212" : "#fbbf24");
           cap.emissiveIntensity = power * 1.7;
+          coil.emissiveIntensity = running ? 1.2 + 3 * pulse : 0.25;
           field.color.copy(cap.emissive);
           field.intensity = power * 0.29;
           halos.forEach((halo, i) => {
@@ -348,7 +354,13 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
       });
     } else if (spec.stationType === "gc_gantry") {
       // Bridge the raised spill-tray rim under the full-width rail cabinet.
-      m.box(base, m.steel, 0, 0.051, 0, 0.59, 0.028, 1.075, 0.008);
+      m.box(base, m.steel, 0, 0.051, 0, 1.075, 0.028, 0.59, 0.008).rotation.y = dockYaw(
+        ctx.level,
+        id,
+        anchor.x,
+        anchor.z,
+        -Math.PI / 2,
+      );
       instrument(
         "gc_gantry.glb",
         1.08,
@@ -422,8 +434,10 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
             strip.emissiveIntensity = (running ? 1.1 + st.heat : 0.42) + ion * 3;
             glow.color.copy(strip.emissive);
             glow.intensity = (running ? 0.12 + 0.2 * st.heat : st.ready ? 0.15 : 0) + ion * 0.55;
-            if (running && st.heat > 0.72)
-              ctx.vfx.emitFurnaceHeat(id, anchor.x - 0.27, anchor.y + 0.45, anchor.z, dt, st.heat);
+            if (running && st.heat > 0.72) {
+              port.getWorldPosition(sparks);
+              ctx.vfx.emitFurnaceHeat(id, sparks.x, sparks.y, sparks.z, dt, st.heat);
+            }
             if (ion) arc(port, dt, cyan, ion * 3);
           };
         },
@@ -452,7 +466,9 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
 
   mountExtraChoreography(ctx) {
     const { models: m, captureJoint, setJointValue } = ctx;
-    const pedestal = group(ctx.scene, 0, counterHeight, 0);
+    const hub = ctx.level.lab?.benches?.find((b) => b.id === "robot-hub");
+    if (ctx.level.lab?.rooms?.length && !hub) return;
+    const pedestal = group(ctx.scene, hub?.x ?? 0, counterHeight, hub?.z ?? 0);
     const led = indicator(ctx, cobalt);
     m.contact(pedestal, 0, 0, 0.57, 0.68);
     m.box(pedestal, "#172335", 0, 0.019, 0, 0.51, 0.038, 0.55, 0.018);
@@ -548,8 +564,11 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         }
         // The exported arm points west at zero yaw. Sweep through the south
         // aisle for south-bound loads and through the north for north-bound loads.
-        const pickupYaw = Math.atan2(origin.z, -origin.x);
-        const dropYaw = Math.atan2(target.z, -target.x);
+        const pickupYaw = Math.atan2(
+          origin.z - pedestal.position.z,
+          pedestal.position.x - origin.x,
+        );
+        const dropYaw = Math.atan2(target.z - pedestal.position.z, pedestal.position.x - target.x);
         const active = smooth(p, 0, 0.2) - smooth(p, 0.81, 1);
         const swing = smooth(p, 0.32, 0.58);
         const extend = smooth(p, 0.46, 0.78) - smooth(p, 0.81, 0.96);

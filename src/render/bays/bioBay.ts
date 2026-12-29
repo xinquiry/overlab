@@ -1,8 +1,9 @@
 import { wallDetails, hepaTrunk, bioScreen } from "./bioDetails.ts";
+import { liveTrace, suiteProps } from "./details.ts";
 import * as T from "three";
 import type { StationState } from "../../engine/types.ts";
 import { borosilicate, group } from "../labModels.ts";
-import { counterHeight } from "../labRoom.ts";
+import { counterHeight, dockYaw } from "../labRoom.ts";
 import type { BayRenderPlugin } from "./types.ts";
 
 const { damp, lerp, smoothstep } = T.MathUtils;
@@ -31,40 +32,43 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
   },
 
   mountRoomProps(ctx) {
+    if (suiteProps(ctx)) return;
     const { scene, models: m, loadGlbInto, captureJoint, setJointValue } = ctx;
     const bench = (x: number, z: number) => group(scene, x, counterHeight, z);
     loadGlbInto(bench(-3.65, 3.67), "rack.glb", 0.18, Math.PI);
     loadGlbInto(bench(-3.65, 3.38), "pcr_plate.glb", 0.024, Math.PI);
 
-    // Both corner units sit on the north run, with room for the incubator door to swing.
-    ctx.addPropPickBox(
-      "biosafety_cabinet",
-      "biosafety_cabinet",
-      "二级生物安全柜",
-      -5.39,
-      counterHeight,
-      -3.65,
-      1.2,
-      1.62,
-      0.94,
-    );
-    const cabinet = bench(-5.39, -3.65);
-    hepaTrunk(ctx, cabinet);
-    loadGlbInto(cabinet, "biosafety_cabinet.glb", 1.62, 0.32, (root) => {
-      const sash = captureJoint(root, "sash_lift_link", [0, 0.987688, -0.156434], "prismatic");
-      root.traverse((node) => {
-        if (node instanceof T.Mesh && node.material.name === "Opal tube")
-          node.material = m.light("#9cdeff");
+    if (!ctx.level.stations.some((s) => /bsc|biosafety/.test(s.id))) {
+      // Both corner units sit on the north run, with room for the incubator door to swing.
+      ctx.addPropPickBox(
+        "biosafety_cabinet",
+        "biosafety_cabinet",
+        "二级生物安全柜",
+        -5.39,
+        counterHeight,
+        -3.65,
+        1.2,
+        1.62,
+        0.94,
+      );
+      const cabinet = bench(-5.39, -3.65);
+      hepaTrunk(ctx, cabinet);
+      loadGlbInto(cabinet, "biosafety_cabinet.glb", 1.62, 0.32, (root) => {
+        const sash = captureJoint(root, "sash_lift_link", [0, 0.987688, -0.156434], "prismatic");
+        root.traverse((node) => {
+          if (node instanceof T.Mesh && node.material.name === "Opal tube")
+            node.material = m.light("#9cdeff");
+        });
+        const uv = new T.PointLight("#80caff", 0, 0.78);
+        root.add(uv);
+        uv.position.set(0, 1.25, 0.06);
+        ctx.registerUpdate((_world, _dt, t) => {
+          const breath = Math.sin(t * 1.24);
+          setJointValue(sash, 0.135 + 0.009 * breath);
+          uv.intensity = 0.095 + 0.014 * breath;
+        });
       });
-      const uv = new T.PointLight("#80caff", 0, 0.78);
-      root.add(uv);
-      uv.position.set(0, 1.25, 0.06);
-      ctx.registerUpdate((_world, _dt, t) => {
-        const breath = Math.sin(t * 1.24);
-        setJointValue(sash, 0.135 + 0.009 * breath);
-        uv.intensity = 0.095 + 0.014 * breath;
-      });
-    });
+    }
     ctx.addPropPickBox(
       "co2_incubator",
       "co2_incubator",
@@ -113,6 +117,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
       rotation: number,
       setup: (root: T.Group) => Animate,
     ) => {
+      rotation = dockYaw(ctx.level, id, x, z, rotation);
       bioScreen(ctx, base, id, rotation);
       let animate: Animate | undefined;
       ctx.loadGlbInto(
@@ -173,16 +178,20 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
         const tubes = group(rotor.node);
         // A balanced pair lifts above the sockets once the aerosol shield clears.
         const pair = group(rotor.node);
+        const counter = group(pair);
         for (let i = 0; i < 24; i++) {
-          const socket = group(i % 12 === 0 ? pair : tubes);
+          const socket = group(i === 12 ? counter : i === 0 ? pair : tubes);
           socket.rotation.y = (i * Math.PI) / 12;
           const tube = group(socket, 0, 0.048, 0.058);
           tube.rotation.x = -0.47;
-          if (i % 12 === 0) m.tube(tube, sample, 0, -0.006, 0, 0.003, 0.025, 0.006);
-          else m.ring(tube, m.steel, 0, 0, 0, 0.0061, 0.00055);
+          if (i % 12 === 0) {
+            m.tube(tube, m.glass, 0, -0.009, 0, 0.003, 0.033, 0.0066);
+            m.tube(tube, sample, 0, -0.006, 0, 0.003, 0.025, 0.006);
+            m.tube(tube, i === 12 ? "#75cfff" : "#79ffbd", 0, 0.009, 0, 0.0072, 0.004);
+          } else m.ring(tube, m.steel, 0, 0, 0, 0.0061, 0.00055);
         }
         m.bake(tubes);
-        m.bake(pair);
+
         const led = glow("#10ed91");
         const chase = group(hood.node, 0, 0.033, 0.123);
         m.ring(chase, led, 0, 0, 0, 0.079, 0.0024);
@@ -204,11 +213,17 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
         let rpm = 0;
         return (st, dt, t, charge, preview) => {
           // The simulation can start while the transfer is still in flight.
-          const running = (st.left > 0 && charge >= 1) || (preview && t % 8 > 4);
+          const running =
+            !st.needsBalance && ((st.left > 0 && charge >= 1) || (preview && t % 8 > 4));
           const spinning = running && hood.current < 0.04;
           rpm = damp(rpm, spinning ? 2650 : 0, spinning ? 6 : 17 + 22 * imp.assist, dt);
           const sealed = running || rpm > 45;
-          setJointValue(hood, sealed ? 0 : 1.26, dt, 14 + imp.insert * 16 + imp.assist * 8);
+          setJointValue(
+            hood,
+            sealed ? 0 : st.needsBalance ? 0.72 : 1.26,
+            dt,
+            14 + imp.insert * 16 + imp.assist * 8,
+          );
           setJointValue(cover, sealed ? 0 : 0.036, dt, 24);
           setJointValue(lock, sealed ? Math.PI / 2 : 0, dt, 21);
           setJointValue(rotor, rotor.current + (rpm * Math.PI * dt) / 30);
@@ -220,10 +235,13 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
           root.position.z += 0.0018 * spin * Math.cos(106 * t);
           cursor.visible = sealed;
           cursor.rotation.y += dt * (3 + 14 * spin);
-          led.emissive.set("#10ed91").lerp(frost, imp.insert);
+          led.emissive.set(st.needsBalance ? "#ff970c" : "#10ed91").lerp(frost, imp.insert);
           led.color.copy(led.emissive);
-          led.emissiveIntensity = 0.15 + 1.5 * spin + 3 * (imp.insert + imp.assist);
-          pair.visible = charge > 0;
+          led.emissiveIntensity = st.needsBalance
+            ? 2.4 + 1.8 * Math.sin(8 * t)
+            : 0.15 + 1.5 * spin + 3 * (imp.insert + imp.assist);
+          pair.visible = charge > 0 || running || st.needsBalance || st.ready;
+          counter.visible = !st.needsBalance;
           pair.position.y = st.ready ? cover.current * 0.57 : 0;
           sample.emissiveIntensity = st.ready ? 3.2 + imp.assist * 2 : 0.6 + charge;
           if (spinning) vfx.emitCryoMist(id, x, y + 0.41, z, dt, 0.25);
@@ -351,6 +369,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
         // Follow the slope of the optical fascia and leave the LCD legends visible.
         const fascia = group(root, 0, 0.331, 0.14);
         fascia.rotation.x = -0.129;
+        const read = liveTrace(m, fascia, "qpcr", 0.24, 0.126);
         const line = glow("#22d3ee");
         const sweep = m.box(fascia, line, 0, 0, 0, 0.006, 0.122, 0.001);
         const optics = new T.PointLight("#06b6d4", 0, 0.82);
@@ -359,6 +378,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
         let cycle = 0;
         let seatedTime = 0;
         return (st, dt, t, charge, preview) => {
+          read(st, preview, t);
           // A liquid pour reaches full charge just before its insertion impulse.
           // Give the plate time to settle without reversing the drawer on that pulse.
           seatedTime = st.left > 0 && charge >= 1 ? seatedTime + dt : 0;
@@ -444,6 +464,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
         m.box(viewport, "#19292e", 0, 0, -0.009, 0.211, 0.21, 0.02, 0.009);
         m.box(viewport, "#02121e", 0, 0, 0.002, 0.192, 0.191, 0.004, 0.002);
         const image = bands.clone();
+        image.scale.set(1.15, 1, 1.06);
         viewport.add(image);
         image.rotation.x = Math.PI / 2;
         const beam = new T.MeshBasicMaterial({
@@ -484,7 +505,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
           setJointValue(zoom, scanning ? 0.84 + 0.64 * Math.cos(elapsed * 4.4) : 0, dt, 8);
           const signal = scanning ? 0.84 + 0.16 * sweep : st.ready || preview ? 1 : 0;
           gel.visible = charge > 0;
-          bands.visible = image.visible = signal > 0;
+          bands.visible = image.visible = signal > 0 && !st.charred;
           scan.visible = trace.visible = scanning || imp.assist > 0;
           scan.position.z = 0.078 * sweep;
           trace.position.y = -scan.position.z;

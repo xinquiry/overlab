@@ -1,6 +1,6 @@
 import * as T from "three";
 import { group, type LabModels } from "../labModels.ts";
-import { roomSize } from "../labRoom.ts";
+import { ceilingAt } from "../labRoom.ts";
 import type { BayRenderContext } from "./types.ts";
 import type { StationState, WorldState } from "../../engine/types.ts";
 
@@ -39,7 +39,7 @@ export function instrumentReadout(m: LabModels, base: T.Group, type: string, ang
 
 export function exhaust(ctx: BayRenderContext, slot: T.Group) {
   const m = ctx.models,
-    top = roomSize(ctx.level).height - slot.position.y;
+    top = ceilingAt(ctx.level, slot.position.x, slot.position.z) - slot.position.y;
   const duct = group(slot, 0, 0, -0.08);
   const flex = m.finish("flex", { color: "#4d6372", roughness: 0.49, metalness: 0.5 });
   m.box(duct, m.steel, 0, 1.455, 0, 0.53, 0.085, 0.54, 0.02);

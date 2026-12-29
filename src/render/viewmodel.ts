@@ -109,6 +109,7 @@ export function viewmodel(m: LabModels, camera: T.PerspectiveCamera, items: stri
     activeSample = undefined;
     const sample = holding ? samples.get(p.hand) : undefined;
     const profile = sampleProfile(p.hand);
+    const scoop = p.hand === "fire_sand";
     const support = profile.mouth < 0.2;
     // A single vial only needs the right hand. Relax the free wrist while
     // keeping both hands ready for a catch or a two-handed grip.
@@ -125,12 +126,12 @@ export function viewmodel(m: LabModels, camera: T.PerspectiveCamera, items: stri
         setSampleFill(sample, 1, true);
       }
       sample.visible = true;
-      load.scale.setScalar(0.9);
+      load.scale.setScalar(scoop ? 1.04 : 0.9);
       // Keep both sides of a dish, plate or hot billet supported.
       load.position.set(support ? 0 : -0.211, support ? -0.21 : -0.299, 0.55);
       load.rotation.set(
         (support ? -0.17 : -0.064) + 0.043 * sway,
-        support ? 0 : 0.16,
+        scoop ? Math.PI : support ? 0 : p.hand === "solvent_org" ? -0.48 : 0.16,
         0.055 * turn + 0.047 * sway,
       );
       const fluid = sample.userData.solution as ReturnType<LabModels["fluid"]> | undefined;
@@ -150,7 +151,11 @@ export function viewmodel(m: LabModels, camera: T.PerspectiveCamera, items: stri
       } else if (sample && (right || support)) {
         const index = right ? 2 : 0;
         grip
-          .set(-profile.grip[index] * load.scale.x, profile.grip[right ? 3 : 1] * load.scale.y, 0)
+          .set(
+            (scoop ? 1 : -1) * profile.grip[index] * load.scale.x,
+            profile.grip[right ? 3 : 1] * load.scale.y,
+            0,
+          )
           .applyQuaternion(load.quaternion)
           .add(load.position);
         closed = 1.06;

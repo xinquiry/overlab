@@ -1,7 +1,8 @@
 import * as T from "three";
+import { roomAt } from "../labRoom.ts";
 import { microFinish } from "../glbCache.ts";
 import { group, type LabModels } from "../labModels.ts";
-import { instrumentScreen, wallStation } from "./details.ts";
+import { display, liveTrace, instrumentScreen, wallStation } from "./details.ts";
 import type { BayRenderContext } from "./types.ts";
 
 export function busway(ctx: BayRenderContext) {
@@ -36,6 +37,23 @@ export function busway(ctx: BayRenderContext) {
 export function analyticalScreen(ctx: BayRenderContext, base: T.Group, id: string, yaw: number) {
   const inset = id === "ftir" ? 0.165 : id === "nmr" ? 0.065 : 0;
   const mount = group(base, -Math.sin(yaw) * inset, 0, -Math.cos(yaw) * inset);
+  const consoleMount = group(base);
+  consoleMount.rotation.y = yaw;
+  const monitor = group(consoleMount, 0.266, 0.28, 0.57 - inset);
+  monitor.rotation.x = -0.37;
+  ctx.models.box(consoleMount, ctx.models.steel, 0.39, 0.14, 0.495 - inset, 0.04, 0.24, 0.066);
+  ctx.models.box(monitor, "#182432", 0, 0, -0.015, 0.48, 0.256, 0.04, 0.014);
+  const read = liveTrace(
+    ctx.models,
+    monitor,
+    ctx.level.stations.find((s) => s.id === id)?.stationType ?? id,
+    0.453,
+    0.228,
+  );
+  ctx.registerUpdate((world, _dt, t) => {
+    const st = world.stations[id];
+    if (st) read(st, world.mode === "ready", t);
+  });
   instrumentScreen(ctx, mount, id, yaw, (st) => {
     const active = st.left > 0;
     switch (id) {
@@ -112,4 +130,43 @@ export function wallDetails(run: T.Group, m: LabModels, side: number) {
       c.fillText("400", 1356, 695);
     },
   );
+}
+
+export function exclusionZone(ctx: BayRenderContext, x: number, z: number, yaw: number) {
+  const m = ctx.models;
+  const room = roomAt(ctx.level, x, z);
+  const paint = m.finish("magnetic boundary", {
+    color: "#ffc04b",
+    emissive: "#f29e1f",
+    emissiveIntensity: 0.34,
+    roughness: 0.78,
+  });
+  const rings = group(ctx.scene, x, 0.006, z);
+  const inside = (dx: number, dz: number) =>
+    !room || (x + dx > room.minX && x + dx < room.maxX && z + dz > room.minZ && z + dz < room.maxZ);
+  for (const r of [1.41, 1.84, 1.91]) {
+    const geo = new T.RingGeometry(r, r + (r === 1.84 ? 0.044 : 0.014), 160);
+    const points = geo.getAttribute("position"),
+      indices = geo.index!,
+      keep: number[] = [];
+    for (let i = 0; i < indices.count; i += 3) {
+      const tri = [indices.getX(i), indices.getX(i + 1), indices.getX(i + 2)];
+      if (tri.every((j) => inside(points.getX(j), -points.getY(j)))) keep.push(...tri);
+    }
+    geo.setIndex(keep);
+    m.surface(rings, paint, geo).rotation.x = -Math.PI / 2;
+  }
+  const dx = Math.sin(yaw) * 1.62,
+    dz = Math.cos(yaw) * 1.62;
+  if (!inside(dx, dz)) return;
+  const label = group(rings, dx, 0.001, dz);
+  label.rotation.y = yaw;
+  const { panel, brush: c, canvas } = display(m, label, 1.04, 0.19, 512, 1);
+  panel.rotation.x = -Math.PI / 2;
+  c.fillStyle = "#2b2b2b";
+  c.fillRect(0, 0, 512, canvas.height);
+  c.fillStyle = "#ffbe38";
+  c.font = "bold 55px Helvetica";
+  c.textAlign = "center";
+  c.fillText("⚠  5 GAUSS", 256, 67);
 }

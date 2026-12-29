@@ -1,14 +1,14 @@
 import * as T from "three";
 import { group, type LabModels } from "../labModels.ts";
-import { roomSize } from "../labRoom.ts";
+import { ceilingAt } from "../labRoom.ts";
 import { instrumentScreen, wallStation } from "./details.ts";
 import type { BayRenderContext } from "./types.ts";
 
 export function hepaTrunk(ctx: BayRenderContext, cabinet: T.Group) {
   const m = ctx.models,
-    top = roomSize(ctx.level).height - cabinet.position.y;
+    top = ceilingAt(ctx.level, cabinet.position.x, cabinet.position.z) - cabinet.position.y;
   const duct = group(cabinet, 0, 0, -0.09);
-  duct.rotation.y = 0.32;
+  duct.rotation.y = ctx.level.lab?.rooms?.length ? 0 : 0.32;
   const gasket = m.finish("HEPA seals", { color: "#355554", roughness: 0.55 });
   m.box(duct, m.steel, 0, 1.657, 0, 1.17, 0.12, 0.61, 0.027);
   m.box(duct, gasket, 0, 1.78, 0, 0.97, 0.126, 0.47, 0.015);
@@ -67,9 +67,12 @@ export function bioScreen(ctx: BayRenderContext, base: T.Group, id: string, yaw:
       const active = st.left > 0;
       switch (id) {
         case "centrifuge": {
+          if (st.needsBalance) return "⚠ BALANCE";
           const speed = active
             ? 14800 * T.MathUtils.smoothstep(st.duration - st.left, 0, 0.5)
-            : 14800;
+            : preview
+              ? 14800
+              : 0;
           return Math.round(speed).toLocaleString("en-US") + " RPM · 4°C";
         }
         case "pipettor":

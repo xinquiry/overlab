@@ -584,6 +584,8 @@ const vial: SampleProfile = { grip: [-0.116, 0.088, 0.085, 0.352], mouth: 0.455 
 const authored: Record<string, SampleProfile> = {
   "": flask,
   extinguisher: vial,
+  fire_sand: { grip: [-0.165, 0.055, 0.267, 0.079], mouth: 0.115 },
+  solvent_org: { grip: [-0.14, 0.095, 0.073, 0.363], mouth: 0.455 },
   photoglow: { ...flask, glow: 0.54 },
   crystal: { grip: [-0.197, 0.041, 0.197, 0.041], mouth: 0.06, dispatch: "dispatchCrystal" },
   precursor: { grip: [-0.161, 0.092, 0.161, 0.092], mouth: 0.28 },
@@ -696,6 +698,8 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
 // Shared shapes keep their geometry and finishes in the room-local LabModels cache.
 type SampleBuilder = (m: LabModels, sample: T.Group, color: string, id: string) => void;
 const sampleBuilders: Record<string, SampleBuilder> = {
+  fire_sand: makeSandScoop,
+  solvent_org: makeSolvent,
   precursor: makeCrucible,
   ln2: makeDewar,
   ceramic: makeBillet,
@@ -718,6 +722,91 @@ const sampleBuilders: Record<string, SampleBuilder> = {
   fraction: makeVial,
   gc_report: makeVial,
 };
+
+function makeSandScoop(m: LabModels, sample: T.Group) {
+  const red = m.finish("scoop enamel", {
+    color: "#e4331f",
+    metalness: 0.48,
+    roughness: 0.3,
+    clearcoat: 0.62,
+  });
+  const bowl = group(sample, -0.023, 0, 0);
+  bowl.scale.x = 1.22;
+  m.lathe(bowl, red, [
+    [0, 0],
+    [0.091, 0],
+    [0.129, 0.083],
+    [0.126, 0.09],
+    [0.118, 0.086],
+    [0.084, 0.009],
+    [0, 0.009],
+  ]);
+  m.ring(bowl, m.steel, 0, 0.087, 0, 0.125, 0.004);
+  m.oval(
+    bowl,
+    m.finish("dry sand", { color: "#ebc079", roughness: 1 }),
+    0,
+    0.077,
+    0,
+    0.119,
+    0.046,
+    0.119,
+  );
+  m.tube(sample, red, 0.239, 0.079, 0, 0.021, 0.227).rotation.z = Math.PI / 2;
+  m.tube(sample, "#682529", 0.271, 0.079, 0, 0.027, 0.159).rotation.z = Math.PI / 2;
+  for (const x of [0.191, 0.35])
+    m.tube(sample, m.steel, x, 0.079, 0, 0.028, 0.008).rotation.z = Math.PI / 2;
+  for (let i = 0; i < 22; i++) {
+    const r = 0.102 * Math.sqrt(i / 22);
+    m.oval(
+      bowl,
+      i % 3 ? "#d8a450" : "#ffe6a4",
+      r * Math.sin(i * 2.4),
+      0.077 + 0.046 * Math.sqrt(1 - (r / 0.119) ** 2),
+      r * Math.cos(i * 2.4),
+      0.004,
+    );
+  }
+  m.bake(sample);
+}
+
+function makeSolvent(m: LabModels, sample: T.Group) {
+  const amber = m.finish("amber glass", {
+    color: "#d88734",
+    clearcoat: 1,
+    roughness: 0.1,
+    transparent: true,
+    opacity: 0.4,
+    depthWrite: false,
+    side: T.DoubleSide,
+  });
+  m.lathe(sample, amber, [
+    [0, 0],
+    [0.114, 0],
+    [0.126, 0.014],
+    [0.126, 0.28],
+    [0.119, 0.31],
+    [0.061, 0.361],
+    [0.061, 0.415],
+    [0.068, 0.42],
+    [0.068, 0.433],
+    [0.055, 0.433],
+  ]);
+  const fill = group(sample);
+  sample.userData.contents = { fill, bottom: 0.013 };
+  m.tube(fill, m.solution("#e59f42"), 0, 0.123, 0, 0.119, 0.22).renderOrder = 1;
+  m.graduations(sample, 0.04, 0.272, () => 0.126);
+  m.ring(sample, m.lip, 0, 0.016, 0, 0.124, 0.004);
+  const cap = group(sample);
+  sample.userData.cap = cap;
+  m.tube(cap, "#233444", 0, 0.424, 0, 0.073, 0.062);
+  m.ring(cap, "#f5e6c1", 0, 0.397, 0, 0.073, 0.004);
+  for (const sign of [-1, 1]) {
+    m.box(sample, "#fff6e3", sign * 0.126, 0.177, 0, 0.004, 0.122, 0.107);
+    m.box(sample, "#c94127", sign * 0.13, 0.177, 0, 0.004, 0.062, 0.062).rotation.x = Math.PI / 4;
+    m.box(sample, "#fff6e3", sign * 0.133, 0.177, 0, 0.004, 0.045, 0.045).rotation.x = Math.PI / 4;
+  }
+}
 
 function makeCrucible(m: LabModels, sample: T.Group, color: string) {
   m.lathe(sample, "#efe3d5", [

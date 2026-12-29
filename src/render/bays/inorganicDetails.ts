@@ -1,6 +1,6 @@
 import * as T from "three";
 import { group, type LabModels } from "../labModels.ts";
-import { roomSize } from "../labRoom.ts";
+import { ceilingAt } from "../labRoom.ts";
 import { instrumentScreen, wallStation } from "./details.ts";
 import type { BayRenderContext } from "./types.ts";
 import type { StationState } from "../../engine/types.ts";
@@ -40,8 +40,8 @@ export function thermalStation(ctx: BayRenderContext, base: T.Group, id: string,
   );
   if (id !== "plasma" && id !== "furnace") return;
   const m = ctx.models,
-    top = roomSize(ctx.level).height;
-  const hood = group(ctx.ceiling, base.position.x, -top, base.position.z);
+    top = ceilingAt(ctx.level, base.position.x, base.position.z);
+  const hood = group(ctx.ceiling, base.position.x, -ctx.ceiling.position.y, base.position.z);
   hood.rotation.y = yaw;
   const steel = m.steel,
     louvers = m.finish("hood vent", { color: "#303942", metalness: 0.6, roughness: 0.32 });

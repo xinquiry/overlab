@@ -1,5 +1,5 @@
 import * as T from "three";
-import type { RoomArchitecturePreset } from "../engine/types.ts";
+import type { RoomArchitecturePreset, RoomZoneSpec, RoomLightingPreset } from "../engine/types.ts";
 import { group, type LabModels } from "./labModels.ts";
 
 // Annex coordinates start at the north glazing. Separate planes of glass,
@@ -482,4 +482,176 @@ export function sunbeams(
     time.value = t;
     strength.value = sun.intensity / base;
   };
+}
+
+// Local +Z points into the room on every facade.
+export function suiteFacade(
+  m: LabModels,
+  wall: T.Group,
+  r: RoomZoneSpec,
+  width: number,
+  north: boolean,
+  glass: T.Material,
+) {
+  const h = r.height ?? 4,
+    { wallColor, accent } = roomPalette(r);
+  const skin = m.finish("cladding/" + wallColor, { color: wallColor, roughness: 0.69 });
+  const trim = m.finish("frame/" + accent, { color: accent, metalness: 0.36, roughness: 0.42 });
+  const window =
+    north &&
+    width > 1 &&
+    r.hasNorthWindow !== false &&
+    !["kiln", "pcr", "nmr-shield"].includes(r.role) &&
+    r.lighting !== "darkroom";
+  const bays = Math.max(1, Math.round(width / 1.48));
+  if (window) {
+    const sill = 1.28,
+      head = h - 0.43;
+    m.box(wall, skin, 0, sill / 2, -0.095, width, sill, 0.19);
+    m.box(wall, skin, 0, h - 0.215, -0.095, width, 0.43, 0.19);
+    m.box(wall, glass, 0, (head + sill) / 2, -0.05, width, head - sill, 0.018);
+    for (const y of [head, head - 0.52, sill]) m.box(wall, trim, 0, y, -0.035, width, 0.063, 0.14);
+    m.box(wall, m.steel, 0, sill - 0.04, 0, width, 0.044, 0.32);
+    for (let i = 0; i <= bays; i++)
+      m.box(
+        wall,
+        trim,
+        width * (i / bays - 0.5),
+        (head + sill) / 2,
+        -0.035,
+        0.065,
+        head - sill,
+        0.14,
+      );
+  } else {
+    m.box(wall, skin, 0, h / 2, -0.095, width, h, 0.19);
+    for (let i = 1; i < bays; i++)
+      m.box(wall, "#859098", width * (i / bays - 0.5), h / 2, 0, 0.009, h, 0.006);
+    m.box(wall, trim, 0, 1.23, 0, width, 0.091, 0.029);
+    m.box(wall, m.steel, 0, 1.16, 0, width, 0.013, 0.02);
+    if (north && width > 1.8) {
+      for (const y of [h - 0.36, h - 0.53])
+        m.tube(wall, m.steel, 0, y, 0.082, 0.058, width).rotation.z = Math.PI / 2;
+      for (let i = 0; i < bays; i++) {
+        const x = width * ((i + 0.5) / bays - 0.5);
+        m.box(wall, trim, x, h - 0.46, 0.088, 0.064, 0.41, 0.2);
+        m.box(wall, "#29343c", x, h - 1.01, 0.045, 0.89, 0.44, 0.09);
+        for (let j = -3; j <= 3; j++)
+          m.box(wall, m.steel, x, h - 1.01 + j * 0.052, 0.1, 0.8, 0.021, 0.042).rotation.x = 0.46;
+        m.box(wall, m.light(accent), x, h - 1.29, 0.04, 0.8, 0.028, 0.064);
+      }
+    }
+  }
+  m.box(wall, trim, 0, 0.082, 0, width, 0.164, 0.06);
+  m.box(wall, m.steel, 0, 0.173, 0, width, 0.018, 0.055);
+  m.box(wall, trim, 0, h - 0.084, 0, width, 0.168, 0.12);
+  m.bake(wall);
+  return window;
+}
+
+const palettes: Record<RoomZoneSpec["role"], [string, string, string, RoomLightingPreset]> = {
+  prep: ["#fff3d8", "#efece2", "#357e88", "daylight"],
+  synthesis: ["#b4b8b8", "#cdc9bd", "#ae6230", "warm-industrial"],
+  kiln: ["#a09a92", "#ad9883", "#e66e2e", "warm-industrial"],
+  cryo: ["#bbdef0", "#cfdfeb", "#2e86bf", "sterile-cool"],
+  cleanroom: ["#dcfffa", "#e4f4f3", "#209f9b", "sterile-cool"],
+  airlock: ["#cae2df", "#d9e9ec", "#0ba896", "sterile-cool"],
+  pcr: ["#576b85", "#44556c", "#729fc8", "darkroom"],
+  "nmr-shield": ["#545970", "#424b59", "#d28a46", "darkroom"],
+  corridor: ["#8192a3", "#69798d", "#46bad6", "night-hub"],
+};
+export function roomPalette(r: RoomZoneSpec) {
+  const [floor, wall, accent, lighting] = palettes[r.role];
+  return {
+    floorColor: r.floorColor ?? floor,
+    wallColor: r.wallColor ?? wall,
+    accent,
+    lighting: r.lighting ?? lighting,
+  };
+}
+
+export function suiteLighting(m: LabModels, roof: T.Group, room: T.Group, r: RoomZoneSpec) {
+  const { lighting } = roomPalette(r),
+    w = r.maxX - r.minX,
+    d = r.maxZ - r.minZ;
+  const dark = lighting === "darkroom",
+    hub = lighting === "night-hub",
+    hot = lighting === "warm-industrial",
+    clean = lighting === "sterile-cool";
+  const color = hot
+    ? "#ffb368"
+    : dark
+      ? "#799ce5"
+      : hub
+        ? "#64ccff"
+        : clean
+          ? "#b4f3ff"
+          : "#fff8e9";
+  const lamp = m.finish("diffuser/" + lighting, {
+    color,
+    emissive: color,
+    emissiveIntensity: dark ? 1.15 : 2.7,
+  });
+  const x = (r.maxX + r.minX) / 2,
+    z = (r.maxZ + r.minZ) / 2,
+    h = r.height ?? 4;
+  const fill = new T.PointLight(
+    color,
+    dark ? 3 : hub ? 12 : hot ? 25 : clean ? 21 : 17,
+    Math.min(w, d) * 0.88 + 1.6,
+    1.65,
+  );
+  fill.position.set(x, h - 0.72, z);
+  room.add(fill);
+  const grid = group(roof, x, h - roof.position.y, z);
+  m.box(grid, dark || hub ? "#283543" : hot ? "#988e7e" : "#e4e8e9", 0, 0.05, 0, w, 0.1, d);
+  for (let i = 1; i < Math.round(w); i++)
+    m.box(grid, "#788994", w * (i / Math.round(w) - 0.5), 0, 0, 0.014, 0.016, d);
+  for (let i = 1; i < Math.round(d); i++)
+    m.box(grid, "#788994", 0, 0, d * (i / Math.round(d) - 0.5), w, 0.016, 0.014);
+  for (const side of [-1, 1]) {
+    if (hub) {
+      m.box(grid, "#293849", side * (w / 2 - 0.22), -0.08, 0, 0.43, 0.16, d);
+      m.box(grid, lamp, side * (w / 2 - 0.47), -0.036, 0, 0.089, 0.07, d);
+      m.box(grid, lamp, 0, -0.036, side * (d / 2 - 0.34), w - 0.96, 0.07, 0.089);
+      continue;
+    }
+    if (hot) {
+      m.tube(grid, m.steel, side * 0.41 * w, -0.21, 0, 0.154, d).rotation.x = Math.PI / 2;
+      for (let i = -2; i <= 2; i++)
+        m.tube(grid, "#464a4c", side * 0.41 * w, -0.21, d * i * 0.19, 0.173, 0.046).rotation.x =
+          Math.PI / 2;
+    }
+    for (const row of [-1, 0, 1]) {
+      const fixture = group(grid, side * w * 0.223, -0.027, row * d * 0.324);
+      if (hot) {
+        m.tube(fixture, m.steel, 0, -0.18, 0, 0.026, 0.4);
+        m.tube(fixture, "#454548", 0, -0.47, 0, 0.155, 0.23, 0.356);
+        m.tube(fixture, lamp, 0, -0.588, 0, 0.322, 0.018);
+      } else if (dark) {
+        m.tube(fixture, "#131c2a", 0, 0, 0, 0.194, 0.08);
+        m.tube(fixture, lamp, 0, -0.042, 0, 0.118, 0.01);
+      } else {
+        m.box(fixture, m.steel, 0, 0, 0, 1.5, 0.064, clean ? 0.93 : 0.42);
+        if (clean) {
+          m.box(fixture, "#576577", 0, -0.034, 0, 1.38, 0.012, 0.72);
+          for (let j = -7; j <= 7; j++)
+            m.box(fixture, "#c5d9dc", 0, -0.046, j * 0.045, 1.36, 0.018, 0.021);
+        }
+        for (const s of [-1, 1])
+          m.box(
+            fixture,
+            lamp,
+            0,
+            -0.045,
+            s * (clean ? 0.4 : 0.092),
+            1.41,
+            0.027,
+            clean ? 0.07 : 0.145,
+          );
+      }
+    }
+  }
+  m.bake(grid);
+  grid.traverse((o) => (o.castShadow = false));
 }
