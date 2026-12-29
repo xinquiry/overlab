@@ -575,7 +575,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         const close = smooth(p, 0.19, 0.25) - smooth(p, 0.78, 0.82);
         const stutter = alert ? 0.04 * Math.sin(Math.floor(t * 14) * 13) : 0;
         sweepPhase += dt * (fast ? 2.7 + 5 * reset : 0.94);
-        const idleYaw = 0.46 + 0.46 * Math.sin(sweepPhase) + stutter;
+        const idleYaw = 0.35 + 0.35 * Math.sin(sweepPhase) + stutter;
         const yaw = lerp(idleYaw, lerp(pickupYaw, dropYaw, swing), active);
         const slide = trip?.item === "ir_profile";
         const tube = trip?.item === "nmr_spectrum";
@@ -615,7 +615,9 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
           reach.copy(pickup ? origin : target).sub(tip);
           reach.y += neck + (pickup ? 0 : 0.12);
           reach.multiplyScalar(pickup ? gripTravel : extend);
-          reach.y += 0.74 * Math.sin(extend * Math.PI);
+          // Keep the wrist below the shield door header throughout extension and retraction.
+          const throughShield = trip?.toStationId === ctx.level.magneticHazard?.targetStationId;
+          reach.y += (throughShield ? 0.12 : 0.74) * Math.sin(extend * Math.PI);
           tip.add(reach);
           fore.node.getWorldQuaternion(rotation);
           reach.applyQuaternion(rotation.invert()).divideScalar(scale);

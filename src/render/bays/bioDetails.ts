@@ -4,10 +4,12 @@ import { ceilingAt } from "../labRoom.ts";
 import { instrumentScreen, wallStation } from "./details.ts";
 import type { BayRenderContext } from "./types.ts";
 
-export function hepaTrunk(ctx: BayRenderContext, cabinet: T.Group) {
-  const m = ctx.models,
-    top = ceilingAt(ctx.level, cabinet.position.x, cabinet.position.z) - cabinet.position.y;
-  const duct = group(cabinet, 0, 0, -0.09);
+export function hepaTrunk(ctx: BayRenderContext, cabinet: T.Group, height = 1.62) {
+  const m = ctx.models;
+  const rise = height - 1.62;
+  const top =
+    ceilingAt(ctx.level, cabinet.position.x, cabinet.position.z) - cabinet.position.y - rise;
+  const duct = group(cabinet, 0, rise, -0.09);
   duct.rotation.y = ctx.level.lab?.rooms?.length ? 0 : 0.32;
   const gasket = m.finish("HEPA seals", { color: "#355554", roughness: 0.55 });
   m.box(duct, m.steel, 0, 1.657, 0, 1.17, 0.12, 0.61, 0.027);

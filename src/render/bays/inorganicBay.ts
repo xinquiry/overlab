@@ -1,4 +1,4 @@
-import { suiteProps } from "./details.ts";
+import { digital, suiteProps } from "./details.ts";
 import { wallDetails, thermalStation, cryoManifold } from "./inorganicDetails.ts";
 import * as T from "three";
 import type { StationState } from "../../engine/types.ts";
@@ -146,7 +146,7 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
     });
   },
 
-  buildProcessorStation(ctx, spec, base, _anchor, pos, updateCommon) {
+  buildProcessorStation(ctx, spec, base, _anchor, pos, updateCommon, statusLed) {
     const { models: m, captureJoint, setJointValue, vfx } = ctx;
     const id = spec.id;
     const imp = ctx.getStationImpulse(spec.id);
@@ -159,7 +159,7 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       parent = base,
     ) => {
       rotation = dockYaw(ctx.level, id, pos[0], pos[1], rotation);
-      thermalStation(ctx, base, id, rotation);
+      if (id !== "glovebox") thermalStation(ctx, base, id, rotation);
       let animate: Animate | undefined;
       let closeDelay = 0;
       ctx.loadGlbInto(
@@ -170,7 +170,8 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         (root) => {
           animate = setup(root);
         },
-        0.037,
+        base.position.y === 0 ? 0 : 0.037,
+        id !== "glovebox",
       );
       ctx.registerUpdate((world, dt, t) => {
         const st = world.stations[id];
@@ -380,101 +381,118 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         };
       });
     } else if (spec.stationType === "glovebox") {
-      // The transfer lock projects south. Centre the cabinet feet on the
-      // tray so the gauntlets and the open hatch both stay over the bench.
-      const slot = group(base, 0, 0, 0.11);
-      mount(
-        "glovebox.glb",
-        1.34,
-        -Math.PI / 2,
-        (root) => {
-          const upper = captureJoint(root, "maincap_link", [0, 0, 1], "revolute");
-          const lower = captureJoint(root, "smallcap_link", [0, 0, 1], "revolute");
-          const grip = captureJoint(root, "spinner_link", [1, 0, 0], "continuous");
-          const screen = captureJoint(root, "console_link", [0, 1, 0], "revolute");
-          const knob = captureJoint(root, "trim_link", [0, 1, 0], "revolute");
-          setJointValue(screen, 0.32);
-          if (screen) ctx.registerHandTarget(id, group(screen.node, 0.15, 0, 0.039));
-          ctx.registerInlet(id, group(root, 1.067, 1.242, -0.215));
-
-          const strip = illuminatedFinish(ctx, root, "Violet work strip");
-          strip?.emissive.set("#10b981");
-          const led = m.finish("argon purge", { color: "#afffe5", emissive: "#28ffac" });
-          const sweep = m.box(root, led, -0.15, 1.695, 0.145, 0.19, 0.021, 0.019, 0.008);
-          const light = new T.PointLight("#10ffac", 0, 0.95);
-          root.add(light);
-
-          // Raise the mould above the lower window frame, between the glove ports.
-          const mould = group(root, -0.15, 0.871, 0.025);
-          m.tube(mould, m.steel, 0, 0.056, 0, 0.133, 0.112, 0.118);
-          m.box(mould, "#263940", 0, 0.126, 0, 0.431, 0.04, 0.245, 0.013);
-          const clay = new T.Color("#d65421");
-          const emerald = new T.Color("#08d58b");
-          const alloy = m.finish("doped ingot", { flatShading: true, clearcoat: 0.6 });
-          const ingot = group(mould, 0, 0.146, 0);
-          const bar = m.lathe(
-            ingot,
-            alloy,
-            [
-              [0, 0],
-              [0.16, 0],
-              [0.17, 0.016],
-              [0.12, 0.138],
-              [0.11, 0.15],
-              [0, 0.15],
-            ],
-            4,
-          );
-          bar.rotation.y = Math.PI / 4;
-          bar.scale.set(1.5, 1, 0.81);
-          ingot.rotation.y = 0.15;
-          for (const x of [-0.061, -0.041, 0.068])
-            m.box(ingot, m.steel, x, 0.151, 0, 0.007, 0.002, 0.079);
-          let angle = 0;
-          return (st, dt, t, preview, active, loading, progress) => {
-            const { insert, assist } = imp;
-            const hatch = loading ? 1 : preview ? 0.55 : T.MathUtils.smoothstep(insert, 0.55, 1);
-            setJointValue(upper, 1.32 * hatch, dt, 23);
-            setJointValue(lower, 1.1 * hatch ** 2, dt, 28);
-            angle += dt * ((active ? 2.2 : 0) + 35 * assist ** 3);
-            setJointValue(grip, angle);
-            setJointValue(
-              knob,
-              active || st.ready ? Math.min(1.4, 0.32 * st.taps + 0.42 * assist) : 0,
-              dt,
-              16,
+      mount("glovebox.glb", 1.9, Math.PI / 2, (root) => {
+        const pickBox = ctx.registerModelPickBox(id, root);
+        const cabinet = pickBox.clone();
+        // The extended gauntlets and transfer lock are well outside the four feet.
+        for (const x of [-0.73, 0.43])
+          for (const z of [-0.54, 0.14]) m.contact(root, x, z, 0.27, 0.27);
+        root.traverse((part) => {
+          if (part instanceof T.Mesh && part.material.name === "Status LED")
+            part.material = statusLed;
+        });
+        const upper = captureJoint(root, "maincap_link", [0, 0, 1], "revolute");
+        const lower = captureJoint(root, "smallcap_link", [0, 0, 1], "revolute");
+        const grip = captureJoint(root, "spinner_link", [1, 0, 0], "continuous");
+        const screen = captureJoint(root, "console_link", [0, 1, 0], "revolute");
+        const knob = captureJoint(root, "trim_link", [0, 1, 0], "revolute");
+        setJointValue(screen, -0.32);
+        // The pressure display follows the hinged console, including its touch target.
+        if (screen) {
+          const face = group(screen.node, 0.15, 0, 0.041);
+          const set = digital(m, face, 0.214, 0.085);
+          ctx.registerHandTarget(id, face);
+          ctx.registerUpdate((world) => {
+            const st = world.stations[id];
+            const fault = st?.onFire || st?.charred;
+            set(
+              fault
+                ? "OFFLINE"
+                : world.stations.argon_valve?.safetyEnabled
+                  ? "Ar 99.99%"
+                  : "Ar OFF",
+              !!fault,
             );
+          });
+        }
+        ctx.registerInlet(id, group(root, 1.067, 1.242, -0.215));
 
-            const phase = Math.sin(5 * t);
-            const power =
-              (active ? 0.86 + 0.16 * phase : st.ready ? 0.68 : preview ? 0.5 : 0.04) +
-              1.35 * assist +
-              0.52 * insert;
-            if (strip) strip.emissiveIntensity = power * 3;
-            sweep.visible = active || assist > 0 || preview;
-            sweep.position.x = -0.15 + 0.41 * phase;
-            led.emissiveIntensity = power * 4;
-            light.position.set(sweep.visible ? sweep.position.x : -0.15, 1.36, 0.115);
-            light.intensity = power * 0.23;
-            ingot.visible = preview || active || st.ready;
-            const blend = preview
-              ? 1
-              : T.MathUtils.smoothstep(Math.max(progress, st.taps / 3), 0, 1);
-            alloy.color.lerpColors(clay, emerald, blend);
-            alloy.emissive.copy(alloy.color);
-            alloy.metalness = 0.12 + 0.74 * blend;
-            alloy.roughness = 0.66 - 0.48 * blend;
-            alloy.emissiveIntensity = 0.29 + 0.18 * Math.sin(9 * t) + assist;
-            ingot.scale.y = 1.28 - 0.28 * blend - 0.16 * assist ** 4;
-          };
-        },
-        slot,
-      );
+        const strip = illuminatedFinish(ctx, root, "Violet work strip");
+        strip?.emissive.set("#10b981");
+        const led = m.finish("argon purge", { color: "#afffe5", emissive: "#28ffac" });
+        const sweep = m.box(root, led, -0.15, 1.695, 0.145, 0.19, 0.021, 0.019, 0.008);
+        const light = new T.PointLight("#10ffac", 0, 0.95);
+        root.add(light);
+
+        // Raise the mould above the lower window frame, between the glove ports.
+        const mould = group(root, -0.15, 0.871, 0.025);
+        m.tube(mould, m.steel, 0, 0.056, 0, 0.133, 0.112, 0.118);
+        m.box(mould, "#263940", 0, 0.126, 0, 0.431, 0.04, 0.245, 0.013);
+        const clay = new T.Color("#d65421");
+        const emerald = new T.Color("#08d58b");
+        const alloy = m.finish("doped ingot", { flatShading: true, clearcoat: 0.6 });
+        const ingot = group(mould, 0, 0.146, 0);
+        const bar = m.lathe(
+          ingot,
+          alloy,
+          [
+            [0, 0],
+            [0.16, 0],
+            [0.17, 0.016],
+            [0.12, 0.138],
+            [0.11, 0.15],
+            [0, 0.15],
+          ],
+          4,
+        );
+        bar.rotation.y = Math.PI / 4;
+        bar.scale.set(1.5, 1, 0.81);
+        ingot.rotation.y = 0.15;
+        for (const x of [-0.061, -0.041, 0.068])
+          m.box(ingot, m.steel, x, 0.151, 0, 0.007, 0.002, 0.079);
+        let angle = 0;
+        return (st, dt, t, preview, active, loading, progress) => {
+          const { insert, assist } = imp;
+          const hatch = loading ? 1 : preview ? 0.55 : T.MathUtils.smoothstep(insert, 0.55, 1);
+          setJointValue(upper, 1.32 * hatch, dt, 23);
+          setJointValue(lower, 1.1 * hatch ** 2, dt, 28);
+          if (upper) {
+            upper.node.updateWorldMatrix(true, false);
+            pickBox.copy(cabinet).expandByObject(upper.node);
+          }
+          angle += dt * ((active ? 2.2 : 0) + 35 * assist ** 3);
+          setJointValue(grip, angle);
+          setJointValue(
+            knob,
+            active || st.ready ? Math.min(1.4, 0.32 * st.taps + 0.42 * assist) : 0,
+            dt,
+            16,
+          );
+
+          const phase = Math.sin(5 * t);
+          const power =
+            (active ? 0.86 + 0.16 * phase : st.ready ? 0.68 : preview ? 0.5 : 0.04) +
+            1.35 * assist +
+            0.52 * insert;
+          if (strip) strip.emissiveIntensity = power * 3;
+          sweep.visible = active || assist > 0 || preview;
+          sweep.position.x = -0.15 + 0.41 * phase;
+          led.emissiveIntensity = power * 4;
+          light.position.set(sweep.visible ? sweep.position.x : -0.15, 1.36, 0.115);
+          light.intensity = power * 0.23;
+          ingot.visible = preview || active || st.ready;
+          const blend = preview ? 1 : T.MathUtils.smoothstep(Math.max(progress, st.taps / 3), 0, 1);
+          alloy.color.lerpColors(clay, emerald, blend);
+          alloy.emissive.copy(alloy.color);
+          alloy.metalness = 0.12 + 0.74 * blend;
+          alloy.roughness = 0.66 - 0.48 * blend;
+          alloy.emissiveIntensity = 0.29 + 0.18 * Math.sin(9 * t) + assist;
+          ingot.scale.y = 1.28 - 0.28 * blend - 0.16 * assist ** 4;
+        };
+      });
     } else if (spec.stationType === "plasma") {
-      // The RF cleaner is wider than the side tray. Keep its rubber feet
-      // inside the lip and leave room for the status LED at the rear corner.
-      const slot = group(base, -0.06);
-      slot.scale.x = 0.91;
+      // Leave room for the folded readout and the chamber door at the front.
+      const slot = group(base, 0.06);
       mount(
         "plasma_cleaner.glb",
         0.44,

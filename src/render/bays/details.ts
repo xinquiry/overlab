@@ -1,4 +1,4 @@
-import { counterHeight } from "../labRoom.ts";
+import { counterHeight, labSink } from "../labRoom.ts";
 import * as T from "three";
 import { group, type LabModels } from "../labModels.ts";
 
@@ -304,6 +304,8 @@ export function suiteProps(ctx: BayRenderContext) {
     z,
     r: id === "deliver" ? 2 : 1.05,
   }));
+  const sink = labSink(ctx.level);
+  if (sink) occupied.push({ x: sink.x, z: sink.z, r: 0.55 });
   for (const p of lab.portals ?? []) occupied.push({ x: p.x, z: p.z, r: p.width / 2 + 0.48 });
   let count = 0;
   for (const bench of lab.benches ?? []) {

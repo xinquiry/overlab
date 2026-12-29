@@ -10,6 +10,7 @@ import {
   counterHeight,
   roomSize,
   benchAt,
+  labSink,
   roomAt,
   suiteWalls,
   portalCuts,
@@ -379,7 +380,7 @@ export class SciFiLabRenderer {
       captureJoint,
       setJointValue,
       createSpillTray: this.createSpillTray.bind(this),
-      addStationPickBox: this.addStationPickBox.bind(this),
+      registerModelPickBox: this.registerModelPickBox.bind(this),
       addPropPickBox: this.addPropPickBox.bind(this),
       registerUpdate: (fn) => this.updates.push(fn),
       getStationImpulse: (id) => this.stationImpulses.get(id) ?? idle,
@@ -1128,6 +1129,7 @@ export class SciFiLabRenderer {
     // Draw identical cabinet fronts and handles as instances. Baking copies
     // every vertex of hundreds of rounded drawers on each bay switch.
     const cabinets = group(room);
+    const sink = labSink(this.level);
     const buildCabinetBench = (
       id: string,
       x: number,
@@ -1142,16 +1144,8 @@ export class SciFiLabRenderer {
       if (z < -3 || Math.abs(angle) === Math.PI / 2) manifold(m, b, w, d);
       m.box(b, recessMat, 0, 0.075, 0, w - 0.14, 0.15, d - 0.18);
       m.box(b, cabinetMat, 0, 0.51, 0, w - 0.06, 0.74, d - 0.1, 0.015);
-      if (!rooms?.length && id === "south-wall") {
-        const locations: Record<string, number> = {
-          "organic-01": -1.85,
-          "inorganic-02": 2.05,
-          "bio-03": -1.75,
-          "robot-04": -2.25,
-        };
-        const deliveryX = this.level.lab?.positions.deliver?.[0] ?? 0;
-        const sinkX = locations[this.level.id] ?? (deliveryX < 0 ? 2.05 : -1.85);
-        const sinkZ = z - 0.09;
+      if (sink && id === sink.id) {
+        const { x: sinkX, z: sinkZ } = sink;
         // The slab is extruded along +Y after rotation. Shape Y maps to local -Z.
         const local = b.worldToLocal(new T.Vector3(sinkX, counterHeight, sinkZ));
         const slab = new T.Shape();
@@ -1751,7 +1745,8 @@ export class SciFiLabRenderer {
       frame.name = p.id;
       if (alongZ) frame.rotation.y = -Math.PI / 2;
       const casing = mag ? copper : fire ? steel : m.steel;
-      const top = hatch ? 1.92 : 2.38,
+      // The transfer arm passes through the shield opening with the wrist raised.
+      const top = hatch ? 1.92 : mag ? 3.04 : 2.38,
         bottom = hatch ? counterHeight : 0;
       const block = (y: number, h: number, width: number, depth: number) =>
         this.pickBox(p.x, y, p.z, alongZ ? depth : width, h, alongZ ? width : depth);
@@ -1850,9 +1845,13 @@ export class SciFiLabRenderer {
           965,
         );
       }
+      // Sliding glass runs outside the fixed glazing and jambs. Opaque walls
+      // conceal their leaves in a pocket within the partition.
+      const track = p.kind === "sliding-glass" ? 0.21 : 0;
+      if (track) m.box(frame, casing, 0, top + 0.022, track - 0.04, w * 2, 0.044, 0.19);
       m.bake(frame);
       const leaves = [-1, 1].map((sign) => {
-        const leaf = group(frame, (sign * w) / 4, 0, 0);
+        const leaf = group(frame, (sign * w) / 4, 0, track);
         const width = w / 2;
         if (fire || mag) {
           const material = mag ? copper : steel;
@@ -1874,14 +1873,24 @@ export class SciFiLabRenderer {
           for (const y of [1.11, 1.27])
             m.box(leaf, air ? "#67cabe" : "#c8dfe5", 0, y, 0, width, 0.058, 0.033);
         }
-        m.box(leaf, casing, (-sign * width) / 2, top / 2, 0, 0.036, top, 0.105);
+        m.box(leaf, casing, -sign * (width / 2 - 0.018), top / 2, 0, 0.036, top, 0.105);
         m.bake(leaf);
-        const box = block(0, top, width, 0.07);
+        const box = block(0, top, width, 0.105);
+        box.translate(new T.Vector3(alongZ ? -track : 0, 0, alongZ ? 0 : track));
         this.partitionBounds.push(box);
         return { leaf, box, sign };
       });
       this.updates.push((world, _dt, t) => {
-        const open = world.doorOpen[p.id] ?? 0;
+        let open = world.doorOpen[p.id] ?? 0;
+        const transfer = world.robotTransfer;
+        if (
+          mag &&
+          transfer &&
+          transfer.toStationId === this.level.magneticHazard?.targetStationId
+        ) {
+          const phase = transfer.elapsed / transfer.duration;
+          open = Math.max(open, smooth(phase, 0.25, 0.5) - smooth(phase, 0.9, 1));
+        }
         led.emissive.setHex(open > 0.1 ? 0x20ffc3 : fire || mag ? 0xff8416 : 0x17dbff);
         led.emissiveIntensity = air && open > 0.1 ? 2.4 + 1.5 * Math.sin(10 * t) : 1.6;
         for (const { leaf, sign, box } of leaves) {
@@ -2054,6 +2063,17 @@ export class SciFiLabRenderer {
     this.mounts.push(mount);
   }
 
+  // Measure the seated model in world space, before moving joints or adding effects.
+  private registerModelPickBox(stationId: string, ...parts: T.Object3D[]) {
+    const box = new T.Box3();
+    for (const part of parts) {
+      part.updateWorldMatrix(true, false);
+      box.expandByObject(part);
+    }
+    this.stationBounds.push({ stationId, box });
+    return box;
+  }
+
   private addStationPickBox(stationId: string, x: number, z: number, w = 1.35, h = 1.5, d = 1.2) {
     this.stationBounds.push({ stationId, box: this.pickBox(x, counterHeight, z, w, h, d) });
   }
@@ -2094,23 +2114,18 @@ export class SciFiLabRenderer {
     const m = this.models,
       id = spec.id;
     const { x, y, z } = base.position;
+    base.rotation.y = dockYaw(this.level, id, x, z, 0);
     const bucket = spec.kind === "sand_bucket",
       gas = /argon|gas/.test(id),
       bsc = /bsc|biosafety/.test(id),
       hood = id.includes("fume_hood");
-    const height = bucket ? 0.62 : gas ? 1.52 : bsc ? 1.62 : hood ? 1.42 : 0.47;
-    const width = bucket ? 0.59 : gas ? 0.53 : bsc || hood ? 1.24 : 0.61;
-    this.stationBounds.push({ stationId: id, box: this.pickBox(x, y, z, width, height, width) });
-    const target = group(
-      base,
-      0,
-      height * (bucket ? 0.55 : gas ? 0.96 : 0.78),
-      bucket ? 0 : gas ? 0.06 : bsc ? 0.32 : hood ? 0.54 : 0.16,
-    );
+    const height = bucket ? 0.62 : gas ? 1.58 : bsc ? 2.05 : hood ? 1.42 : 0.47;
+    const target = group(base, 0, height * 0.55, bucket ? 0 : 0.16);
     this.handTargets.set(id, target);
     this.inlets.set(id, target);
     if (bucket) {
       this.loadGlbInto(base, "fire_sand_bucket.glb", height, 0, (root) => {
+        this.registerModelPickBox(id, root);
         const red = m.finish("fire enamel", {
           color: "#db2417",
           metalness: 0.28,
@@ -2144,6 +2159,7 @@ export class SciFiLabRenderer {
       outer: JointRig | undefined;
     if (gas) {
       this.loadGlbInto(base, "gas_cylinder.glb", height, 0, (root) => {
+        this.registerModelPickBox(id, root);
         wheel = captureJoint(root, "wheel_link", [0, 1, 0], "revolute");
         upper = captureJoint(root, "upper_link", [0, 0, 1], "revolute");
         outer = captureJoint(root, "outer_link", [0, 0, 1], "revolute");
@@ -2152,16 +2168,33 @@ export class SciFiLabRenderer {
           const { x, y, z } = gauge.restPos;
           m.ring(gauge.node.parent!, led, x, y, z + 0.005, 0.031, 0.0035).rotation.x = 0;
         }
-        if (wheel) m.box(wheel.node, "#fff2bf", 0, 0.008, 0.019, 0.005, 0.003, 0.032);
+        if (wheel) {
+          wheel.node.add(target);
+          target.position.set(0, 0.008, 0);
+          m.box(wheel.node, "#fff2bf", 0, 0.008, 0.019, 0.005, 0.003, 0.032);
+        }
+        m.ring(root, led, 0, 0.004, 0, 0.18, 0.004);
       });
-      m.ring(base, led, 0, 0.078, 0, 0.205, 0.008);
     } else if (hood || bsc) {
       if (hood) exhaust(this.bay, base);
-      else hepaTrunk(this.bay, base);
+      else hepaTrunk(this.bay, base, height);
+      // Stand the hood strip off the side posts to clear the sliding sash.
+      const rail = group(base, 0, bsc ? 1.72 : 1.36, bsc ? 0.336 : 0.565);
+      if (hood)
+        for (const side of [-1, 1]) {
+          m.box(rail, m.steel, side * 0.55, 0, 0, 0.13, 0.065, 0.055);
+          m.box(rail, m.steel, side * 0.59, 0, -0.094, 0.028, 0.065, 0.17);
+        }
       this.loadGlbInto(base, bsc ? "biosafety_cabinet.glb" : "fume_hood.glb", height, 0, (root) => {
+        this.registerModelPickBox(id, root, rail);
         sash = bsc
           ? captureJoint(root, "sash_lift_link", [0, 0.987688, -0.156434], "prismatic")
           : captureJoint(root, "sash_link", [0, 1, 0], "prismatic");
+        const control = bsc ? root.getObjectByName("key_blower_link") : sash?.node;
+        if (control) {
+          control.add(target);
+          target.position.set(0, 0, bsc ? 0.003 : 0.048);
+        }
         root.traverse((node) => {
           if (
             node instanceof T.Mesh &&
@@ -2170,7 +2203,6 @@ export class SciFiLabRenderer {
             node.material = led;
         });
       });
-      const rail = group(base, 0, bsc ? 1.17 : 1.36, bsc ? 0.308 : 0.53);
       m.box(rail, "#253742", 0, 0, 0, 0.98, 0.086, 0.074, 0.012);
       for (let i = -5; i <= 5; i++) m.box(rail, led, i * 0.078, 0, 0.04, 0.068, 0.019, 0.01);
       const flow = group(base);
@@ -2186,10 +2218,11 @@ export class SciFiLabRenderer {
       this.updates.push((world, _dt, t) => {
         const phase = (t * 0.92) % 1;
         flow.visible = !!world.stations[id]?.safetyEnabled;
-        flow.position.y = bsc ? 1.01 - phase * 0.38 : 0.24 + phase * 0.63;
+        flow.position.y = bsc ? 1.21 - phase * 0.44 : 0.32 + phase * 0.55;
         air.opacity = 0.42 * Math.sin(phase * Math.PI);
       });
     } else {
+      this.stationBounds.push({ stationId: id, box: this.pickBox(x, y, z, 0.61, height, 0.61) });
       m.box(base, m.steel, 0, 0.205, 0, 0.58, 0.41, 0.29, 0.03);
       m.box(base, "#24303e", 0, 0.21, 0.147, 0.48, 0.32, 0.024, 0.012);
       const rocker = group(base, 0, 0.21, 0.173);
@@ -2219,11 +2252,11 @@ export class SciFiLabRenderer {
 
   private buildRealisticStation(spec: LevelStationSpec, [x, z]: [number, number]): void {
     const m = this.models;
-    const base = group(this.scene, x, counterHeight, z);
     const bench = benchAt(this.level, x, z);
     const sideBench = bench && Math.abs(Math.sin(bench.angle ?? 0)) > 0.95;
     const safety = spec.kind === "safety_control" || spec.kind === "sand_bucket";
-    if (safety && !bench) base.position.y = 0;
+    const floorStanding = !bench && (safety || spec.kind === "processor");
+    const base = group(this.scene, x, floorStanding ? 0 : counterHeight, z);
     if (sideBench && !this.level.lab?.rooms?.length) {
       x = bench.x + Math.sin(bench.angle ?? 0) * (bench.d / 2 - 0.57);
       base.position.x = x;
@@ -2231,22 +2264,28 @@ export class SciFiLabRenderer {
     const anchor = base.getWorldPosition(new T.Vector3());
     this.stationAnchors.set(spec.id, anchor);
     const impulse = this.bay.getStationImpulse(spec.id);
-    this.updates.push(() => {
-      const kick = impulse.insert * Math.cos((1 - impulse.insert) * 11) * 0.048;
-      base.scale.set(1 + kick * 0.45, 1 - kick, 1 + kick * 0.45);
-    });
+    if (!floorStanding && spec.kind !== "deliver")
+      this.updates.push(() => {
+        const kick = impulse.insert * Math.cos((1 - impulse.insert) * 11) * 0.048;
+        base.scale.set(1 + kick * 0.45, 1 - kick, 1 + kick * 0.45);
+      });
     const accent = spec.tint ?? this.level.theme.accentColor;
 
     if (safety) {
-      base.rotation.y = dockYaw(this.level, spec.id, x, z, bench?.angle ?? 0);
       this.mountSafety(base, spec);
       return;
     }
-    if (spec.kind === "source") this.addStationPickBox(spec.id, x, z, 1.24, 0.36, 0.88);
+    const yaw = dockYaw(this.level, spec.id, x, z, bench?.angle ?? 0);
+    const side = Math.abs(Math.sin(yaw)) > 0.95;
+    if (spec.kind === "source")
+      this.addStationPickBox(spec.id, x, z, side ? 0.88 : 1.24, 0.36, side ? 1.24 : 0.88);
     else if (spec.kind === "tray") this.addStationPickBox(spec.id, x, z, 1, 0.4, 0.86);
-    else if (spec.kind === "bin") this.addStationPickBox(spec.id, x, z, 1.02, 0.68, 0.86);
+    else if (spec.kind === "bin")
+      this.addStationPickBox(spec.id, x, z, side ? 0.86 : 1.02, 0.68, side ? 1.02 : 0.86);
     else if (spec.kind === "extinguisher") this.addStationPickBox(spec.id, x, z, 0.68, 0.9, 0.68);
-    else this.addStationPickBox(spec.id, x, z, spec.kind === "deliver" ? 1.65 : 1.3, 1.45, 1.25);
+    else if (spec.kind === "breaker") this.addStationPickBox(spec.id, x, z, 0.9, 0.52, 0.9);
+    else if (spec.kind === "deliver") this.addStationPickBox(spec.id, x, z, 2.1, 1.52, 1.42);
+    else if (!floorStanding) this.addStationPickBox(spec.id, x, z, 1.3, 1.45, 1.25);
 
     if (spec.kind === "processor") {
       const fireLight = new T.PointLight("#ff7c24", 0, 9.5, 1.6);
@@ -2265,7 +2304,7 @@ export class SciFiLabRenderer {
           return;
         }
         if (!marked) {
-          this.vfx.addScorch(x, counterHeight + 0.037, z, 1.22);
+          this.vfx.addScorch(x, anchor.y + (floorStanding ? 0.004 : 0.037), z, 1.22);
           marked = true;
         }
         if (!st.onFire)
@@ -2279,6 +2318,7 @@ export class SciFiLabRenderer {
       });
     }
     if (spec.kind === "breaker") {
+      base.rotation.y = yaw;
       const graphite = m.finish("breaker", { color: "#263448", metalness: 0.5, roughness: 0.31 });
       m.box(base, graphite, 0, 0.104, 0, 0.78, 0.208, 0.88, 0.04);
       m.box(base, m.steel, 0, 0.21, 0, 0.74, 0.036, 0.83, 0.014);
@@ -2319,7 +2359,7 @@ export class SciFiLabRenderer {
     }
 
     if (spec.kind === "source") {
-      base.rotation.y = dockYaw(this.level, spec.id, x, z, 0);
+      base.rotation.y = yaw;
       const item = spec.providesItem!;
       const liquidColor = liquids[item] ?? accent;
       this.createSpillTray(base, 1.24, 0.88, liquidColor);
@@ -2386,22 +2426,26 @@ export class SciFiLabRenderer {
       this.robotStatusLedMat = ledMat;
       this.disposableMats.push(ledMat);
 
-      const belt = group(base, 0.16, 0, this.level.lab?.rooms?.length ? -0.4 : -0.326);
+      // The pickup and chute sit 0.786 m apart on opposite sides of the shoulder.
+      const belt = this.level.lab?.rooms?.length
+        ? group(base, -0.16, 0, -0.39)
+        : group(base, 0.16, 0, -0.326);
       m.mountProp!(belt, "conveyor");
       for (const sign of [-1, 1]) m.box(belt, ledMat, sign * 0.566, 0.214, 0, 0.019, 0.005, 0.46);
       m.contact(belt, 0, 0, 1.69, 0.85);
       this.deliveryId = spec.id;
       this.robotBeltFlaskAnchor = group(belt, 0, 0.181, 0);
-      this.inlets.set(spec.id, this.robotBeltFlaskAnchor);
+      // Feed the free end of the conveyor so the two wrists never share a pickup point.
+      this.inlets.set(
+        spec.id,
+        this.level.robotHub ? group(this.robotBeltFlaskAnchor, -0.32) : this.robotBeltFlaskAnchor,
+      );
       return;
     }
 
     // Both models open along local +Z. Aim the whole assembly at its dock,
     // including the tray and the hinges on the side benches.
-    if (spec.kind === "extinguisher" || spec.kind === "bin") {
-      const dock = spec.docks[0];
-      base.rotation.y = dock ? Math.atan2(dock[0] - x, dock[1] - z) : (bench?.angle ?? 0);
-    }
+    if (spec.kind === "extinguisher" || spec.kind === "bin") base.rotation.y = yaw;
     if (spec.kind === "extinguisher") {
       let flapRig: JointRig | undefined;
       let coverRig: JointRig | undefined;
@@ -2482,10 +2526,6 @@ export class SciFiLabRenderer {
     }
 
     // PROCESSORS: Authentic LabReplica Instruments with Close-Up Mechanical Animations
-    const trayW = sideBench ? 0.98 : 1.24;
-    const trayD = sideBench ? 0.92 : 1.04;
-    this.createSpillTray(base, trayW, trayD, accent);
-
     const statusLedMat = new T.MeshStandardMaterial({
       color: "#38424d",
       emissive: new T.Color("#000000"),
@@ -2493,7 +2533,14 @@ export class SciFiLabRenderer {
       roughness: 0.3,
     });
     this.disposableMats.push(statusLedMat);
-    m.box(base, statusLedMat, trayW * 0.34, 0.056, trayD * 0.46, 0.12, 0.022, 0.032, 0.005);
+    if (!floorStanding) {
+      const trayW = sideBench ? 1.08 : 1.24;
+      const trayD = sideBench ? 1.16 : 1.04;
+      const tray = group(base);
+      tray.rotation.y = yaw;
+      this.createSpillTray(tray, trayW, trayD, accent);
+      m.box(tray, statusLedMat, trayW * 0.34, 0.048, trayD * 0.42, 0.12, 0.022, 0.032, 0.005);
+    }
 
     const updateProcessorCommon = (st: StationState, dt: number, t: number) => {
       const fireLight = this.fireLights.get(spec.id);
@@ -2530,7 +2577,15 @@ export class SciFiLabRenderer {
 
     const pos: [number, number] = [x, z];
     if (
-      this.plugin?.buildProcessorStation(this.bay, spec, base, anchor, pos, updateProcessorCommon)
+      this.plugin?.buildProcessorStation(
+        this.bay,
+        spec,
+        base,
+        anchor,
+        pos,
+        updateProcessorCommon,
+        statusLedMat,
+      )
     )
       return;
 
@@ -2690,16 +2745,19 @@ export class SciFiLabRenderer {
     const clampTravel = 0.051575 - (0.039 * carrierScale) / scale;
     const axis = new T.Vector3(0.0987847, 0.9950639, 0.0094612).normalize();
     const pickup = belt.getWorldPosition(new T.Vector3());
+    const intake = (this.inlets.get(this.deliveryId ?? "") ?? belt).getWorldPosition(
+      new T.Vector3(),
+    );
     const shoulder = group(
       this.scene,
       pickup.x + 0.5066723 * scale * Math.cos(0.39),
       counterHeight,
       pickup.z + 0.5066723 * scale * Math.sin(0.39),
     );
-    m.box(shoulder, "#31363b", 0, 0.014, 0, 0.77, 0.028, 0.77, 0.013);
+    m.box(shoulder, "#31363b", 0, 0.014, 0, 0.66, 0.028, 0.77, 0.013);
     m.contact(shoulder, 0, 0, 1.15, 1.15);
     for (const sx of [-1, 1])
-      for (const sz of [-1, 1]) m.tube(shoulder, m.steel, sx * 0.33, 0.03, sz * 0.33, 0.017, 0.009);
+      for (const sz of [-1, 1]) m.tube(shoulder, m.steel, sx * 0.28, 0.03, sz * 0.33, 0.017, 0.009);
     const chute = group(this.scene, pickup.x, counterHeight, 2 * shoulder.position.z - pickup.z);
     m.mountProp!(chute, "chute");
     chute.rotation.y = Math.PI;
@@ -2773,7 +2831,7 @@ export class SciFiLabRenderer {
               idle = 0;
               flask.scale.setScalar(carrierScale);
               flask.visible = true;
-              flask.position.copy(pickup);
+              flask.position.copy(intake);
               flask.quaternion.identity();
             }
           }
@@ -2800,7 +2858,9 @@ export class SciFiLabRenderer {
           setJointValue(front, closure * clampTravel);
           setJointValue(rear, closure * clampTravel);
           if (!flask) return;
-          if (c >= 0.77 && c <= 2.23) {
+          if (c < 0.77) {
+            flask.position.lerpVectors(intake, pickup, smooth(c, 0, 0.45));
+          } else if (c <= 2.23) {
             grip.getWorldQuaternion(flask.quaternion).multiply(wristUp);
             grip
               .getWorldPosition(flask.position)
@@ -3469,7 +3529,7 @@ export class SciFiLabRenderer {
         }
       } else if (ev.type === "robotDeliver") {
         this.robotQueue.push(ev.item);
-        const pos = this.robotBeltFlaskAnchor?.getWorldPosition(this.a);
+        const pos = this.inlets.get(this.deliveryId ?? "")?.getWorldPosition(this.a);
         if (pos) this.vfx.triggerPrecisionSpark(pos.x, pos.y + 0.12, pos.z, "#dce9de");
       }
     }
@@ -3526,10 +3586,7 @@ export class SciFiLabRenderer {
       const { mesh, start, rotation } = flight;
       const v = (u - release) / (1 - release);
       const destination = item.targetStationId;
-      const port =
-        destination === this.deliveryId
-          ? this.robotBeltFlaskAnchor
-          : this.inlets.get(destination ?? "");
+      const port = this.inlets.get(destination ?? "");
       const end =
         port?.getWorldPosition(this.a) ??
         this.a.set(item.to.x, destination ? 1.07 : 0.05, item.to.y);
@@ -3713,7 +3770,11 @@ export class SciFiLabRenderer {
     const guidePos = this.stationAnchors.get(guideId);
     this.guideMarker.visible = Boolean(guidePos);
     if (guidePos) {
-      this.guideMarker.position.set(guidePos.x, counterHeight + 0.052, guidePos.z);
+      this.guideMarker.position.set(
+        guidePos.x,
+        guidePos.y + (guidePos.y ? 0.052 : 0.006),
+        guidePos.z,
+      );
       this.guideMarker.scale.setScalar(1.0 + 0.05 * Math.sin(this.clock * 5));
     }
 

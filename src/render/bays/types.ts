@@ -87,15 +87,7 @@ export interface BayRenderContext {
     depth: number,
     accentHex: string,
   ): void;
-  addStationPickBox(
-    this: void,
-    stationId: string,
-    x: number,
-    z: number,
-    width?: number,
-    height?: number,
-    depth?: number,
-  ): void;
+  registerModelPickBox(this: void, stationId: string, ...parts: T.Object3D[]): T.Box3;
   addPropPickBox(
     this: void,
     propId: string,
@@ -154,7 +146,8 @@ export interface BayRenderPlugin {
     side: number,
   ): ((world: WorldState, t: number) => void) | undefined;
   mountRoomProps(ctx: BayRenderContext): void;
-  /** Base is on the counter with tray, pick box and status LED already mounted.
+  /** Bench bases include tray, pick box and LED. Floor equipment registers its
+   * own model bounds and uses the supplied LED finish on the instrument.
    * Anchor and pos are adjusted world coordinates. Return false for fallback.
    * When handled, call updateCommon once per tick even while a model loads. */
   buildProcessorStation(
@@ -164,6 +157,7 @@ export interface BayRenderPlugin {
     anchor: T.Vector3,
     pos: [number, number],
     updateCommon: (st: StationState, dt: number, t: number) => void,
+    statusLed: T.MeshStandardMaterial,
   ): boolean;
   /** Called after the shared conveyor and delivery arm are mounted. */
   mountExtraChoreography?(ctx: BayRenderContext): void;

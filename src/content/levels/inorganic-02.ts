@@ -131,8 +131,7 @@ export const LEVEL_INORGANIC_02: LevelDefinition = {
     ],
     benches: [
       { id: "glove-north", x: -5.5, z: -3.85, w: 5.2, d: 1.3, bays: 5, angle: 0 },
-      { id: "glove-west", x: -7.55, z: -0.35, w: 5.1, d: 1.3, bays: 5, angle: Math.PI / 2 },
-      { id: "glove-south", x: -5.5, z: 2.95, w: 4.8, d: 1.2, bays: 4, angle: Math.PI },
+      { id: "glove-south", x: -5.5, z: 2.95, w: 4.8, d: 1.52, bays: 4, angle: Math.PI },
       { id: "kiln-north", x: 0.3, z: -4.45, w: 4.4, d: 1.3, bays: 4, angle: 0 },
       { id: "kiln-island", x: 0.3, z: -1.5, w: 1.6, d: 1.5, bays: 2, angle: 0 },
       { id: "kiln-south", x: 0.3, z: 3.9, w: 4.4, d: 1.2, bays: 4, angle: Math.PI },
@@ -142,8 +141,8 @@ export const LEVEL_INORGANIC_02: LevelDefinition = {
     positions: {
       precursor: [-6.1, -3.85],
       dopant: [-4.4, -3.85],
-      argon_valve: [-7.55, -1.7],
-      glovebox: [-7.55, 0.55],
+      argon_valve: [-8.12, -1.95],
+      glovebox: [-7.86, 0.32],
       deliver: [-5.5, 2.95],
       tray: [-0.9, -4.45],
       fire_sand: [1.4, -4.45],
@@ -171,6 +170,9 @@ export const LEVEL_INORGANIC_02: LevelDefinition = {
     maxY: 4.3,
   },
   obstacles: [
+    // Floor equipment includes clearance for the valve, gauntlets and transfer hatch.
+    { id: "argon_valve", minX: -8.6, maxX: -7.71, minY: -2.35, maxY: -1.55 },
+    { id: "glovebox", minX: -8.6, maxX: -7.05, minY: -1.23, maxY: 1.5 },
     {
       id: "west-wall-north",
       minX: -2.7,
@@ -251,7 +253,7 @@ export const LEVEL_INORGANIC_02: LevelDefinition = {
       initialSafetyEnabled: false,
       hitbox: [110, 310, 150, 165],
       anchor: [110, 365],
-      docks: [[-6.45, -1.7]],
+      docks: [[-7.25, -1.95]],
       face: 6,
       sign: "switch",
       tint: "#10b981",
@@ -263,7 +265,7 @@ export const LEVEL_INORGANIC_02: LevelDefinition = {
       label: "双口氩气手套箱",
       hitbox: [110, 520, 165, 210],
       anchor: [110, 580],
-      docks: [[-6.45, 0.55]],
+      docks: [[-6.85, 0.32]],
       face: 6,
       tint: "#10b981",
     },

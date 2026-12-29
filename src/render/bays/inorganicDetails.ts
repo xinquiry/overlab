@@ -28,8 +28,6 @@ export function thermalStation(ctx: BayRenderContext, base: T.Group, id: string,
       switch (id) {
         case "furnace":
           return temperature(st, preview, t) + "°C · " + (st.left > 0 ? "RAMP" : "KILN");
-        case "glovebox":
-          return "Ar 99.99% · O₂ <0.1ppm";
         case "plasma":
           return "13.56MHz · RF" + (st.left > 0 ? " ON" : "");
         default:

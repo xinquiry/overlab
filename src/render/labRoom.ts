@@ -170,3 +170,20 @@ export function benchAt(level: LevelDefinition, x: number, z: number) {
       return bench;
   }
 }
+
+// Reserve the same bay for the slab cutout, eyewash and prop placement.
+export function labSink(level: LevelDefinition) {
+  const suite = level.lab?.rooms?.length;
+  const sites: Record<string, [string, number]> = {
+    "organic-01": ["prep-south", -5.22],
+    "inorganic-02": ["glove-south", -3.83],
+    "bio-03": ["bio-prep-south", -3.85],
+    "robot-04": ["rob-prep-south", -4.03],
+  };
+  const [id, x] = suite
+    ? (sites[level.id] ?? [])
+    : (["south-wall", (level.lab?.positions.deliver?.[0] ?? 0) < 0 ? 2.05 : -1.85] as const);
+  const bench = level.lab?.benches?.find((b) => b.id === id);
+  if (!bench || x === undefined) return;
+  return { id, x, z: bench.z - bench.d / 2 + 0.46 };
+}

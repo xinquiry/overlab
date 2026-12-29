@@ -655,6 +655,10 @@ export class RealisticVfxSystem {
     light.intensity = peakIntensity;
   }
 
+  private scorchHeight(x: number, z: number) {
+    return this.level && !benchAt(this.level, x, z) ? 0.004 : counterHeight + 0.037;
+  }
+
   addScorch(x: number, y: number, z: number, size: number): void {
     // Ongoing burn damage refreshes one mark instead of evicting other debris.
     for (const sc of this.scorches) {
@@ -780,7 +784,7 @@ export class RealisticVfxSystem {
     }
 
     // 6. Leave realistic charred soot marks on bench & floor
-    this.addScorch(x, counterHeight + 0.037, z, 1.37);
+    this.addScorch(x, this.scorchHeight(x, z), z, 1.37);
     this.addScorch(x + 0.12, 0.005, z + 0.82, 1.92);
   }
 
@@ -1253,7 +1257,7 @@ export class RealisticVfxSystem {
 
   triggerIgnition(x: number, y: number, z: number) {
     this.addFlash(x, y + 0.44, z, "#ffac4b", 58);
-    this.addScorch(x, counterHeight + 0.037, z, 1.37);
+    this.addScorch(x, this.scorchHeight(x, z), z, 1.37);
     this.addPuff({
       x,
       y: y + 0.3,
@@ -1277,7 +1281,7 @@ export class RealisticVfxSystem {
     // Skip countertop scorch decals for mobile player-burn effects so they never leave floating marks.
     if (!id.startsWith("player-burn-")) {
       // Also support entering the room with an already burning station.
-      const surface = counterHeight + 0.037;
+      const surface = this.scorchHeight(x, z);
       let charred = false;
       for (const decal of this.scorches) {
         const pos = decal.mesh.position;

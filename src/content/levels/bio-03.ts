@@ -134,11 +134,11 @@ export const LEVEL_BIO_03: LevelDefinition = {
       { id: "bio-prep-north", x: -5.3, z: -4.05, w: 4.8, d: 1.3, bays: 5, angle: 0 },
       { id: "bio-prep-west", x: -7.15, z: -0.2, w: 5.8, d: 1.3, bays: 6, angle: Math.PI / 2 },
       { id: "bio-prep-south", x: -5.3, z: 3.7, w: 4.6, d: 1.2, bays: 4, angle: Math.PI },
-      { id: "bio-clean-north", x: 0.2, z: -4.05, w: 4.2, d: 1.3, bays: 4, angle: 0 },
+      { id: "bio-clean-north", x: 1.3, z: -4.05, w: 2.0, d: 1.3, bays: 2, angle: 0 },
       { id: "bio-clean-island", x: 0.2, z: -1.4, w: 1.5, d: 1.8, bays: 2, angle: 0 },
       { id: "bio-clean-south", x: 0.2, z: 3.7, w: 4.2, d: 1.2, bays: 4, angle: Math.PI },
       { id: "bio-pcr-east", x: 7.15, z: -0.35, w: 5.8, d: 1.3, bays: 6, angle: -Math.PI / 2 },
-      { id: "bio-pcr-south", x: 5.3, z: 3.7, w: 4.2, d: 1.2, bays: 4, angle: Math.PI },
+      { id: "bio-pcr-south", x: 5.3, z: 3.7, w: 4.2, d: 1.52, bays: 4, angle: Math.PI },
     ],
     positions: {
       cell_stock: [-5.9, -4.05],
@@ -171,6 +171,7 @@ export const LEVEL_BIO_03: LevelDefinition = {
     maxY: 4.1,
   },
   obstacles: [
+    { id: "bsc_switch", minX: -1.62, maxX: 0.02, minY: -5, maxY: -3.49 },
     {
       id: "bio-prep-wall-north",
       minX: -2.66,
