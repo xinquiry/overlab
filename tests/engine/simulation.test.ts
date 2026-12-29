@@ -20,7 +20,7 @@ import {
 import type { SimEvent } from "../../src/engine/types.ts";
 
 describe("simulation engine core loop", () => {
-  it("crafts extract via separatory funnel and delivers for points & streak", () => {
+  it("crafts extract via ethyl acetate liquid-liquid extraction and delivers for points & streak", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     const events: SimEvent[] = [];
     startWorld(world, events);
@@ -28,7 +28,12 @@ describe("simulation engine core loop", () => {
     const p1 = world.players[0]!;
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "crude", events);
     expect(p1.hand).toBe("crude");
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "extractor", events);
+    expect(p1.hand).toBe("");
+    expect(world.stations.extractor?.left).toBe(0);
 
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "solvent_org", events);
+    expect(p1.hand).toBe("solvent_org");
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "extractor", events);
     expect(p1.hand).toBe("");
     expect(world.stations.extractor?.left).toBeGreaterThan(0);
@@ -45,10 +50,10 @@ describe("simulation engine core loop", () => {
     expect(p1.hand).toBe("");
     expect(world.completed).toBe(1);
     expect(world.streak).toBe(1);
-    expect(world.score).toBe(75);
+    expect(world.score).toBe(85);
   });
 
-  it("supports local 2P co-op feeding stirrer simultaneously and QTE mash boost", () => {
+  it("supports local 2P co-op feeding stirrer simultaneously with fume hood enabled and QTE mash boost", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "coop-local" });
     const events: SimEvent[] = [];
     startWorld(world, events);
@@ -57,6 +62,10 @@ describe("simulation engine core loop", () => {
     const [p1, p2] = world.players;
     expect(p1).toBeDefined();
     expect(p2).toBeDefined();
+
+    // Enable fume hood exhaust first
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p2!, "fume_hood", events);
+    expect(world.stations.fume_hood?.safetyEnabled).toBe(true);
 
     // P1 brings crude, P2 brings amber into stirrer
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1!, "crude", events);
@@ -67,10 +76,11 @@ describe("simulation engine core loop", () => {
 
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p2!, "stirrer", events);
     expect(world.stations.stirrer?.left).toBeGreaterThan(0);
+    expect(world.alertPoints).toBe(0);
 
     // Position P2 at stirrer dock and mash 3 times for instant vortex boost
-    p2!.x = 4.1;
-    p2!.y = 0.45;
+    p2!.x = 5.25;
+    p2!.y = -0.65;
     p2!.nearestStation = "stirrer";
     assistStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p2!, "stirrer", events);
     assistStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p2!, "stirrer", events);
@@ -91,9 +101,10 @@ describe("simulation engine core loop", () => {
     expect(world.activePlayerId).toBe("p2");
 
     const p2 = world.players[1]!;
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p2, "fume_hood", events);
     p2.hand = "extract";
-    p2.x = -1.85;
-    p2.y = -1.32;
+    p2.x = 3.4;
+    p2.y = -1.95;
     p2.nearestStation = "rotavap";
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p2, "rotavap", events);
     expect(world.stations.rotavap?.left).toBeGreaterThan(0);
@@ -115,8 +126,9 @@ describe("simulation engine core loop", () => {
     startWorld(world, events);
 
     const p1 = world.players[0]!;
-    p1.x = -1.85;
-    p1.y = -1.32;
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "fume_hood", events);
+    p1.x = 3.4;
+    p1.y = -1.95;
     p1.nearestStation = "rotavap";
     p1.hand = "extract";
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", events);
@@ -152,8 +164,8 @@ describe("simulation engine core loop", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = 0.5;
-    p1.y = 1.4;
+    p1.x = -1.3;
+    p1.y = 1.6;
     p1.face = 0; // initially south (+Y)
     p1.hand = "crude";
 
@@ -188,11 +200,12 @@ describe("simulation engine core loop", () => {
     const coop = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "coop-local" });
     startWorld(coop, []);
     const [p1, p2] = coop.players as [(typeof coop.players)[number], (typeof coop.players)[number]];
-    p1.x = -1.85;
-    p1.y = -1.32;
+    interactAtStation(coop, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "fume_hood", []);
+    p1.x = 3.4;
+    p1.y = -1.95;
     p1.nearestStation = "rotavap";
-    p2.x = -1.85;
-    p2.y = -1.32;
+    p2.x = 3.4;
+    p2.y = -1.95;
     p2.nearestStation = "rotavap";
     p1.hand = "extract";
     interactAtStation(coop, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", []);

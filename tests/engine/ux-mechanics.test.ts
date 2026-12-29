@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import { getDiscipline } from "../../src/content/disciplines/index.ts";
+import { INORGANIC_DISCIPLINE } from "../../src/content/disciplines/inorganic.ts";
 import { ORGANIC_DISCIPLINE } from "../../src/content/disciplines/organic.ts";
 import { LEVELS } from "../../src/content/levels/index.ts";
 import { LEVEL_INORGANIC_02 } from "../../src/content/levels/inorganic-02.ts";
 import { LEVEL_ORGANIC_01 } from "../../src/content/levels/organic-01.ts";
 import { getPropManual, getStationManual, PROP_MANUAL_IDS } from "../../src/content/manuals.ts";
-import { INORGANIC_DISCIPLINE } from "../../src/content/disciplines/inorganic.ts";
 import { damagePlayer, decontaminatePlayer, triggerHazard } from "../../src/engine/hazards.ts";
 import {
+  EXTINGUISHER_ITEM_ID,
   commandWalkToFloor,
   computeGuidance,
   createWorld,
   dropHeldItem,
   emptyInput,
-  EXTINGUISHER_ITEM_ID,
   hitsBenchCabinet,
   interactAtStation,
   pickupDroppedItemById,
@@ -99,14 +99,14 @@ describe("precision targeted placement and pickup", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = -3.0;
-    p1.y = -2.2;
+    p1.x = -3.8;
+    p1.y = -2.85;
     p1.hand = "amber";
 
-    // Target a perimeter north-wall benchtop spot (outside walkable minY = -2.4, inside room)
+    // Target a perimeter prep-north benchtop spot
     const target = {
-      x: -2.65,
-      y: -3.25,
+      x: -3.2,
+      y: -3.55,
       z: 0.97,
       onBench: true,
       yaw: 1.25,
@@ -140,7 +140,7 @@ describe("precision targeted placement and pickup", () => {
     expect(
       dropHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, farEvents, false, {
         x: 3.5,
-        y: 2.0,
+        y: 1.0,
         z: 0.12,
         onBench: false,
       }),
@@ -165,15 +165,15 @@ describe("precision targeted placement and pickup", () => {
     const world = createWorld(LEVEL_INORGANIC_02, INORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = -0.8;
-    p1.y = 1.56;
+    p1.x = -3.2;
+    p1.y = 3.05;
     p1.hand = "precursor";
 
-    // south-baffle is solid refractory at x=0, z=1.56
+    // west-wall-south is solid refractory at x=-2.4, z=3.05
     expect(
       dropHeldItem(world, LEVEL_INORGANIC_02, INORGANIC_DISCIPLINE, p1, [], false, {
-        x: 0,
-        y: 1.56,
+        x: -2.4,
+        y: 3.05,
         z: 0.97,
         onBench: true,
       }),
@@ -185,15 +185,15 @@ describe("precision targeted placement and pickup", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = 0.0;
-    p1.y = -2.2;
+    p1.x = -3.8;
+    p1.y = -2.85;
 
-    // Place 3 different items tightly spaced along the benchtop
+    // Place 3 different items tightly spaced along the prep-north benchtop
     p1.hand = "crude";
     expect(
       dropHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, [], false, {
-        x: -0.22,
-        y: -2.95,
+        x: -4.02,
+        y: -3.55,
         z: 0.97,
         onBench: true,
       }),
@@ -201,8 +201,8 @@ describe("precision targeted placement and pickup", () => {
     p1.hand = "catalyst";
     expect(
       dropHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, [], false, {
-        x: 0.0,
-        y: -2.95,
+        x: -3.8,
+        y: -3.55,
         z: 0.97,
         onBench: true,
       }),
@@ -210,8 +210,8 @@ describe("precision targeted placement and pickup", () => {
     p1.hand = "amber";
     expect(
       dropHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, [], false, {
-        x: 0.24,
-        y: -2.95,
+        x: -3.56,
+        y: -3.55,
         z: 0.97,
         onBench: true,
       }),
@@ -243,14 +243,14 @@ describe("precision targeted placement and pickup", () => {
           interactReleased: false,
           dashPressed: false,
           dropPressed: true,
-          dropTarget: { x: 0.5, y: -2.95, z: 0.97, onBench: true, yaw: 0.5 },
+          dropTarget: { x: -3.3, y: -3.55, z: 0.97, onBench: true, yaw: 0.5 },
         },
       },
       1 / 60,
     );
     expect(p1.hand).toBe("");
     const placedViaStep = world.droppedItems.find((d) => d.item === "amber")!;
-    expect(placedViaStep.x).toBeCloseTo(0.5, 5);
+    expect(placedViaStep.x).toBeCloseTo(-3.3, 5);
     expect(placedViaStep.yaw).toBeCloseTo(0.5, 5);
 
     stepWorld(
@@ -274,15 +274,15 @@ describe("precision targeted placement and pickup", () => {
 
     // Out-of-reach targeted pickup (> 1.85m) returns false
     p1.hand = "";
-    p1.x = 3.5;
-    p1.y = 2.0;
+    p1.x = -1.3;
+    p1.y = 1.6;
     const catalystEntry = world.droppedItems.find((d) => d.item === "catalyst")!;
     expect(pickupDroppedItemById(world, ORGANIC_DISCIPLINE, p1, catalystEntry.id, [])).toBe(false);
   });
 });
 
 describe("instrument manual catalog", () => {
-  it("provides accurate, non-empty manuals for every station across all 4 levels", () => {
+  it("provides accurate, non-empty manuals for every station across all 4 levels with zero RMB assetValue", () => {
     for (const level of LEVELS) {
       const discipline = getDiscipline(level.disciplineId)!;
       const world = createWorld(level, discipline);
@@ -296,6 +296,7 @@ describe("instrument manual catalog", () => {
         expect(manual.category.length).toBeGreaterThan(0);
         expect(manual.summary.length).toBeGreaterThan(10);
         expect(manual.steps.length).toBeGreaterThanOrEqual(2);
+        expect(manual.assetValue).toBeUndefined();
 
         if (spec.kind === "processor") {
           expect(manual.category).toBe("精密处理仪器");
@@ -315,6 +316,13 @@ describe("instrument manual catalog", () => {
           });
         } else if (spec.kind === "extinguisher") {
           expect(manual.stockInfo).toEqual({ stock: 1, maxStock: 1 });
+        } else if (spec.kind === "sand_bucket") {
+          expect(manual.stockInfo).toEqual({
+            stock: stationState?.stock,
+            maxStock: stationState?.maxStock,
+          });
+        } else if (spec.kind === "safety_control") {
+          expect(manual.category).toBe("安全设施");
         }
 
         // Compact UI-first fields present on every station manual
@@ -354,6 +362,7 @@ describe("instrument manual catalog", () => {
       expect(manual.actionBadge.key.length).toBeGreaterThan(0);
       expect(manual.summary.length).toBeGreaterThan(15);
       expect(manual.steps.length).toBeGreaterThanOrEqual(3);
+      expect(manual.assetValue).toBeUndefined();
     }
 
     const sinkManual = getPropManual("lab_sink");
@@ -395,16 +404,16 @@ describe("finite single fire extinguisher", () => {
     expect(p2Events.some((e) => e.type === "sound" && e.sfx === "bad")).toBe(true);
     expect(p2Events.some((e) => e.type === "message" && e.text.includes("队友手中"))).toBe(true);
 
-    // P1 walks away and drops extinguisher in the middle of the lab -> cabinet stays 0/1
-    p1.x = -2.5;
+    // P1 walks away and drops extinguisher in open floor -> cabinet stays 0/1
+    p1.x = -1.5;
     p1.y = 1.2;
     expect(dropHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, events, false)).toBe(true);
     expect(extStation.stock).toBe(0);
     expect(world.droppedItems.some((d) => d.isExtinguisher)).toBe(true);
 
     // Walking back to the empty cabinet now tells player to retrieve dropped extinguisher
-    p1.x = 4.1;
-    p1.y = -1.55;
+    p1.x = 5.25;
+    p1.y = 1.05;
     const droppedRefuseEvents: SimEvent[] = [];
     interactAtStation(
       world,
@@ -457,7 +466,7 @@ describe("finite single fire extinguisher", () => {
 });
 
 describe("player HP, burn/toxic damage, rinse healing, and emergency revive", () => {
-  it("applies burn HP damage on explosion/fire, toxic damage on spill/long hold, clears via rinseAtSink, and revives cleanly at 0 HP", () => {
+  it("applies burn HP damage on fire, toxic damage on spill/long hold, clears via rinseAtSink, and revives cleanly at 0 HP", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     const events: SimEvent[] = [];
     startWorld(world, events);
@@ -465,22 +474,22 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
     expect(p1.hp).toBe(100);
     expect(p1.maxHp).toBe(100);
 
-    // Explosion at rotavap inflicts immediate burn HP damage + burnTimer DoT
-    p1.x = -1.85;
-    p1.y = -1.32;
+    // Flash fire at photoreactor inflicts immediate burn HP damage + burnTimer DoT
+    p1.x = 5.25;
+    p1.y = -2.35;
     p1.hand = "amber";
-    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", events);
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "photoreactor", events);
     expect(p1.hp).toBeLessThan(100);
-    expect(p1.hp).toBe(74);
+    expect(p1.hp).toBe(84);
     expect(p1.burnTimer).toBeGreaterThanOrEqual(3.0);
     expect(events.some((e) => e.type === "playerDamaged" && e.kind === "burn")).toBe(true);
 
     // Step 1.1s -> burn DoT ticks reduce HP further
-    const hpAfterBlast = p1.hp;
+    const hpAfterFire = p1.hp;
     for (let i = 0; i < 66; i++) {
       stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 60);
     }
-    expect(p1.hp).toBeLessThan(hpAfterBlast);
+    expect(p1.hp).toBeLessThan(hpAfterFire);
 
     // Rinsing at sink clears burn/toxic and heals back to 100%
     const healEvents: SimEvent[] = [];
@@ -493,7 +502,7 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
     expect(decontaminatePlayer(world, p1, "noop", [])).toBe(false);
 
     // Standing in a floor spill applies toxic status & toxic DoT
-    world.stations.rotavap!.onFire = false;
+    world.stations.photoreactor!.onFire = false;
     p1.stun = 0;
     const spill = world.spills[0]!;
     p1.x = spill.x;
@@ -507,8 +516,8 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
     expect(spillEvents.some((e) => e.type === "playerDamaged" && e.kind === "toxic")).toBe(true);
 
     // Move away from spill, heal, then hold a toxic reagent for > 10s -> triggers fume toxic damage
-    p1.x = 0.2;
-    p1.y = 1.45;
+    p1.x = -1.3;
+    p1.y = 1.6;
     rinseAtSink(world, p1, []);
     p1.hand = "crude"; // toxic: true
     const holdEvents: SimEvent[] = [];
@@ -523,8 +532,8 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
 
     // Treatment immobilizes the player and drops the extinguisher at the injury site.
     p1.hand = EXTINGUISHER_ITEM_ID;
-    p1.x = 2.0;
-    p1.y = 1.0;
+    p1.x = -1.3;
+    p1.y = 1.6;
     p1.z = 0.97;
     const downEvents: SimEvent[] = [];
     const pointsBefore = world.alertPoints;
@@ -537,8 +546,8 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
       recoveringTimer: 2.8,
       recoveringReason: "burn",
       hand: "",
-      x: 2,
-      y: 1,
+      x: -1.3,
+      y: 1.6,
       z: 0.97,
       vz: 0,
     });
@@ -552,12 +561,18 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
     expect(rinseAtSink(world, p1, [])).toBe(false);
     expect(triggerJumpOrClimb(world, LEVEL_ORGANIC_01, p1, [])).toBe(false);
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "crude", []);
-    expect(p1).toMatchObject({ hp: 50, hand: "", x: 2, y: 1, z: 0.97, vz: 0, walk: 0 });
+    expect(p1).toMatchObject({ hp: 50, hand: "", x: -1.3, y: 1.6, z: 0.97, vz: 0, walk: 0 });
     expect(world.injuryCount).toBe(1);
     for (let i = 84; i < 174; i++) {
       downEvents.push(...stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 60));
     }
-    expect(p1).toMatchObject({ hp: 100, recoveringTimer: 0, recoveringReason: "", x: 2, y: 1 });
+    expect(p1).toMatchObject({
+      hp: 100,
+      recoveringTimer: 0,
+      recoveringReason: "",
+      x: -1.3,
+      y: 1.6,
+    });
     expect(downEvents.filter((e) => e.type === "playerHealed")).toMatchObject([
       { reason: "紧急医疗救治完成", hp: 100 },
     ]);
@@ -568,7 +583,8 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
     const world = createWorld(level, ORGANIC_DISCIPLINE);
     startWorld(world, []);
     const player = world.players[0]!;
-    Object.assign(player, { x: 0.1, y: -2.6, face: 4 });
+    // Facing north toward prep-north bench (south edge -3.2)
+    Object.assign(player, { x: -3.8, y: -2.95, face: 4 });
     expect(triggerJumpOrClimb(world, level, player, [])).toBe(true);
     stepWorld(world, level, ORGANIC_DISCIPLINE, {}, 0.05);
     const { x, y, z } = player;
@@ -585,22 +601,22 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE);
     startWorld(world, []);
     const player = world.players[0]!;
-    player.x = -1.85;
-    player.y = -2;
+    player.x = 3.4;
+    player.y = -2.0;
     if (kind === "fire") world.stations.rotavap!.onFire = true;
     else
       world.spills.push({
         id: 1,
         stationId: "rotavap",
-        x: -1.85,
-        y: -1,
+        x: 3.4,
+        y: -1.6,
         radius: 0.8,
         color: "#abc",
         remaining: 10,
       });
     damagePlayer(world, LEVEL_ORGANIC_01, player, 100, "toxic", "测试", []);
     stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 2.7);
-    expect(player.y).toBe(-2);
+    expect(player.y).toBe(-2.0);
     stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 0.11);
     expect(player).toMatchObject({ ...LEVEL_ORGANIC_01.spawns.p1, z: 0, hp: 100 });
   });
@@ -611,8 +627,8 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = 0.2;
-    p1.y = 1.45;
+    p1.x = -1.3;
+    p1.y = 1.6;
     p1.face = 0; // open floor ahead
 
     // Normal vertical jump on open floor
@@ -628,16 +644,16 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
     expect(p1.z).toBe(0);
     expect(p1.vz).toBe(0);
 
-    // Mantle/climb onto north-wall bench (south edge at z = -3.62 + 0.84 = -2.78)
-    p1.x = 0.1;
-    p1.y = -2.3;
+    // Mantle/climb onto prep-north bench (south edge at z = -3.85 + 0.65 = -3.2)
+    p1.x = -4.2;
+    p1.y = -2.85;
     p1.face = 4; // north (-Y)
     const climbEvents: SimEvent[] = [];
     expect(triggerJumpOrClimb(world, LEVEL_ORGANIC_01, p1, climbEvents)).toBe(true);
-    expect(p1).toMatchObject({ climbing: 0.22, y: -2.3, z: 0, vz: 0 });
+    expect(p1).toMatchObject({ climbing: 0.22, y: -2.85, z: 0, vz: 0 });
     const opposite = { p1: { ...emptyInput(), moveY: 1, dashPressed: true } };
     stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, opposite, 0.11);
-    expect(p1.y).toBeCloseTo(-2.3 - 0.55 * 0.75);
+    expect(p1.y).toBeCloseTo(-2.85 - 0.55 * 0.75);
     expect(p1.z).toBeCloseTo(0.97 * 0.75 + 0.14);
     expect(p1.z).toBeGreaterThan(0);
     expect(p1.z).toBeLessThan(0.97);
@@ -650,31 +666,21 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
       z: 0.97,
       vz: 0,
     });
-    expect(p1.y).toBeCloseTo(-2.85);
+    expect(p1.y).toBeCloseTo(-3.4);
     expect(surfaceHeightAt(LEVEL_ORGANIC_01, p1.x, p1.y)).toBeCloseTo(0.97, 2);
 
-    // Walk along the north benchtop beyond normal floor bounds (minY = -2.4, maxX = 4.2)
-    for (let i = 0; i < 40; i++) {
+    // Walk east along prep-north benchtop staying elevated on 0.97m counter
+    for (let i = 0; i < 30; i++) {
       stepWorld(
         world,
         LEVEL_ORGANIC_01,
         ORGANIC_DISCIPLINE,
-        {
-          p1: {
-            moveX: 1,
-            moveY: -0.5,
-            interactPressed: false,
-            interactHeld: false,
-            interactReleased: false,
-            dashPressed: false,
-          },
-        },
+        { p1: { ...emptyInput(), moveX: 1 } },
         1 / 60,
       );
     }
     expect(p1.z).toBeCloseTo(0.97, 2);
-    expect(p1.y).toBeLessThan(LEVEL_ORGANIC_01.bounds.minY);
-    expect(p1.x).toBeGreaterThan(1.5);
+    expect(p1.x).toBeGreaterThan(-2.5);
   });
 
   it("keeps all station docks clear of padded cabinets, including rotated benches", () => {
@@ -685,7 +691,8 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
         }
       }
     }
-    expect(hitsBenchCabinet(LEVEL_ORGANIC_01, 5.45, 2.5)).toBe(true);
+    // Rotated prep-west bench sits at x=-6.55, z=-0.1, w=5.0, d=1.3 -> Z=[-2.6, 2.4]
+    expect(hitsBenchCabinet(LEVEL_ORGANIC_01, -6.55, 1.5)).toBe(true);
   });
 
   it("jumps in place when facing the corner walls", () => {
@@ -693,9 +700,9 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
     const world = createWorld(level, ORGANIC_DISCIPLINE);
     startWorld(world, []);
     const player = world.players[0]!;
-    Object.assign(player, { x: 7.1, y: -4.85, face: 3 });
+    Object.assign(player, { x: -7.25, y: -4.85, face: 5 });
     expect(triggerJumpOrClimb(world, level, player, [])).toBe(true);
-    expect(player).toMatchObject({ x: 7.1, y: -4.85, z: 0, vz: 6.3, climbing: 0 });
+    expect(player).toMatchObject({ x: -7.25, y: -4.85, z: 0, vz: 6.3, climbing: 0 });
   });
 
   it("keeps blast victims and their dropped gear on their side of a perimeter cabinet", () => {
@@ -704,19 +711,21 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
     startWorld(world, []);
     const outside = world.players[0]!;
     const inside = world.players[1]!;
-    Object.assign(outside, { x: 0.1, y: -4.7, hp: 1, hand: EXTINGUISHER_ITEM_ID });
-    Object.assign(inside, { x: 0.1, y: -2.35 });
-    const source = level.stations.find((s) => s.id === "catalyst")!;
+    // prep-north bench spans Z=[-4.5, -3.2], crude dock at (-5.1, -2.85), room north wall -5.2
+    Object.assign(outside, { x: -5.1, y: -4.72, hp: 1, hand: EXTINGUISHER_ITEM_ID });
+    Object.assign(inside, { x: -5.1, y: -2.75 });
+    const source = level.stations.find((s) => s.id === "crude")!;
     const blast = {
-      ...ORGANIC_DISCIPLINE.hazards.find((h) => h.effect === "explosion")!,
+      ...ORGANIC_DISCIPLINE.hazards.find((h) => h.startsFire)!,
+      effect: "explosion" as const,
       knockbackRadius: 3,
+      stunSeconds: 0.9,
     };
-    triggerHazard(world, level, world.stations.catalyst!, source, blast, []);
-    expect(outside.y).toBeCloseTo(-4.95);
+    triggerHazard(world, level, world.stations.crude!, source, blast, []);
+    expect(outside.y).toBeCloseTo(-4.85);
     expect(outside.hp).toBe(0);
     expect(world.droppedItems).toMatchObject([{ y: outside.y, isExtinguisher: true }]);
-    expect(inside.y).toBeLessThan(-2.35);
-    expect(inside.y).toBeGreaterThan(-2.62);
+    expect(inside.y).toBeGreaterThan(-3.04);
     expect(hitsBenchCabinet(level, inside.x, inside.y)).toBe(false);
   });
 
@@ -725,7 +734,8 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
     const world = createWorld(level, ORGANIC_DISCIPLINE);
     startWorld(world, []);
     const player = world.players[0]!;
-    Object.assign(player, { x: 0, y: -2.9, z: 0.97, face: 4 });
+    // Start on prep-north bench (Z=[-4.5, -3.2]) and jump north into behind-bench corridor (Z=[-4.85, -4.66])
+    Object.assign(player, { x: -3.8, y: -3.6, z: 0.97, face: 4 });
     expect(triggerJumpOrClimb(world, level, player, [])).toBe(true);
     const step = (moveX = 0, moveY = 0) =>
       stepWorld(
@@ -736,43 +746,43 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
         1 / 60,
       );
     for (let i = 0; i < 60; i++) step(0, -1);
-    const wall = -level.lab!.roomSize!.depth / 2 + 0.35;
+    const wall = -5.2 + 0.35;
     expect(player.y).toBeCloseTo(wall);
     expect(player.z).toBe(0);
     step(1);
-    expect(player.x).toBeGreaterThan(0);
-    expect(player.y).toBeLessThan(level.bounds.minY);
+    expect(player.x).toBeGreaterThan(-3.8);
+    expect(player.y).toBeLessThan(-4.66);
     player.slipTimer = 0.05;
     player.slipVy = 2;
     for (let i = 0; i < 6; i++) step();
     expect(player.y).toBeGreaterThan(wall);
-    expect(player.y).toBeLessThan(-4.62);
-    commandWalkToFloor(world, level, player.id, { x: 1, y: -4.8 });
-    for (let i = 0; i < 20; i++) step();
-    expect(player).toMatchObject({ x: 1, y: -4.8, z: 0 });
+    expect(player.y).toBeLessThan(-4.66);
+    commandWalkToFloor(world, level, player.id, { x: -2.8, y: -4.8 });
+    for (let i = 0; i < 25; i++) step();
+    expect(player).toMatchObject({ x: -2.8, y: -4.8, z: 0 });
     for (let i = 0; i < 20; i++) step(0, 1);
-    expect(player.y).toBeLessThan(-4.62);
-    player.y = -4.54; // Just off the top, still within cabinet padding.
+    expect(player.y).toBeLessThan(-4.66);
+    player.y = -4.58; // Just off the top, still within cabinet padding (-4.66..-4.5).
     step(0, 1);
-    expect(player.y).toBe(-4.54);
+    expect(player.y).toBe(-4.58);
     step(0, -1);
-    expect(player.y).toBeCloseTo(-4.54 - 4.52 / 60);
+    expect(player.y).toBeCloseTo(-4.58 - 4.52 / 60);
   });
 
   it("launches benchtop-sliding throws as physical rigid bodies and allows syncDroppedItemPosition out to room walls", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = -2.5;
-    p1.y = -2.25;
+    p1.x = -5.0;
+    p1.y = -2.85;
     p1.hand = "amber";
 
-    // Aim across the north benchtop and throw -> spawns physical droppedItem with high horizontal slide speed
+    // Aim across the prep-north benchtop and throw -> spawns physical droppedItem with high horizontal slide speed
     const throwEvents: SimEvent[] = [];
     expect(
       throwHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, throwEvents, undefined, {
-        x: 2.0,
-        y: -3.5,
+        x: -1.5,
+        y: -3.85,
         z: 0.97,
         onBench: true,
       }),
@@ -791,9 +801,9 @@ describe("player jump, bench climbing, and benchtop-sliding throws", () => {
 
     // syncDroppedItemPosition allows sliding all the way onto outer perimeter benches up to room walls
     const entry = world.droppedItems[0]!;
-    syncDroppedItemPosition(world, LEVEL_ORGANIC_01, entry.id, 6.2, -3.6, 0.97, 0.4);
+    syncDroppedItemPosition(world, LEVEL_ORGANIC_01, entry.id, 6.2, -3.85, 0.97, 0.4);
     expect(entry.x).toBeCloseTo(6.2, 4);
-    expect(entry.y).toBeCloseTo(-3.6, 4);
+    expect(entry.y).toBeCloseTo(-3.85, 4);
     expect(entry.onBench).toBe(true);
   });
 });

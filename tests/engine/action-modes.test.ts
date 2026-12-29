@@ -3,6 +3,7 @@ import { INORGANIC_DISCIPLINE } from "../../src/content/disciplines/inorganic.ts
 import { ORGANIC_DISCIPLINE as discipline } from "../../src/content/disciplines/organic.ts";
 import { LEVEL_INORGANIC_02 } from "../../src/content/levels/inorganic-02.ts";
 import { LEVEL_ORGANIC_01 as level } from "../../src/content/levels/organic-01.ts";
+import { damagePlayer } from "../../src/engine/hazards.ts";
 import {
   EXTINGUISHER_ITEM_ID,
   beginHoldSkill,
@@ -16,7 +17,6 @@ import {
   triggerJumpOrClimb,
   useHeldTool,
 } from "../../src/engine/simulation.ts";
-import { damagePlayer } from "../../src/engine/hazards.ts";
 import type { PlayerInputFrame, SimEvent } from "../../src/engine/types.ts";
 
 function holdingExtinguisher(x: number, y: number) {
@@ -35,7 +35,7 @@ function holdingExtinguisher(x: number, y: number) {
 
 describe("CO₂ tool use and station interaction", () => {
   it("sprays on demand at the cabinet without returning the extinguisher", () => {
-    const { world, player, cabinet } = holdingExtinguisher(4.1, -1.55);
+    const { world, player, cabinet } = holdingExtinguisher(5.25, 1.05);
     player.nearestStation = cabinet.id;
     const events: SimEvent[] = [];
     expect(useHeldTool(world, level, discipline, player, events)).toBe(true);
@@ -48,9 +48,10 @@ describe("CO₂ tool use and station interaction", () => {
   });
 
   it("extinguishes an aimed fire 2.6 m away without a fine", () => {
-    const { world, player } = holdingExtinguisher(0.75, -0.45);
+    // rotavap is at (3.4, -0.8); standing at (0.8, -0.8) aiming east (+1, 0) is 2.6m away
+    const { world, player } = holdingExtinguisher(0.8, -0.8);
     world.stations.rotavap!.onFire = true;
-    player.aimX = -1;
+    player.aimX = 1;
     player.aimY = 0;
     const events: SimEvent[] = [];
     expect(useHeldTool(world, level, discipline, player, events)).toBe(true);
@@ -62,10 +63,10 @@ describe("CO₂ tool use and station interaction", () => {
   });
 
   it.each([
-    { x: 0.75, lookX: 1, reason: "behind the player" },
-    { x: 0.85, lookX: -1, reason: "beyond 2.65 m" },
+    { x: 0.8, lookX: -1, reason: "behind the player" },
+    { x: 0.7, lookX: 1, reason: "beyond 2.65 m" },
   ])("does not target an undocked fire $reason", ({ x, lookX }) => {
-    const { world, step } = holdingExtinguisher(x, -0.45);
+    const { world, step } = holdingExtinguisher(x, -0.8);
     world.stations.rotavap!.onFire = true;
     step({ useToolPressed: true, lookX, lookY: 0 });
     expect(world.stations.rotavap!.onFire).toBe(true);
@@ -73,25 +74,26 @@ describe("CO₂ tool use and station interaction", () => {
   });
 
   it("can use the tool at a burning dock while facing away", () => {
-    const { world, step } = holdingExtinguisher(-0.88, -0.45);
+    const { world, step } = holdingExtinguisher(2.2, -0.8);
     world.stations.rotavap!.onFire = true;
-    step({ useToolPressed: true, lookX: 1, lookY: 0 });
+    step({ useToolPressed: true, lookX: -1, lookY: 0 });
     expect(world.stations.rotavap!.onFire).toBe(false);
     expect(world.damageCost).toBe(0);
   });
 
   it("gives explicit tool use priority when both actions arrive on the same frame", () => {
-    const { world, player, cabinet, step } = holdingExtinguisher(4.1, -1.55);
+    const { world, player, cabinet, step } = holdingExtinguisher(5.25, 1.05);
     step({ useToolPressed: true, interactPressed: true });
     expect(world.sprayedCount).toBe(1);
     expect(player.hand).toBe(EXTINGUISHER_ITEM_ID);
     expect(cabinet.stock).toBe(0);
   });
 
-  it.each([1.65, 1.94])(
+  it.each([1.5, 1.85])(
     "returns at %s m from the cabinet dock even beside another station",
     (offset) => {
-      const { world, player, cabinet, step } = holdingExtinguisher(4.1, -1.55 + offset);
+      // extinguisher dock (5.25, 1.05), stirrer dock (5.25, -0.65)
+      const { world, player, cabinet, step } = holdingExtinguisher(5.25, 1.05 - offset);
       const events = step({ interactPressed: true });
       expect(player.nearestStation).toBe("stirrer");
       expect(cabinet.stock).toBe(1);
@@ -103,7 +105,8 @@ describe("CO₂ tool use and station interaction", () => {
   );
 
   it("accepts a return beside the physical cabinet when standing on the bench outside dock range", () => {
-    const { world, player, cabinet, step } = holdingExtinguisher(5.9, -0.45);
+    // extinguisher physical pos (6.35, 1.05) on synth-east bench
+    const { world, player, cabinet, step } = holdingExtinguisher(6.4, 0.25);
     player.z = 0.97;
     step({ interactPressed: true });
     expect(cabinet.stock).toBe(1);
@@ -112,7 +115,7 @@ describe("CO₂ tool use and station interaction", () => {
   });
 
   it("prioritizes a burning nearest station over a nearby cabinet", () => {
-    const { world, player, cabinet, step } = holdingExtinguisher(4.1, 0.1);
+    const { world, player, cabinet, step } = holdingExtinguisher(5.25, -0.3);
     world.stations.stirrer!.onFire = true;
     step({ interactPressed: true });
     expect(world.stations.stirrer!.onFire).toBe(false);
@@ -122,7 +125,7 @@ describe("CO₂ tool use and station interaction", () => {
   });
 
   it("returns on a direct empty-station interaction inside the cabinet safety radius", () => {
-    const { world, player, cabinet } = holdingExtinguisher(4.1, 0.1);
+    const { world, player, cabinet } = holdingExtinguisher(5.25, -0.3);
     interactAtStation(world, level, discipline, player, "", []);
     expect(cabinet.stock).toBe(1);
     expect(player.hand).toBe("");
@@ -130,7 +133,7 @@ describe("CO₂ tool use and station interaction", () => {
   });
 
   it("shows controls in open space and only sprays on explicit tool use", () => {
-    const { world, player, step } = holdingExtinguisher(0.6, 0.65);
+    const { world, player, step } = holdingExtinguisher(-1.3, 1.6);
     const events = step({ interactPressed: true });
     expect(player.nearestStation).toBe("");
     expect(player.hand).toBe(EXTINGUISHER_ITEM_ID);
@@ -140,7 +143,7 @@ describe("CO₂ tool use and station interaction", () => {
     expect(world.damageCost).toBe(0);
     const spray = step({ useToolPressed: true, lookX: -1, lookY: 0 });
     expect(spray).toContainEqual(
-      expect.objectContaining({ type: "extinguisherSpray", targetX: -1.5 }),
+      expect.objectContaining({ type: "extinguisherSpray", targetX: expect.closeTo(-3.4, 5) }),
     );
     expect(world.sprayedCount).toBe(1);
     expect(world.alertPoints).toBe(5);
@@ -148,7 +151,7 @@ describe("CO₂ tool use and station interaction", () => {
   });
 
   it("ignores tool use once the session ends", () => {
-    const { world, player } = holdingExtinguisher(0.6, 0.65);
+    const { world, player } = holdingExtinguisher(-1.3, 1.6);
     world.mode = "ended";
     expect(useHeldTool(world, level, discipline, player, [])).toBe(false);
     expect(world.sprayedCount).toBe(0);
@@ -157,7 +160,7 @@ describe("CO₂ tool use and station interaction", () => {
   it.each([{ stun: 1 }, { slipTimer: 1 }, { recoveringTimer: 1 }, { hand: "crude" }, { hand: "" }])(
     "ignores tool use with player state %o",
     (state) => {
-      const { world, player } = holdingExtinguisher(0.6, 0.65);
+      const { world, player } = holdingExtinguisher(-1.3, 1.6);
       Object.assign(player, state);
       const events: SimEvent[] = [];
       expect(useHeldTool(world, level, discipline, player, events)).toBe(false);
@@ -170,8 +173,8 @@ describe("CO₂ tool use and station interaction", () => {
     const world = createWorld(level, discipline);
     startWorld(world, []);
     const player = world.players[0]!;
-    player.x = 0.6;
-    player.y = 0.65;
+    player.x = -1.3;
+    player.y = 1.6;
     stepWorld(world, level, discipline, { p1: { ...emptyInput(), interactPressed: true } }, 1 / 60);
     expect(player).toMatchObject({ nearestStation: "", z: 0, vz: 0, climbing: 0 });
     stepWorld(world, level, discipline, { p1: { ...emptyInput(), jumpPressed: true } }, 1 / 60);
@@ -183,18 +186,19 @@ describe("CO₂ tool use and station interaction", () => {
     const world = createWorld(LEVEL_INORGANIC_02, INORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = -0.41;
-    p1.y = -2.09;
+    // Stand just west of west-wall-north refractory partition at x = -2.4, facing east
+    p1.x = -2.81;
+    p1.y = -2.0;
     const rad = (5 * Math.PI) / 180;
     p1.aimX = Math.cos(rad);
     p1.aimY = Math.sin(rad);
 
-    // Must fall back to a vertical jump instead of embedding inside north-baffle at x=0
+    // Must fall back to a vertical jump instead of embedding inside west-wall-north at x=-2.4
     expect(triggerJumpOrClimb(world, LEVEL_INORGANIC_02, p1, [])).toBe(true);
     expect(p1.climbing).toBe(0);
     expect(p1.vz).toBe(6.3);
-    expect(p1.x).toBeCloseTo(-0.41, 4);
-    expect(p1.y).toBeCloseTo(-2.09, 4);
+    expect(p1.x).toBeCloseTo(-2.81, 4);
+    expect(p1.y).toBeCloseTo(-2.0, 4);
   });
 
   it("applies consistent toxic DoT tick counts across 60 Hz and 144 Hz frame rates", () => {
@@ -233,8 +237,8 @@ describe("CO₂ tool use and station interaction", () => {
     const world = createWorld(level, discipline, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = -1.85;
-    p1.y = -1.32;
+    p1.x = 3.4;
+    p1.y = -1.95;
     p1.nearestStation = "rotavap";
     const st = world.stations.rotavap!;
     st.input = ["extract"];
@@ -246,11 +250,11 @@ describe("CO₂ tool use and station interaction", () => {
     expect(beginHoldSkill(world, discipline, p1, "rotavap", [])).toBe(true);
     expect(p1.holdingHeatStation).toBe("rotavap");
 
-    // Step ~1.0s then vault toward glass-peninsula bench
+    // Step ~1.0s then vault south toward synth-island bench
     for (let i = 0; i < 60; i++) {
       stepWorld(world, level, discipline, {}, 1 / 60);
     }
-    p1.face = 0; // south toward rotavap bench
+    p1.face = 0; // south toward synth-island bench
     expect(triggerJumpOrClimb(world, level, p1, [])).toBe(true);
     expect(p1.holdingHeatStation).toBeNull();
     expect(st.heat).toBe(0);
@@ -299,8 +303,9 @@ describe("CO₂ tool use and station interaction", () => {
     const world = createWorld(level, discipline, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = 0;
-    p1.y = -4.9;
+    // Behind prep-north bench (bench north edge -4.5, room wall -5.2)
+    p1.x = -3.8;
+    p1.y = -4.85;
     p1.aimX = 0;
     p1.aimY = -1; // facing north toward wall
     p1.hand = EXTINGUISHER_ITEM_ID;
@@ -317,15 +322,16 @@ describe("CO₂ tool use and station interaction", () => {
     p1.aimY = 0; // facing east along corridor
     p1.hand = "crude";
     expect(dropHeldItem(world, level, discipline, p1, [], false)).toBe(true);
-    expect(world.droppedItems[0]?.y).toBeCloseTo(-4.9, 2);
+    expect(world.droppedItems[0]?.y).toBeCloseTo(-4.85, 2);
   });
 
   it("prevents snapping back up onto a benchtop after falling past its edge", () => {
     const world = createWorld(level, discipline, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = 0;
-    p1.y = -4.15;
+    // Standing on prep-north bench (north edge -4.5)
+    p1.x = -3.8;
+    p1.y = -4.25;
     p1.z = 0.97;
 
     // Walk north off the bench for 10 frames so player drops below countertop rim

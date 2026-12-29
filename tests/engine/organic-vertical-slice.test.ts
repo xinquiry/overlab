@@ -15,7 +15,7 @@ import type { SimEvent } from "../../src/engine/types.ts";
 import { validateLevel } from "../../src/engine/validation.ts";
 
 describe("Stage 01 Organic Synthesis vertical slice", () => {
-  it("passes all structural, crafting, reachability, and 3D coordinate invariants", () => {
+  it("passes all structural, multi-room, crafting, reachability, and 3D coordinate invariants", () => {
     const issues = validateLevel(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE);
     const errors = issues.filter((i) => i.severity === "error");
     expect(errors, JSON.stringify(errors, null, 2)).toEqual([]);
@@ -24,13 +24,14 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     expect(Object.keys(positions).sort()).toEqual(
       LEVEL_ORGANIC_01.stations.map((s) => s.id).sort(),
     );
+    expect(LEVEL_ORGANIC_01.lab?.rooms?.map((r) => r.id)).toEqual(["prep", "synthesis"]);
   });
 
-  it("completes all 5 curated experiments via headless guidance bot", () => {
+  it("completes all 5 curated experiments cleanly across both rooms via headless guidance bot", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const dt = 1 / 30;
-    const maxSteps = Math.ceil(160 / dt);
+    const maxSteps = Math.ceil(180 / dt);
     let thinkCooldown = 0;
 
     for (let step = 0; step < maxSteps && !world.researchCompleted; step++) {
@@ -49,6 +50,8 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
 
     expect(world.researchCompleted).toBe(true);
     expect(world.completed).toBeGreaterThanOrEqual(5);
+    expect(world.alertPoints).toBe(0);
+    expect(world.stations.fume_hood?.safetyEnabled).toBe(true);
     expect(computeStars(world.score, LEVEL_ORGANIC_01.goals)).toBeGreaterThanOrEqual(1);
   });
 
@@ -58,11 +61,13 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     startWorld(world, events);
     const p1 = world.players[0]!;
 
-    // Pick up crude and throw it directly into extractor
+    // Load solvent_org and throw crude directly into extractor to start liquid-liquid extraction
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "solvent_org", events);
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "extractor", events);
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "crude", events);
     expect(p1.hand).toBe("crude");
-    p1.x = -3.0;
-    p1.y = -0.2;
+    p1.x = -4.6;
+    p1.y = -1.2;
     commandThrowToStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, "p1", "extractor", events);
     expect(p1.hand).toBe("");
     expect(world.thrownItems).toHaveLength(1);
@@ -84,7 +89,7 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     expect(p1.hand).toBe("extract");
 
     // Slam-dunk throw extract directly to deliver -> triggers robot arm
-    p1.x = 0.15;
+    p1.x = -2.8;
     p1.y = 1.6;
     commandThrowToStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, "p1", "deliver", events);
     const deliverEvents: SimEvent[] = [];
@@ -97,8 +102,8 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
 
     // Wrong throw of amber into extractor -> amber-colored foam eruption!
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "amber", events);
-    p1.x = -3.0;
-    p1.y = -0.2;
+    p1.x = -4.6;
+    p1.y = -1.2;
     commandThrowToStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, "p1", "extractor", events);
     const foamEvents: SimEvent[] = [];
     for (let i = 0; i < 45; i++) {
@@ -111,13 +116,13 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     ).toBe(true);
     expect(world.spills[0]?.color).toBe(ORGANIC_DISCIPLINE.items.amber!.pourColor);
 
-    // Wait out stun and throw catalyst into open SE plaza aisle -> shatters into a violet spill
+    // Wait out stun and throw catalyst into open prep floor aisle -> shatters into a violet spill
     expect(p1.stun).toBe(0);
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "catalyst", events);
     const prevSpills = world.spills.length;
-    p1.x = 2.8;
-    p1.y = 1.6;
-    p1.face = 0; // south toward empty SE corner
+    p1.x = 1.5;
+    p1.y = 0.8;
+    p1.face = 0; // south toward empty synthesis south floor (no stations)
     expect(throwHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, events)).toBe(true);
     const shatterEvents: SimEvent[] = [];
     for (let i = 0; i < 30; i++) {
@@ -136,13 +141,13 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     startWorld(world, events);
     const [p1, p2] = world.players;
 
-    // P1 faces east toward empty-handed P2 across the aisle and presses F
-    p1!.x = -1.5;
-    p1!.y = 1.4;
+    // P1 faces east toward empty-handed P2 across the open prep aisle and presses F
+    p1!.x = -4.2;
+    p1!.y = 1.6;
     p1!.face = 2; // east (+X)
     p1!.hand = "crude";
-    p2!.x = 1.5;
-    p2!.y = 1.4;
+    p2!.x = -1.2;
+    p2!.y = 1.6;
     p2!.hand = "";
 
     expect(throwHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1!, events)).toBe(true);
@@ -154,8 +159,8 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     // Precision throw +10 crossing 1-star threshold (220) emits starEarned
     world.score = 215;
     p1!.hand = "crude";
-    p1!.x = -3.4;
-    p1!.y = -0.85;
+    p1!.x = -4.8;
+    p1!.y = -1.2;
     commandThrowToStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, "p1", "extractor", events);
     const loadEvents: SimEvent[] = [];
     for (let i = 0; i < 30; i++) {

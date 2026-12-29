@@ -38,6 +38,7 @@ export interface InstrumentManual {
   ioFlows?: InstrumentManualIoFlow[];
   warnings?: InstrumentManualWarning[];
   canRinse?: boolean;
+  /** @deprecated Kept optional during Phase 2 UI cleanup; never populated */
   assetValue?: number;
   summary: string;
   steps: string[];
@@ -61,160 +62,161 @@ interface ProcessorProfile {
 const PROCESSOR_PROFILES: Record<string, ProcessorProfile> = {
   extractor: {
     subtitle: "Liquid-Liquid Extraction Stand · 玻璃分液漏斗",
-    brief: "液液分层纯化，精准控阀出料",
+    brief: "乙酸乙酯液液分层，控阀提取有机相",
     summary:
-      "利用互不相溶两相之间的密度差与分配系数差异实现液液分层纯化，是有机合成最常用的前处理分离手段。",
+      "向粗反应液加入不与水互溶的乙酸乙酯，经振摇放气与静置分层，利用分配系数差异将目标有机产物高效萃取至有机相。",
     tips: [
-      "待两相界面清晰降至玻璃旋塞处时触发控阀分液，可显著缩短纯化耗时。",
-      "切勿向分液体系中投入与水完全互溶的易燃醇液，否则会破坏分层并放热冲料。",
+      "待两相界面清晰降至玻璃旋塞处时按 E 触发控阀分液，可显著缩短纯化耗时。",
+      "严禁向分液漏斗加入与水完全互溶的无水乙醇，否则会破坏分层并放热冲料。",
     ],
   },
   rotavap: {
     subtitle: "Vacuum Rotary Evaporator · 减压旋转蒸发仪",
-    brief: "减压浓缩结晶，控温防暴沸",
+    brief: "需开排风 · 减压浓缩析晶防暴沸",
     summary:
-      "在减压条件下降低有机溶剂沸点，并通过水浴加热与烧瓶旋转增大蒸发液膜面积，高效浓缩并析出高纯结晶。",
+      "在排风保护下减压降低有机溶剂沸点，并通过水浴加热与烧瓶旋转增大液膜面积，温和浓缩高纯萃取液并析出结晶。",
     tips: [
-      "长按控温拉升真空度至绿区后及时松手；拉升过急会诱发减压暴沸冲料。",
-      "结晶析出后须尽快取走，久置热浴会导致残余蒸汽干烧起火。",
+      "启动前务必先开启「通风橱排风」；长按调节真空度进绿区松开，拉升过急会引发真实减压暴沸（Bumping）。",
+      "纯无水乙醇空蒸不会爆炸但会造成溶剂溢洒浪费；结晶析出后须及时取出，防止干烧起火。",
     ],
   },
   photoreactor: {
-    subtitle: "UV-Vis Photoredox Reactor · 紫外光氧化还原反应器",
-    brief: "蓝紫光激发催化，低温高效合成",
-    summary:
-      "通过高通量窄波段蓝紫光/紫外光激发光敏催化剂，在室温温和条件下驱动单电子转移催化合成。",
+    subtitle: "Blue-Violet Photoredox Reactor · 蓝紫光催化反应器",
+    brief: "蓝紫光激发催化，常温温和合成",
+    summary: "通过高通量窄波段蓝紫光激发光敏催化剂，在常温温和条件下驱动单电子转移光氧化还原合成。",
     tips: [
-      "投入萃取液与光敏催化剂后，连按 E 或点击 3 次可提升光照通量加速反应。",
-      "严禁将低闪点无水醇液投入强光反应腔，以免引发放热闪燃。",
+      "投入高纯萃取液与光敏催化剂后，连按 E 或点击 3 次提升光照通量加速催化。",
+      "严禁将低闪点无水乙醇或乙酸乙酯直接倒入高功率发热光腔，以免蒸汽闪燃起火。",
     ],
   },
   stirrer: {
-    subtitle: "Heated Magnetic Stirrer · 加热磁力搅拌台",
-    brief: "加热磁力搅拌，加速酸醇酯化",
-    summary: "结合温控加热板与旋转磁场驱动转子，持续强化酸醇酯化体系的传热与传质效率。",
+    subtitle: "Heated Reflux Magnetic Stirrer · 加热回流搅拌台",
+    brief: "需开排风 · 加热回流促进酸醇酯化",
+    summary:
+      "结合温控加热板与磁力搅拌转子，在通风橱排风保护下持续强化粗合成液与无水乙醇的加热回流酯化。",
     tips: [
-      "反应启动后连续按 E 或点击 3 次提高磁子转速，可立即加速酯化完成。",
-      "成酯后应及时移离热台，防止有机产物在高温面板上挥发着火。",
+      "启动前先开启「通风橱排风」避免 VOC 外逸；运转期间连按 E 或点击 3 次可加速完成。",
+      "成酯后应及时移离热台，防止挥发性醇酯蒸汽在干烧热板上起火。",
     ],
   },
   furnace: {
-    subtitle: "1200℃ High-Temperature Muffle Furnace · 高温马弗烧结炉",
-    brief: "1200℃固相烧结，出炉急冷加分",
+    subtitle: "1200℃ High-Temperature Muffle Furnace · 马弗烧结炉",
+    brief: "1200℃固相烧结，金属火须用黄沙",
     summary:
-      "采用耐火炉膛与硅钼/电阻加热元件提供高达 1200℃ 的均匀温场，用于无机氧化物陶瓷前驱体的固相致密化烧结。",
+      "位于 4.8m 挑高烧结车间的耐火高温炉，对 YBCO 陶瓷前驱粉执行高温固相烧结与富氧退火以获得致密超导陶瓷坯。",
     tips: [
-      "出炉后的红温陶瓷坯若在 12 秒内送入液氮急冷杜瓦，可触发炽热急冷加分并加倍淬冷速度。",
-      "严禁向高温炉膛投入 -196℃ 液氮，瞬间 700 倍气化膨胀会导致热震爆裂。",
+      "按住调节升温斜率至绿区松开；飞温过烧会引发高温金属火，须用消防砂桶黄沙覆盖扑灭。",
+      "严禁向高温炉膛倒入 -196℃ 液氮；烧结成品须待冷却退火后再送入液氮杜瓦做超导验证。",
     ],
   },
   cryo_dewar: {
-    subtitle: "-196℃ Liquid Nitrogen Quench Dewar · 液氮深冷急冷杜瓦",
-    brief: "-196℃液氮淬火，锁定超导相变",
+    subtitle: "-196℃ Meissner Superconductivity Dewar · 液氮超导杜瓦",
+    brief: "液氮验证迈斯纳悬浮，现场签发报告",
     summary:
-      "双层高真空不锈钢绝热容器，利用液氮极低温深冷锁定高温相晶格，完成超导材料的快速淬火相变。",
+      "双层高真空绝热液氮杜瓦，将退火冷却后的 YBCO 烧结陶瓷坯降至临界温度以下，现场观测稳定迈斯纳磁悬浮并签收报告。",
     tips: [
-      "将高温烧结陶瓷坯与液氮冷媒共同投入，在最佳冷浴窗口触发精准淬冷。",
-      "请勿将未烧结的常温前驱粉直接倒入液氮，否则会引发剧烈喷霜沸溢。",
+      "投入烧结陶瓷坯与液氮冷媒完成测磁验证后，空手按 E 即可直接签发超导悬浮验证报告。",
+      "请勿将未烧结常温前驱粉直接倒入液氮，以免剧烈沸腾喷霜。",
     ],
   },
   glovebox: {
-    subtitle: "Dual-Port Inert Argon Glovebox · 双口高纯氩气手套箱",
-    brief: "高纯氩气密闭压锭，隔绝水氧",
+    subtitle: "Dual-Port Inert Argon Glovebox · 双口氩气手套箱",
+    brief: "需开氩气总阀 · 惰性气氛稀土压锭",
     summary:
-      "密闭正压循环净化箱体，维持水氧含量低于 1 ppm 的高纯惰性气氛，专为水氧敏感稀土与活泼金属材料设计。",
+      "维持水氧含量低于 1 ppm 的高纯氩气密闭正压箱体，专用于水氧敏感稀土掺杂剂与前驱粉的混匀冷压成型。",
     tips: [
-      "装料后连按 E 或点击 3 次可加速过渡舱氩气置换与压锭成型。",
-      "切勿将刚出炉的炽热陶瓷坯直接塞入手套箱，高温会熔毁密封圈并引燃吸附柱。",
+      "装料前务必先开启「氩气保护总阀」，防止稀土暴露氧化；连按 E ×3 可加速惰气置换压锭。",
+      "稀土掺杂剂若误投手套箱外会引发 D 类活泼金属火，CO₂ 无效，须用消防砂桶黄沙扑灭。",
     ],
   },
   plasma: {
-    subtitle: "RF Plasma Annealing Chamber · 射频等离子退火炉",
-    brief: "射频辉光退火，制备量子闪烁晶",
+    subtitle: "Low-Pressure RF Plasma Cleaner · 射频等离子表面处理机",
+    brief: "低压射频表面活化，严禁注入液氮",
     summary:
-      "通过高频射频场电离低压工艺气体形成高活性等离子辉光，清除晶体表面缺陷并完成量子闪烁单晶退火。",
+      "在低压工艺气体真空腔内激发高频射频等离子辉光，对稀土掺杂锭执行低温表面改性活化以制备高发光效率闪烁陶瓷。",
     tips: [
-      "连按 E 或点击 3 次可瞬间抬升射频辉光功率加速退火晶化。",
-      "晶化完成后须及时取出，持续射频轰击会导致腔体匹配器过载起火。",
+      "仅需投入稀土掺杂锭并连按 E ×3 提升射频功率即可活化；无需且严禁向真空腔倒入液氮。",
+      "活化完成后须及时取出，持续射频轰击会导致匹配器过热起火。",
     ],
   },
   centrifuge: {
     subtitle: "4℃ Refrigerated High-Speed Centrifuge · 冷冻高速离心机",
-    brief: "4℃高速离心沉降，保活提纯菌体",
-    summary: "在 4℃ 恒温冷腔内以高离心力快速沉降活体细胞与菌体沉淀，同时最大程度保持生物样品活性。",
+    brief: "装料后空手配平启动，4℃离心沉降",
+    summary:
+      "4℃ 恒温高速冷冻离心机，用于快速沉降活体菌液得到高纯菌体沉淀，转子启动前必须完成对称配平。",
     tips: [
-      "制动阶段在指针进入绿区时精准控速，可防止菌体沉淀重新悬浮。",
-      "离心管必须配平，切勿将微量荧光引物单管误放进高速转子。",
+      "投入活体菌液后仪器会暂停等待配平，空手按 E 放入对称配平管即可合盖启动离心。",
+      "切勿将微量荧光引物单管误放高速转子，否则失衡震动会引发破裂溅射。",
     ],
   },
   pipettor: {
-    subtitle: "3-Deck Automated Liquid Handler · 三工位自动移液站",
-    brief: "三工位自动移液，精准混匀裂解",
+    subtitle: "Automated Nucleic Acid Extractor · 自动移液核酸提取站",
+    brief: "需开层流 · 沉淀裂解纯化核酸模板",
     summary:
-      "高精度多通道移液机械臂，自动完成活体菌液与裂解缓冲液的定量分装与吹打混匀，输出标准裂解微孔板。",
+      "置于二级生物安全柜层流保护下的多道自动移液工作站，对离心菌体沉淀执行裂解纯化分装，输出标准核酸模板微孔板。",
     tips: [
-      "运行中连按 E 或点击 3 次可提速多道机械臂分液循环。",
-      "经风淋气闸进入并趁冷链保鲜期交付生物样品可获得额外活体保鲜加分。",
+      "启动前先开启「生物安全柜层流」防气溶胶扩散；连按 E ×3 可提速提取流程。",
+      "必须先经离心机收集菌体沉淀，再搭配裂解纯化液制备高纯核酸模板。",
     ],
   },
   qpcr: {
-    subtitle: "Motorized-Drawer Real-Time qPCR · 电动抽屉定量 PCR 仪",
-    brief: "热循环定量扩增，控温防过热",
+    subtitle: "Real-Time Quantitative PCR Cycler · 实时定量 qPCR 仪",
+    brief: "热循环扩增，产物严禁逆向带回前区",
     summary:
-      "基于帕尔贴精密半导体制冷/加热模块实现 95℃ 变性与退火延伸热循环，对目标核酸片段进行实时荧光定量扩增。",
+      "位于独立扩增与暗箱成像间的实时定量 PCR 仪，精准升降温扩增核酸模板，完成后自动切入 4℃ 保温不燃。",
     tips: [
-      "长按控温至绿区松手可快速完成扩增；拉升过头会引发热盖过温故障。",
-      "仅接受裂解微孔板与荧光引物；未裂解菌液直接入腔会产生严重气溶胶冲料。",
+      "扩增产出的 PCR 产物仅限扩增间内入库或送凝胶成像暗箱，严禁逆向带回准备间或制备间！",
+      "未裂解活菌液或裂解缓冲液不可直接投入热循环模块，否则会引发严重气溶胶发泡污染。",
     ],
   },
   imager: {
-    subtitle: "Fluorescence Gel Imaging Cabinet · 凝胶荧光成像暗箱",
-    brief: "遮光荧光暗箱，高精度成像检定",
+    subtitle: "Fluorescence Gel Doc Darkbox · 凝胶荧光成像暗箱",
+    brief: "暗箱激发 PCR 产物，现场签发报告",
     summary:
-      "全遮光多波段激发暗箱，搭配滤光轮与高灵敏科研级相机，采集荧光探针标记样品的高对比度检定图谱。",
+      "全遮光多波段激发凝胶荧光成像暗箱，针对 PCR 扩增产物扫描确认 420 bp 目标荧光条带并现场签发检定报告。",
     tips: [
-      "白线滑入绿区时按 E 或点击，可立即完成高清荧光对焦曝光。",
-      "严禁将裂解缓冲液带入光学暗箱，液体渗漏会导致滤光模组短路起火。",
+      "投入扩增产物并完成对焦曝光后，空手按 E 直接签发荧光条带检定报告。",
+      "严禁将裂解缓冲液溅入暗箱滤光模组，导电液体渗漏会引发短路起火。",
     ],
   },
   hplc: {
-    subtitle: "Modular High-Performance Liquid Chromatograph · 模块化液相色谱",
-    brief: "高压梯度洗脱，分离色谱纯馏分",
+    subtitle: "Preparative Modular HPLC · 模块化制备液相色谱",
+    brief: "高压梯度洗脱，制备高纯单体馏分",
     summary:
-      "通过高压梯度输液泵与色谱柱依据分子极性差异实现高效分离，为下游核磁与气相分析提供纯净单体馏分。",
+      "通过高压梯度洗脱按极性分离未知原样中的杂质与高沸组分，制备高纯色谱单体馏分供下游核磁与气相分析。",
     tips: [
       "洗脱峰指针进入绿区时精准切峰，可快速收集合格的色谱纯馏分。",
-      "切勿向 HPLC 高压泵误注不互溶的氘代溶剂，否则会引发气蚀冲料。",
+      "切勿向反相 HPLC 高压泵头误注氘代氯仿，否则会引发不互溶气蚀冲料。",
     ],
   },
   ftir: {
     subtitle: "ATR-FTIR Spectrometer · 衰减全反射红外光谱仪",
-    brief: "金刚石压砧红外扫描，秒出指纹谱",
+    brief: "原样直接压砧扫描，现场签发报告",
     summary:
-      "利用金刚石 ATR 压砧使样品紧贴红外晶体界面，在数秒内获取分子官能团特征红外指纹吸收谱。",
+      "采用金刚石 ATR 压砧直接压紧未知原样即可秒级采集官能团红外指纹峰，无需液态内标，现场直接签收检测报告。",
     tips: [
-      "投入未知原样与内标校准液后，连按 E 或点击 3 次压紧压砧加速扫描。",
-      "避免向开放式 ATR 晶体滴加挥发性氘代溶剂，防止冲溢腐蚀密封垫。",
+      "投入未知原样后连按 E ×3 压紧金刚石压砧加速扫描，完成后空手按 E 签发红外报告。",
+      "避免向开放式 ATR 晶体滴加高挥发氘代氯仿，以免溶胀密封垫圈。",
     ],
   },
   nmr: {
-    subtitle: "Benchtop Nuclear Magnetic Resonance · 台式核磁共振波谱仪",
-    brief: "强磁射频共振，无损解析分子骨架",
+    subtitle: "High-Field Shielded NMR Spectrometer · 强磁核磁共振仪",
+    brief: "强磁室禁带铁磁 · 现场签发核磁谱",
     summary:
-      "利用恒温永磁体强磁场与射频脉冲激励原子核共振，在氘代溶剂锁场辅助下无损解析未知分子的化学骨架。",
+      "安放于独立强磁屏蔽室的核磁共振波谱仪，以氘代氯仿锁场解析色谱纯馏分分子骨架，完成后直接签发 ¹H NMR 报告。",
     tips: [
-      "长按匀场进绿区后及时松手；匀场过载会烧毁射频功放并产生高额设备定损。",
-      "仅可投入经 HPLC 纯化的色谱纯馏分与氘代溶剂，粗原样会导致探头过载起火。",
+      "严禁携带钢制 CO₂ 灭火器等任何铁磁物体进入核磁屏蔽室，否则钢瓶会被强磁场瞬间吸飞撞击磁体！",
+      "未纯化粗原样含顺磁杂质，会造成氘锁失锁与探头污染；仅可投入 HPLC 纯馏分与氘代溶剂。",
     ],
   },
   gc_gantry: {
-    subtitle: "Overhead Gantry Gas Chromatograph · 龙门自动进样气相色谱",
-    brief: "龙门自动进样，300℃精准定量",
+    subtitle: "Overhead Gantry GC-FID · 龙门自动进样气相色谱",
+    brief: "300℃程序升温定量，现场签发报告",
     summary:
-      "顶置龙门机械臂自动抓取进样瓶，将纯化样品注入 300℃ 程序升温毛细管柱，完成痕量组分的高精度定量分析。",
+      "顶置龙门自动进样气相色谱仪，在 300℃ 程序升温毛细管柱中经内标法精准定量纯馏分纯度，完成后直接签收报告。",
     tips: [
-      "长按控制柱温箱程序升温至绿区松手，超温会损毁色谱柱固定相并起火。",
-      "未纯化高沸原样禁止进样，以免在汽化室碳化堵塞并引发闪燃。",
+      "长按控制柱温箱程序升温至绿区松开，超温或高温久置滞留会引发固定相起火。",
+      "未纯化高沸原样禁止进样，以免在 300℃ 汽化室碳化堵塞并引发载气尾气闪燃。",
     ],
   },
 };
@@ -231,11 +233,11 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     warnings: [{ kind: "warn", text: "严禁直排危险废液" }],
     canRinse: true,
     summary:
-      "位于实验室门口附近的标准给排水清洗台，集成鹅颈纯水/自来水龙头与双喷头紧急洗眼器，用于实验前后规范洗手、冲洗常规玻璃器皿以及化学溅射应急冲洗。",
+      "位于实验室门口附近的标准给排水清洗台，集成鹅颈纯水龙头与双喷头紧急洗眼器，用于实验前后规范洗手、冲洗器皿及化学溅射应急冲洗。",
     steps: [
       "灼烧或中毒时走近水槽点击「立即冲洗」或按 E，可瞬间清除负面状态并恢复 100% 生命。",
       "清洗玻璃器皿时先倒净残留废液至危废桶，再用自来水与去离子水逐级漂洗。",
-      "若眼部不慎接触酸碱或有机试剂，立即推开洗眼器防尘盖并持续睁眼冲洗至少 15 分钟。",
+      "若眼部不慎接触酸碱或有机试剂，立即推开洗眼器防尘盖持续睁眼冲洗至少 15 分钟。",
     ],
     hazards: [
       {
@@ -254,7 +256,6 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     accentColor: "#38bdf8",
     actionBadge: { key: "按 G", text: "轻放样品于周边台面" },
     warnings: [{ kind: "warn", text: "防风防震，严禁超载" }],
-    assetValue: 42000,
     summary:
       "配备三面滑动玻璃防风罩与内置自动校准砝码的高精度电磁力平衡天平，用于微量试剂、催化剂与标准品的精准定量称量。",
     steps: [
@@ -278,19 +279,18 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     brief: "负压排风防护，排出挥发毒气",
     accentColor: "#14b8a6",
     actionBadge: { key: "通风防护", text: "保持视窗安全高度" },
-    warnings: [{ kind: "toxic", text: "视窗过高易致毒气外逸" }],
-    assetValue: 68000,
+    warnings: [{ kind: "toxic", text: "未开排风会触发 VOC 警报" }],
     summary:
-      "通过顶部变频风机维持稳定面风速（约 0.5 m/s）的局部负压排风设施，用于安全操作易挥发有机溶剂、刺激性气体及潜在放热反应。",
+      "通过顶部变频风机维持稳定面风速（约 0.5 m/s）的局部负压排风设施，用于安全操作易挥发有机溶剂、刺激性气体及加热回流/旋蒸实验。",
     steps: [
-      "操作前确认排风指示灯与面风速处于正常绿色区间，将玻璃视窗降至安全标线（约 45 cm）以下。",
+      "操作前确认已开启「通风橱排风开关」，并将玻璃视窗降至安全标线（约 45 cm）以下。",
       "将挥发性试剂与反应装置置于距前沿至少 15 cm 的深度区域，避免气流扰动外逸。",
-      "实验结束后清空台面杂物并将视窗拉至最低位置，既节能又保障舱内负压安全。",
+      "实验结束后清空台面杂物并将视窗拉至最低位置，保障舱内负压安全。",
     ],
     hazards: [
       {
         name: "视窗过高与逆流风险",
-        warning: "视窗拉得过高会显著降低面风速，导致有毒或易燃蒸汽逸散至实验室空气中。",
+        warning: "未开启排风或视窗拉得过高会导致有毒或易燃有机蒸汽逸散至实验室空气中。",
       },
     ],
     tips: ["切勿将头伸入通风橱视窗内部观察反应，也不要在排风口前堆放高大瓶罐阻挡导流板。"],
@@ -304,7 +304,6 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     accentColor: "#38bdf8",
     actionBadge: { key: "低温存储", text: "随取随关防温漂" },
     warnings: [{ kind: "toxic", text: "严禁存放食品饮料" }],
-    assetValue: 18000,
     summary:
       "专为科研试剂设计的 2–8℃ 恒温防爆冷藏柜，内腔无火花电气触点，用于避光保存对热敏感的缓冲液、培养基、酶试剂及标准液。",
     steps: [
@@ -329,7 +328,6 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     accentColor: "#0284c7",
     actionBadge: { key: "深冷防护", text: "戴防冻手套快速存取" },
     warnings: [{ kind: "warn", text: "裸手触碰极易瞬间冻伤" }],
-    assetValue: 85000,
     summary:
       "采用复叠式双级压缩机制冷系统的 -80℃ 超低温立式冰箱，配备多层独立内门以减少冷量流失，用于菌种甘油管、核酸与蛋白样本的长期冻存。",
     steps: [
@@ -352,13 +350,12 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     category: "安全设施",
     brief: "HEPA层流屏障，防气溶胶污染",
     accentColor: "#10b981",
-    actionBadge: { key: "无菌操作", text: "缓进缓出勿挡风栅" },
+    actionBadge: { key: "无菌操作", text: "开启层流再提取核酸" },
     warnings: [{ kind: "fire", text: "柜内严禁使用明火" }],
-    assetValue: 96000,
     summary:
       "通过高效空气过滤器（HEPA）形成垂直洁净层流与前窗气幕屏障，同时保护操作人员、生物样本与实验室环境免受气溶胶污染。",
     steps: [
-      "操作前开启风机自净 10–15 分钟，并用 75% 乙醇擦拭不锈钢工作台面与物品外表面。",
+      "操作前先开启「生物安全柜层流」自净，并用 75% 乙醇擦拭不锈钢工作台面与物品外表面。",
       "按「洁净区 → 操作区 → 污染区」自左向右有序摆放耗材，手臂缓进缓出避免扰乱气幕。",
       "操作完毕先喷洒消毒剂清理台面，再让风机空转吹扫并按需开启紫外灭菌灯（人离场后）。",
     ],
@@ -379,7 +376,6 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     accentColor: "#10b981",
     actionBadge: { key: "恒温培养", text: "减少开门防污染" },
     warnings: [{ kind: "toxic", text: "浑浊污染须立即灭菌" }],
-    assetValue: 64000,
     summary:
       "精密维持 37.0℃ 恒温、5.0% CO₂ 气体浓度与饱和湿度的无菌密闭箱体，通过碳酸氢盐缓冲体系稳定培养基 pH，支撑活体细胞与微生物稳定增殖。",
     steps: [
@@ -404,7 +400,6 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     accentColor: "#3b82f6",
     actionBadge: { key: "自动调度", text: "配合中转台协同分流" },
     warnings: [{ kind: "warn", text: "夹爪运动区勿伸手" }],
-    assetValue: 72000,
     summary:
       "多层精密定位微孔板暂存塔，内置标准化 SBS 板槽位与条码读取通道，与协作机械臂联动实现 96/384 孔板的高通量自动化调度。",
     steps: [
@@ -427,9 +422,8 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
     category: "安全设施",
     brief: "高纯氩/氮气瓶组，惰性保护供气",
     accentColor: "#f59e0b",
-    actionBadge: { key: "气源管理", text: "先开总阀后调减压" },
+    actionBadge: { key: "气源管理", text: "先开氩气总阀供气" },
     warnings: [{ kind: "fire", text: "防倾倒撞击，防缺氧窒息" }],
-    assetValue: 16000,
     summary:
       "为手套箱、气相色谱与惰性反应体系提供高纯氩气（Ar）或氮气（N₂）气源，配有双表减压阀、防倾倒双链固定架及泄漏监测报警器。",
     steps: [
@@ -448,19 +442,18 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
   fire_sand_bucket: {
     id: "prop:fire_sand_bucket",
     title: "消防砂桶",
-    subtitle: "Dry Fire-Fighting Sand Bucket · 应急窒息灭火砂",
+    subtitle: "Dry Fire-Fighting Sand Bucket · D 类金属火专用灭火砂",
     category: "安全设施",
-    brief: "干燥应急消防砂，覆盖扑灭初火",
-    accentColor: "#ef4444",
-    actionBadge: { key: "应急灭火", text: "仪器火情优先用CO₂" },
-    warnings: [{ kind: "fire", text: "严禁受潮结块或丢垃圾" }],
-    assetValue: 800,
+    brief: "干燥应急消防黄沙，专灭活泼金属火",
+    accentColor: "#d97706",
+    actionBadge: { key: "E取 · 左键/Q扑灭", text: "覆盖扑灭金属/高温火" },
+    warnings: [{ kind: "fire", text: "活泼金属火严禁用水或CO₂" }],
     summary:
-      "盛装干燥洁净细砂的专用应急消防设施，通过物理隔绝空气与吸收燃烧热量扑灭活泼金属、遇水反应物或小型油类/电气初起火情。",
+      "盛装干燥洁净细砂的专用应急消防设施，通过物理覆盖隔绝空气并吸热，专用于扑灭稀土活泼金属、高温炉膛等 CO₂ 无法扑灭的 D 类火情。",
     steps: [
-      "针对不可用水扑救的活泼金属或小型流淌火情，取消防锹舀取干燥细砂自边缘向中心覆盖。",
-      "均匀覆盖至完全隔绝火焰与可燃蒸汽，待温度彻底降至安全范围后再按危废规范清理。",
-      "大型仪器起火时请优先取用墙壁处的 CO₂ 灭火器进行快速无残留扑救。",
+      "发生稀土活泼金属火或马弗炉高温火情时，空手靠近消防砂桶按 E 舀取干燥黄沙。",
+      "靠近起火仪器按 E、左键或 Q 将黄沙均匀覆盖在火源上，隔绝氧气迅速扑灭。",
+      "火情解除后将剩余黄沙放回砂桶，待温度彻底降至安全范围后再清理现场。",
     ],
     hazards: [
       {
@@ -468,7 +461,7 @@ const PROP_MANUALS: Record<string, InstrumentManual> = {
         warning: "潮湿消防砂接触高温金属会引发蒸汽喷溅，日常切勿向砂桶内丢弃纸巾或垃圾。",
       },
     ],
-    tips: ["发生火情时游戏内可前往 CO₂ 灭火器柜取用灭火器，对准着火仪器按左键或 Q 即可迅速扑灭。"],
+    tips: ["普通有机溶剂与电路起火优先用 CO₂ 灭火器；活泼金属火必须改用干燥消防黄沙！"],
   },
 };
 
@@ -485,7 +478,7 @@ function describeSkillStep(skill: SkillConfig): string {
 }
 
 function skillActionBadge(skill: SkillConfig | undefined): { key: string; text: string } {
-  if (!skill) return { key: "E", text: "装料 / 取走成品" };
+  if (!skill) return { key: "E", text: "装料 / 取样签收" };
   if (skill.kind === "window") {
     return { key: "看准 E", text: `绿区触发${skill.verb}` };
   }
@@ -499,6 +492,8 @@ function buildCompactWarnings(
   discipline: DisciplineDefinition,
   hazards: readonly DisciplineDefinition["hazards"][number][],
   hasVolatile: boolean,
+  requiresSafety: boolean,
+  requiresBalance: boolean,
 ): InstrumentManualWarning[] {
   const warnings: InstrumentManualWarning[] = [];
   const pushUnique = (w: InstrumentManualWarning) => {
@@ -506,11 +501,18 @@ function buildCompactWarnings(
     if (!warnings.some((x) => x.text === w.text)) warnings.push(w);
   };
 
+  if (requiresSafety) {
+    pushUnique({ kind: "warn", text: "启动前须先开启安全联锁" });
+  }
+  if (requiresBalance) {
+    pushUnique({ kind: "warn", text: "装料后须空手对称配平" });
+  }
+
   for (const h of hazards) {
     if (h.trigger.kind === "wrong_input" && h.trigger.item) {
       const badName = discipline.items[h.trigger.item]?.name ?? h.trigger.item;
       const isFire = h.effect === "explosion" || h.effect === "fire" || h.startsFire;
-      const tag = isFire ? "闪燃" : "冲料";
+      const tag = h.fireKind === "metal" ? "金属火" : isFire ? "起火" : "异常";
       pushUnique({
         kind: isFire ? "fire" : "toxic",
         text: `禁投${badName}（${tag}）`,
@@ -519,7 +521,7 @@ function buildCompactWarnings(
       const isFire = h.effect === "fire" || h.startsFire;
       pushUnique({
         kind: isFire ? "fire" : "warn",
-        text: isFire ? "拉过红区会过热起火" : "拉过红区会暴沸冲料",
+        text: isFire ? "拉过红区会过热起火" : "拉过红区会暴沸/失锁",
       });
     }
   }
@@ -528,7 +530,7 @@ function buildCompactWarnings(
     pushUnique({ kind: "fire", text: "成品久置会干烧起火" });
   }
   if (warnings.length === 0) {
-    pushUnique({ kind: "warn", text: "按配方投料，禁砸器皿" });
+    pushUnique({ kind: "warn", text: "按配方规范投料，禁砸器皿" });
   }
   return warnings;
 }
@@ -568,7 +570,15 @@ export function getStationManual(
       output: { id: r.output, name: itemName(r.output) },
     }));
 
+    const hasSafety = matchingRecipes.some((r) => Boolean(r.requiresSafetyStation));
+    const hasBalance = matchingRecipes.some((r) => Boolean(r.requiresBalance));
+    const hasAnalysis = matchingRecipes.some((r) => r.mode === "analysis");
+    const hasVolatile = matchingRecipes.some((r) => r.volatile);
+
     const steps: string[] = [];
+    if (hasSafety) {
+      steps.push("安全前置：启动工艺前请先开启同区对应的安全联锁开关，防止挥发暴露或氧化警报。");
+    }
     if (recipes.length > 0) {
       const recipeSummary = recipes
         .map((r) => `${r.inputNames.join(" ＋ ")} → ${r.outputName}`)
@@ -578,17 +588,22 @@ export function getStationManual(
       steps.push("装料启动：携带匹配试剂靠近并按 E 或左键投入反应腔。");
     }
 
+    if (hasBalance) {
+      steps.push("对称配平：样品装入后转子暂停待命，须空手按 E 放入对称配平管并合盖启动。");
+    }
+
     if (skill) {
       steps.push(describeSkillStep(skill));
     } else {
-      steps.push("等待处理进度条走完，指示灯转绿后即可取样。");
+      steps.push("等待处理进度条走完，指示灯转绿后即可取样或签收。");
     }
 
-    const hasVolatile = matchingRecipes.some((r) => r.volatile);
     steps.push(
-      hasVolatile
-        ? "及时出料：加工完成后请空手按 E 尽快取走成品；该仪器产物具过热风险，久置会引发干烧起火。"
-        : "取走成品：加工完成后空手按 E 取走样品，按实验清单交付或送往下一道工序。",
+      hasAnalysis
+        ? "现场签发：检测分析完成后空手按 E 即可直接在仪器上签发检测报告，无需手捧样品送往交付台。"
+        : hasVolatile
+          ? "及时出料：加工完成后请空手按 E 尽快取走成品；该仪器产物具过热风险，久置会引发干烧起火。"
+          : "取走成品：加工完成后空手按 E 取走样品，按实验清单交付或送往下一道工序。",
     );
 
     const hazards: InstrumentManualHazard[] =
@@ -600,11 +615,17 @@ export function getStationManual(
         : [
             {
               name: "精密仪器防护警示",
-              warning: `请按配方规范投料，严禁向运行中的${spec.label}抛掷器皿或误投不相容试剂，以免损毁精密组件。`,
+              warning: `请按配方规范投料，严禁向运行中的${spec.label}抛掷器皿或误投不相容试剂，以免引发安全警报。`,
             },
           ];
 
-    const warnings = buildCompactWarnings(discipline, matchingHazards, hasVolatile);
+    const warnings = buildCompactWarnings(
+      discipline,
+      matchingHazards,
+      hasVolatile,
+      hasSafety,
+      hasBalance,
+    );
 
     return {
       id: `station:${spec.id}`,
@@ -617,14 +638,75 @@ export function getStationManual(
       actionBadge: skillActionBadge(skill),
       ioFlows: ioFlows.length > 0 ? ioFlows : undefined,
       warnings: warnings.length > 0 ? warnings : undefined,
-      assetValue: spec.assetValue,
       summary:
         profile?.summary ??
-        `${spec.label}是${discipline.name}的核心处理工位，用于将前驱试剂按标准工艺转化为目标产物。`,
+        `${spec.label}是${discipline.name}的核心处理工位，用于将前驱试剂按标准工艺转化为目标产物或分析报告。`,
       steps,
       recipes: recipes.length > 0 ? recipes : undefined,
       hazards: hazards.length > 0 ? hazards : undefined,
       tips: profile?.tips ?? ["空手靠近运转中的仪器可触发仪控加速；也可按 F 远程精准抛投装料。"],
+    };
+  }
+
+  if (spec.kind === "safety_control") {
+    const label = spec.safetyLabel ?? spec.label;
+    const isOn = station ? station.safetyEnabled : Boolean(spec.initialSafetyEnabled);
+    const protectedRecipes = Object.values(discipline.recipes).filter(
+      (r) => r.requiresSafetyStation === spec.id,
+    );
+    const protectedNames = protectedRecipes.map((r) => itemName(r.output)).join("、");
+
+    return {
+      id: `station:${spec.id}`,
+      stationId: spec.id,
+      title: spec.label,
+      subtitle: `Lab Safety Interlock Control · 安全联锁总控（当前：${isOn ? "已开启" : "未开启"}）`,
+      category: "安全设施",
+      brief: "安全联锁开关，启动工艺前务必先开",
+      accentColor: spec.tint ?? "#14b8a6",
+      actionBadge: { key: "E", text: isOn ? "已开启 · 按 E 切换" : "未开启 · 按 E 开启" },
+      warnings: [{ kind: "toxic", text: "未开启直接启动会触发警报" }],
+      summary: `控制「${label}」运行状态的实验室安全联锁开关${protectedNames ? `（保护工艺：${protectedNames}）` : ""}。无论空手或手持器皿均可直接按 E 一键切换。`,
+      steps: [
+        `靠近本安全控制面板按 E 即可将「${label}」切换为开启状态（绿色指示灯亮起）。`,
+        "启动受控反应或核酸提取前务必确认联锁已开启，否则会立即触发挥发暴露/氧化安全警报并造成人员暴露扣血。",
+        "即使手中正拿着试剂瓶或工具，也可顺手按 E 切换开关，无需先放下器皿。",
+      ],
+      tips: ["开局第一步顺手开启同区安全联锁开关，可确保后续全部 5 项实验零警报通过。"],
+    };
+  }
+
+  if (spec.kind === "sand_bucket") {
+    const maxStock = station?.maxStock ?? spec.initialStock ?? 6;
+    const currentStock = station?.stock ?? maxStock;
+    return {
+      id: `station:${spec.id}`,
+      stationId: spec.id,
+      title: spec.label,
+      subtitle: "Dry Fire-Fighting Sand Bucket · D 类金属火专用灭火砂",
+      category: "安全设施",
+      brief: "干燥消防黄沙，专灭金属火与高温火",
+      accentColor: spec.tint ?? "#d97706",
+      actionBadge: { key: "E取放 · 左键/Q扑灭", text: "舀取黄沙覆盖扑灭" },
+      stockInfo: { stock: currentStock, maxStock },
+      warnings: [
+        { kind: "fire", text: "稀土金属火 CO₂ 无效必用黄沙" },
+        { kind: "warn", text: "亦可覆盖扑灭常规化学火情" },
+      ],
+      summary:
+        "盛装干燥洁净细砂的应急灭火设施，专用于扑救稀土掺杂剂自燃或马弗炉飞温引发的 D 类活泼金属/高温火情（CO₂ 灭火器对此类火情无效）。",
+      steps: [
+        `金属火情发生时先空手靠近消防砂桶，按 E 舀取一铲干燥消防黄沙（当前余量 ${currentStock}/${maxStock}）。`,
+        "奔赴起火仪器旁按 E、左键或 Q 将黄沙覆盖至火源，物理隔绝氧气瞬间扑灭金属火。",
+        "也可用于扑灭普通化学火情；使用完毕若仍有余沙，可回到砂桶按 E 放回。",
+      ],
+      hazards: [
+        {
+          name: "CO₂ 灭火器对活泼金属火无效",
+          warning: "活泼稀土金属在高温下会与二氧化碳发生反应助燃，误喷 CO₂ 无法扑灭火势。",
+        },
+      ],
+      tips: ["烧结车间同时配备了消防砂桶与 CO₂ 灭火器，请根据火情类型选择正确灭火介质。"],
     };
   }
 
@@ -677,20 +759,19 @@ export function getStationManual(
       actionBadge: { key: "E / R", text: "取用退库 · 耗尽补领" },
       ioFlows: ioFlows.length > 0 ? ioFlows : undefined,
       warnings: warnings.length > 0 ? warnings : undefined,
-      assetValue: spec.assetValue,
       stockInfo: { stock: currentStock, maxStock },
-      summary: `定量储存「${reagentName}」的标准试剂配给位（满额 ${maxStock} 瓶）。试剂瓶不再无限刷新，每次取用都会真实扣减库存，鼓励精准规划与规范回收。`,
+      summary: `定量储存「${reagentName}」的标准试剂配给位（满额 ${maxStock} 瓶）。每次取用真实扣减库存，支持原位退库与耗尽补领。`,
       steps: [
         `倾倒取用：空手靠近并按 E 或左键，从母瓶定量倾倒取走 1 瓶「${reagentName}」（当前余量 ${currentStock}/${maxStock}）。`,
         "多取退回：若误取或暂不需要，手持同一试剂回到本试剂台按 E 即可原样放回退库（库存 +1）。",
         "精准暂放：按 G 键可将试剂瓶精准轻放于准星瞄准的实验台面或地面（按 R 旋转角度），随时可走近拾取复用。",
-        "耗尽补领：库存清零后无法继续直接取用；可优先拾取场内散落试剂瓶，或靠近按 R / 点击「补领试剂」申请补充至满额。",
+        "耗尽补领：库存清零后可优先拾取场内散落试剂瓶，或靠近按 R / 点击「补领试剂」补充至满额。",
       ],
       recipes: usedInRecipes.length > 0 ? usedInRecipes : undefined,
       hazards: reagentHazards.length > 0 ? reagentHazards : undefined,
       tips: [
         "初始 6 瓶配额已足够无损耗完成本实验舱全部 5 项精密实验并留有余量。",
-        "切勿在带液状态下盲目乱摔，碎瓶不仅浪费库存，还会留下湿滑残液与定损账单。",
+        "切勿在带液状态下盲目乱摔，碎瓶不仅浪费库存，还会留下湿滑残液并抬升安全警戒星级。",
       ],
     };
   }
@@ -700,21 +781,20 @@ export function getStationManual(
       id: `station:${spec.id}`,
       stationId: spec.id,
       title: spec.label,
-      subtitle: "Automated Robotic Sample Intake · 样品交付与入库站",
+      subtitle: "Automated Robotic Sample Intake · 合成成品交付站",
       category: "中控与物流设施",
       brief: "机械臂扫码验收入库，登记结题进度",
       accentColor: spec.tint ?? discipline.accentColor,
       actionBadge: { key: "E / F", text: "交付成品 / 凌空投递" },
-      assetValue: spec.assetValue,
       summary:
-        "配备协作机械臂与扫码检测单元的成品样品接收台，自动校验交付样品是否匹配当前实验清单并登记结题进度。",
+        "配备协作机械臂与扫码检测单元的合成成品接收台，自动校验交付样品是否匹配当前实验清单并登记结题进度。",
       steps: [
-        "携带本实验舱对应的成品样品靠近交付台，按 E 或点击即可由机械臂扫描入库。",
+        "携带本实验舱对应的合成成品样品靠近交付台，按 E 或点击即可由机械臂扫描入库。",
         "熟练后可从远距离瞄准交付台按 F 凌空投递，精准入台还可获得额外凌空投递加分。",
-        "全部 5 项实验清单完成后可点击「结算报告」生成结题证书，也可继续留在舱内自由探索。",
+        "分析表征类任务（如超导悬浮、凝胶成像、红外/核磁/气相）直接在仪器上按 E 签发报告，无需送到此处。",
       ],
       tips: [
-        "部分中间产物（如萃取液、陶瓷坯、菌体沉淀、色谱纯馏分）既可直接交付，也可继续加工为高阶成品。",
+        "部分中间产物（如萃取液、陶瓷坯、菌体沉淀、色谱纯馏分）既可直接入库，也可继续加工为高阶成品。",
       ],
     };
   }
@@ -729,14 +809,13 @@ export function getStationManual(
       brief: "密封危废收集桶，安全弃置多余样品",
       accentColor: spec.tint ?? "#c4453c",
       actionBadge: { key: "E", text: "弃置手中样品" },
-      warnings: [{ kind: "warn", text: "灭火器不可丢入危废桶" }],
-      assetValue: spec.assetValue,
+      warnings: [{ kind: "warn", text: "灭火器与黄沙不可丢入" }],
       summary:
         "耐腐蚀密封型实验室危险废物回收桶，用于安全处置多余反应液、污染耗材与报废中间产物，避免随意倾倒造成地面污染。",
       steps: [
         "手持不需要的试剂或样品靠近危废桶，按 E 或左键即可安全投入回收。",
         "若只是暂时腾手，优先考虑放回原试剂台（退还库存）或按 G 轻放于台面，避免浪费有限试剂。",
-        "CO₂ 灭火器不可投入危废桶，使用完毕请放回专用灭火器柜。",
+        "CO₂ 灭火器与消防黄沙不可投入危废桶，使用完毕请放回专用安全器材位。",
       ],
       tips: ["空手靠近地面化学残液按 E 可用吸附棉擦净，防止冲刺时打滑摔倒。"],
     };
@@ -752,30 +831,29 @@ export function getStationManual(
       subtitle: isRobotHub
         ? "Robotic Hub Transfer Pad · 中央协作机械臂中转台"
         : isPassBox
-          ? "Interlocked Pass-Through Window · 双室隔离传递窗"
+          ? "Interlocked Pass-Through Window · 跨室隔离传递台"
           : "Lab Staging Bench · 样品暂存与交接台",
       category: isRobotHub ? "中控与物流设施" : "公共实验设施",
       brief: isRobotHub
         ? "机械臂自动识别并转运台上样品"
         : isPassBox
-          ? "双室隔离传递窗，隔墙无缝交接"
+          ? "跨室隔离传递缓冲，缩短往返动线"
           : "临时暂存或交换单件器皿的缓冲台",
       accentColor: spec.tint ?? "#2e7b8a",
       actionBadge: { key: "E / F", text: "暂存交换 / 抛投上台" },
-      assetValue: spec.assetValue,
       summary: isRobotHub
-        ? "位于环形实验室中枢的自动化调度托盘，中央协作机械臂会自动识别台上样品并智能转运至对应空闲分析仪器或成品交付台。"
+        ? "位于分析长廊中枢的自动化调度托盘，中央协作机械臂会自动识别台上样品并智能转运至对应空闲分析仪器或成品交付台。"
         : isPassBox
-          ? "贯穿隔墙两侧的专用物料传递通道，单人可大幅缩短往返动线，双人协作时可无缝隔墙交接样品与试剂。"
+          ? "配合跨室隔离传递窗使用的专用物料交接与冷却台，单人可大幅缩短跨室动线，双人协作时可高效交接样品与试剂。"
           : "专用于临时周转、暂存或双人交接单一器皿的缓冲工位，可在突发火情或流程衔接时快速腾出双手。",
       steps: [
         "手持物品靠近按 E 可将样品放上台面；若台上已有物品则会与手中物品一键交换。",
         "空手靠近按 E 即可取走台上暂存的器皿；也可按 F 远程抛投稳稳落台。",
         ...(isRobotHub
-          ? ["放下原料或成品后稍候片刻，中央机械臂会自动抓取并精准送达目标工位，且附带协同加分。"]
+          ? ["放下原料或纯馏分后稍候片刻，中央机械臂会自动抓取并精准送达目标工位，且附带协同加分。"]
           : []),
       ],
-      tips: ["除专用暂存台外，现在也可在任意实验台面用准星瞄准后按 G 精准摆放物品。"],
+      tips: ["除专用暂存台外，也可在任意实验台面用准星瞄准后按 G 精准摆放物品。"],
     };
   }
 
@@ -793,21 +871,21 @@ export function getStationManual(
       actionBadge: { key: "E取放 · 左键/Q喷", text: "取放归位 / 喷射灭火" },
       stockInfo: { stock: currentStock, maxStock },
       warnings: [
-        { kind: "warn", text: "空柜需先找回场内灭火器" },
-        { kind: "warn", text: "无火乱喷与甩瓶会计定损" },
+        { kind: "warn", text: "金属火无效 · 禁带入核磁室" },
+        { kind: "warn", text: "无火乱喷会抬升警戒星级" },
       ],
-      assetValue: spec.assetValue,
       summary:
-        "洁净无残留型二氧化碳灭火器（全舱限量 1 支），通过快速释放低温 CO₂ 气雾窒息隔氧并瞬间降温，专用于扑救精密分析仪器与有机溶剂火情而不损伤电路。",
+        "洁净无残留型二氧化碳灭火器（全舱限量 1 支），通过释放低温 CO₂ 气雾窒息隔氧，专用于扑救精密仪器电路与有机溶剂火情。注意：对活泼金属火无效，且严禁带入强磁核磁室！",
       steps: [
-        "火情发生时先空手（或按 G 放下手中样品），靠近灭火器柜按 E 或左键取下 CO₂ 灭火器。",
-        "奔赴起火仪器旁按左键或 Q 喷射干冰白雾，瞬间扑灭火势并避免设备持续焚毁定损。",
-        "火势扑灭后请将灭火器带回原柜按 E 归位；若随手扔在场内，空柜无法刷出新灭火器。",
+        "火情发生时先空手（或按 G 放下手中样品），靠近灭火器柜按 E 取下 CO₂ 灭火器。",
+        "奔赴起火仪器旁按左键或 Q 喷射干冰白雾扑灭火势；若遇金属火请改取消防砂桶黄沙。",
+        "火势扑灭后请将灭火器带回原柜按 E 归位；若随手遗落场内，空柜不会刷出新灭火器。",
       ],
       hazards: [
         {
-          name: "无火违规乱喷与乱扔钢瓶",
-          warning: "向无火区域乱喷高压 CO₂ 或按 F 甩出重型钢瓶会吹散地面残液并产生定损账单。",
+          name: "无火乱喷、金属火失效与强磁吸附",
+          warning:
+            "向无火区域乱喷高压 CO₂ 或乱甩钢瓶会抬升安全警戒星级；对活泼金属火无效；带入核磁强磁室会被磁体猛烈吸飞！",
         },
       ],
       tips: ["灭火器同样支持按 G 精准轻放在任意台面或地面，方便随时就近取用。"],
@@ -825,9 +903,8 @@ export function getStationManual(
     accentColor: spec.tint ?? "#f59e0b",
     actionBadge: { key: "E", text: "过载时一键复位超频" },
     warnings: [{ kind: "fire", text: "禁砸器皿（短路跳闸）" }],
-    assetValue: spec.assetValue,
     summary:
-      "控制整座高价值分析中枢供电回路的主控断路器与稳压单元。发生周期性电网过载时，可一键合闸复位并激活短时全舱超频加速。",
+      "控制整座分析中枢供电回路的主控断路器与稳压单元。发生周期性电网过载时，可一键合闸复位并激活短时全舱超频加速。",
     steps: [
       "电网正常时保持稳态供电，无需操作。",
       "当顶部出现「电网过载」警报且全舱仪器降速 50% 时，迅速靠近电闸台按 E 一键复位。",
@@ -836,10 +913,10 @@ export function getStationManual(
     hazards: [
       {
         name: "严禁向电闸台抛掷液体或器皿",
-        warning: "向高压主控电闸砸入试剂瓶会直接引发全舱短路爆弧跳闸与巨额设备定损！",
+        warning: "向高压主控电闸砸入试剂瓶会直接引发全舱短路爆弧跳闸与高等级安全警戒！",
       },
     ],
-    tips: ["提前规划过载抢修路线，利用 1.5× 超频窗口可同时推进核磁与气相双线任务。"],
+    tips: ["提前规划过载抢修路线，利用 1.5× 超频窗口可同时推进核磁与气相双线分析任务。"],
   };
 }
 
@@ -860,7 +937,7 @@ export function getPropManual(manualId: string, fallbackLabel?: string): Instrum
     summary: `${title}是实验室标准安全与辅助配套设施，维持实验舱日常规范运行与环境洁净。`,
     steps: [
       "实验操作前后请保持设施表面整洁，避免在周边通道堆放易碎器皿。",
-      "如遇紧急异常或火情，请优先使用 CO₂ 灭火器与门口洗眼水槽处置。",
+      "如遇紧急异常或火情，请优先使用对应灭火器材与门口洗眼水槽处置。",
     ],
     tips: ["可随时点击其他精密仪器或按 I 键查阅对应标准操作规程（SOP）。"],
   };

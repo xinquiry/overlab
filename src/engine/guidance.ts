@@ -272,7 +272,7 @@ function resolveOrderTarget(
         : delivery.id;
     }
 
-    const processor = level.stations.find((spec) => {
+    const acceptingProcessors = level.stations.filter((spec) => {
       if (spec.kind !== "processor") return false;
       const state = world.stations[spec.id];
       if (!state || state.onFire || state.ready || state.needsBalance || state.left > 0) {
@@ -281,6 +281,12 @@ function resolveOrderTarget(
       const recipes = getRecipesForStation(discipline, spec.stationType);
       return canAcceptInput(recipes, state.input, player.hand).length > 0;
     });
+    const processor =
+      acceptingProcessors.find((spec) => {
+        const state = world.stations[spec.id]!;
+        const recipes = getRecipesForStation(discipline, spec.stationType);
+        return canAcceptInput(recipes, state.input, player.hand).some((r) => r.output === product);
+      }) ?? acceptingProcessors[0];
     if (processor) {
       const state = world.stations[processor.id]!;
       const recipes = getRecipesForStation(discipline, processor.stationType);

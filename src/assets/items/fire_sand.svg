@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="sandMound" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f6d38b"/>
+      <stop offset="100%" stop-color="#c9933b"/>
+    </linearGradient>
+  </defs>
+  <path d="M15 24c4-7 30-7 34 0z" fill="url(#sandMound)" stroke="#2c1d1e" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M14 23h36l-4 30a4 4 0 0 1-4 3.5H22a4 4 0 0 1-4-3.5l-4-30z" fill="#d9382f" stroke="#2c1d1e" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M22 14c0-5 20-5 20 0" fill="none" stroke="#46525e" stroke-width="3" stroke-linecap="round"/>
+  <rect x="22" y="34" width="20" height="12" rx="2.5" fill="#fff7dc"/>
+  <path d="M27 40h10M32 36v8" stroke="#d9382f" stroke-width="2.6" stroke-linecap="round"/>
+</svg>
