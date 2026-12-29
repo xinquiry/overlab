@@ -131,12 +131,16 @@ export function validateLevel(
     );
   }
 
-  // 4. Crafting solvability for all orderable & finale products
+  // 4. Crafting solvability for all orderable, curated experiment, & finale products
   if (level.products.length === 0) {
     push("error", "NO_PRODUCTS", "Level must define at least one orderable product.");
   }
+  if (!level.experiments || level.experiments.length === 0) {
+    push("error", "NO_EXPERIMENTS", "Level must define curated sandbox experiments.");
+  }
   for (const productId of new Set([
     ...level.products,
+    ...(level.experiments ?? []).map((e) => e.product),
     ...level.initialOrders.map((o) => o.product),
     ...level.finale.products,
   ])) {

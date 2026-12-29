@@ -21,10 +21,8 @@ export interface JointRig {
 }
 
 /** Optional overrides of the level palette and daylight rig. Floor, counter
- * and window tints multiply the existing textures (white preserves them). */
+ * tints multiply the baked textures. Window tint colors the courtyard sky. */
 export interface BayRoomTheme {
-  darkMode?: boolean;
-  windowNight?: boolean;
   sunColor?: string;
   sunIntensity?: number;
   fillColor?: string;
@@ -34,7 +32,6 @@ export interface BayRoomTheme {
   hemiIntensity?: number;
   bounceColor?: string;
   bounceIntensity?: number;
-  environmentIntensity?: number;
   skyColor?: string;
   fogColor?: string;
   windowTint?: string;
@@ -52,6 +49,7 @@ export interface BayRenderContext {
   readonly scene: T.Scene;
   /** Attach props against the south wall here so they follow camera cutaways. */
   readonly southWall: T.Group;
+  readonly ceiling: T.Group;
   readonly models: LabModels;
   readonly vfx: RealisticVfxSystem;
   readonly level: LevelDefinition;
@@ -98,6 +96,18 @@ export interface BayRenderContext {
     height?: number,
     depth?: number,
   ): void;
+  addPropPickBox(
+    this: void,
+    propId: string,
+    manualId: string,
+    label: string,
+    x: number,
+    y: number,
+    z: number,
+    width: number,
+    height: number,
+    depth: number,
+  ): void;
   registerUpdate(this: void, fn: (world: WorldState, dt: number, t: number) => void): void;
   /** Live, renderer-owned values. Read without mutating, including the world anchor. */
   getStationImpulse(
@@ -138,8 +148,11 @@ export interface BayRenderContext {
 export interface BayRenderPlugin {
   readonly id: BayPresetId;
   readonly roomTheme: BayRoomTheme;
-  /** World-space camera clearance above unusually tall processors. */
-  readonly cameraClearance?: Record<string, number>;
+  mountWall(
+    run: T.Group,
+    m: LabModels,
+    side: number,
+  ): ((world: WorldState, t: number) => void) | undefined;
   mountRoomProps(ctx: BayRenderContext): void;
   /** Base is on the counter with tray, pick box and status LED already mounted.
    * Anchor and pos are adjusted world coordinates. Return false for fallback.

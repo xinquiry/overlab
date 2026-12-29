@@ -1,7 +1,8 @@
+import { wallDetails, busway, analyticalScreen } from "./robotDetails.ts";
 import * as T from "three";
 import { computeSkillValue } from "../../engine/simulation.ts";
 import type { StationState } from "../../engine/types.ts";
-import { group, makeSample, sampleRack } from "../labModels.ts";
+import { group, makeSample, sampleRack, sampleScale } from "../labModels.ts";
 import { counterHeight } from "../labRoom.ts";
 import type { BayRenderContext, BayRenderPlugin } from "./types.ts";
 
@@ -75,48 +76,64 @@ function indicator(ctx: BayRenderContext, color: string) {
 
 export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
   id: "robot",
-  cameraClearance: { hplc: 1.5, gc_gantry: 1.5 },
+  mountWall: wallDetails,
   roomTheme: {
-    darkMode: true,
-    windowNight: true,
-    skyColor: "#0a1322",
-    fogColor: "#0d1626",
-    wallColor: "#1a2333",
-    floorTint: "#344154",
-    counterTint: "#121824",
-    cabinetColor: "#222c3d",
-    trimColor: cobalt,
-    guideColor: "#38bdf8",
-    sunIntensity: 0.68,
-    hemiIntensity: 0.38,
-    bounceColor: cobalt,
-    bounceIntensity: 3.6,
+    sunColor: "#839eff",
+    sunIntensity: 1.45,
+    fillColor: "#adcfff",
+    fillIntensity: 0.39,
+    hemiColor: "#a6c4ff",
+    groundColor: "#747c99",
+    hemiIntensity: 0.32,
+    bounceColor: "#f2f7ff",
+    bounceIntensity: 1.72,
+    skyColor: "#24395e",
+    fogColor: "#40527a",
+    wallColor: "#c8c8c3",
+    windowTint: "#94b2ed",
+    floorTint: "#fcfdff",
+    counterTint: "#d5dde4",
+    cabinetColor: "#979fa2",
+    trimColor: "#383e43",
+    guideColor: "#bc9044",
   },
 
   mountRoomProps(ctx) {
+    busway(ctx);
     const { scene, models: m, loadGlbInto, captureJoint, setJointValue } = ctx;
     for (const side of [-1, 1]) {
-      loadGlbInto(group(scene, side * 5.45, 1, 3.94), "tap.glb", 0.58, Math.PI);
-      const pillar = group(scene, side * 1.78, counterHeight, -4.13);
-      const color = side > 0 ? amber : cobalt;
-      const strips = indicator(ctx, color);
-      m.box(pillar, "#101928", 0, 0.04, 0, 0.4, 0.08, 0.28, 0.025);
-      m.box(pillar, "#29394d", 0, 0.52, 0, 0.19, 0.9, 0.14, 0.02);
-      for (let i = 0; i < 8; i++)
-        m.box(pillar, strips, 0, 0.16 + i * 0.105, 0.07, 0.128, 0.068, 0.01, 0.004);
-      const pool = new T.PointLight(color, 1.9, 3.2);
-      pool.position.set(0, 0.67, 0.28);
-      pillar.add(pool);
-      ctx.registerUpdate((world, _dt, t) => {
-        strips.emissiveIntensity = world.powerOverload
-          ? 2 + Math.sin(t * 17)
-          : 1.5 + 0.45 * Math.sin(t * 2 + side);
-      });
+      const rim = new T.DirectionalLight(side > 0 ? "#f6e2c1" : "#d1eaff", 0.16);
+      rim.position.set(side * 7, 3, -3);
+      scene.add(rim);
     }
-    loadGlbInto(group(scene, 5.25, counterHeight, -3.62), "balance.glb", 0.68, -0.42);
+    const bx = 5.25,
+      bz = -3.62;
+    loadGlbInto(group(scene, bx, counterHeight, bz), "balance.glb", 0.35, -0.42);
+    ctx.addPropPickBox(
+      "analytical_balance",
+      "analytical_balance",
+      "精密分析天平",
+      bx,
+      counterHeight,
+      bz,
+      0.55,
+      0.45,
+      0.55,
+    );
+    ctx.addPropPickBox(
+      "plate_hotel",
+      "plate_hotel",
+      "自动微孔板堆栈",
+      -5.25,
+      counterHeight,
+      -3.72,
+      0.63,
+      0.86,
+      0.76,
+    );
 
     const hotel = group(scene, -5.25, counterHeight, -3.72);
-    loadGlbInto(hotel, "plate_hotel.glb", 1.02, 0.42, (root) => {
+    loadGlbInto(hotel, "plate_hotel.glb", 0.86, 0.42, (root) => {
       const carrier = captureJoint(root, "transfer_carrier_link", [0, 0, -1], "prismatic");
       const lift = captureJoint(root, "gripper_arm_link", [0, 1, 0], "prismatic");
       const wrist = captureJoint(root, "rotary_gripper_link", [0, 1, 0], "revolute");
@@ -167,6 +184,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
       setup: (root: T.Group) => Animation,
       mount = base,
     ) => {
+      analyticalScreen(ctx, base, id, yaw);
       ctx.loadGlbInto(
         mount,
         file,
@@ -193,8 +211,9 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         hand(group(root, 0.109, 0.515, 0.214));
         const port = group(tray!.node, 0.023, 0.026, 0.097);
         inlet(port);
-        const fraction = makeSample(m, port, "fraction");
+        const fraction = group(port);
         fraction.scale.setScalar(0.28);
+        makeSample(m, fraction, "fraction").scale.setScalar(1 / sampleScale);
         m.ring(fraction, m.light("#65caff"), 0, 0.31, 0, 0.103, 0.016);
 
         // Sight glass in the clear reservoir above the pump stack.
@@ -225,7 +244,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
       });
     } else if (spec.stationType === "nmr") {
       ctx.buildAuxiliaryPanels(base, spec, pos, "dial");
-      instrument("nmr_benchtop.glb", 0.76, Math.PI / 2, (root) => {
+      instrument("nmr_benchtop.glb", 0.58, Math.PI / 2, (root) => {
         const plug = captureJoint(root, "plug_link", [0, 1, 0], "prismatic");
         const button = captureJoint(root, "button_link", [0, 0, -1], "prismatic");
         hand(button!.node);
@@ -284,7 +303,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
       });
     } else if (spec.stationType === "ftir") {
       ctx.buildAuxiliaryPanels(base, spec, pos, "keys");
-      instrument("ftir_atr.glb", 0.72, -Math.PI / 2, (root) => {
+      instrument("ftir_atr.glb", 0.48, -Math.PI / 2, (root) => {
         const tower = captureJoint(root, "tower_arm_link", [0, 1, 0], "revolute");
         const knob = captureJoint(root, "pressure_knob_link", [0, 1, 0], "continuous");
         const anvil = captureJoint(root, "anvil_plunger_link", [0, 1, 0], "prismatic");
@@ -295,8 +314,9 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         m.ring(crystal, laser, 0, 0, 0, 0.012, 0.0016);
         const sample = m.oval(crystal, m.solution("#ec4899"), 0, 0, 0, 0.008, 0.004, 0.008);
         const beam = m.tube(crystal, laser, 0, 0, 0, 0.0016, 0.008);
-        const slide = makeSample(m, crystal, "ir_profile");
+        const slide = group(crystal);
         slide.scale.setScalar(0.26);
+        makeSample(m, slide, "ir_profile").scale.setScalar(1 / sampleScale);
         m.box(slide, m.light("#ff56c7"), 0, 0.062, 0, 0.127, 0.009, 0.127);
         const scan = indicator(ctx, "#ff368c");
         scan.transparent = true;
@@ -358,8 +378,9 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
           m.ring(port, flash, 0, 0.004, 0, 0.032, 0.004);
           const slot = group(oven!.node, 0.376, -0.145, 0.052);
           m.box(slot, "#16243b", 0, -0.009, 0, 0.124, 0.018, 0.11, 0.006);
-          const cartridge = makeSample(m, slot, "gc_report");
+          const cartridge = group(slot);
           cartridge.scale.setScalar(0.4);
+          makeSample(m, cartridge, "gc_report").scale.setScalar(1 / sampleScale);
           m.ring(cartridge, m.light(cyan), 0, 0.325, 0, 0.11, 0.012);
           const cold = new T.Color(cyan);
           let phase = 0;
@@ -540,7 +561,7 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         const slide = trip?.item === "ir_profile";
         const tube = trip?.item === "nmr_spectrum";
         const pose = slide ? slidePose : tube ? tubePose : vialPose;
-        const neck = pose.height - 0.037;
+        const neck = (pose.height - 0.037) * sampleScale;
         const scan = alert
           ? 0.51 + stutter
           : fast
@@ -559,18 +580,22 @@ export const ROBOT_BAY_PLUGIN: BayRenderPlugin = {
         setJointValue(roll, lerp(a.roll, b.roll, u));
         setJointValue(pitch, lerp(a.pitch, b.pitch, u));
         setJointValue(tool, -yaw + (slide ? 0.047 * active : 0));
-        const radius = trip ? (capRadii[trip.item] ?? 0.08) : 0.08;
+        const radius = trip ? (capRadii[trip.item] ?? 0.08) * sampleScale : 0.08;
         const travel = lerp(-0.022, 0.051575 - radius / scale, close);
         setJointValue(front, travel);
         setJointValue(rear, travel);
 
         roll.node.position.copy(roll.restPos);
         grip.getWorldPosition(tip);
-        stage.visible = extend > 0;
+        // Settle the wrist onto the smaller cap before lifting, using the
+        // same telescoping stage that carries the load across the aisle.
+        const gripTravel = smooth(p, 0.08, 0.19) - smooth(p, 0.25, 0.44);
+        stage.visible = extend > 0 || gripTravel > 0;
         if (stage.visible) {
-          reach.copy(target).sub(tip);
-          reach.y += neck + 0.12;
-          reach.multiplyScalar(extend);
+          const pickup = gripTravel > 0;
+          reach.copy(pickup ? origin : target).sub(tip);
+          reach.y += neck + (pickup ? 0 : 0.12);
+          reach.multiplyScalar(pickup ? gripTravel : extend);
           reach.y += 0.74 * Math.sin(extend * Math.PI);
           tip.add(reach);
           fore.node.getWorldQuaternion(rotation);

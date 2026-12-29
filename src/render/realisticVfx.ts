@@ -1,7 +1,11 @@
 import * as T from "three";
-import { counterHeight } from "./labRoom.ts";
+import { retain } from "./sharedResources.ts";
+import { Bolt, plume } from "./particleShaders.ts";
+import type { LevelDefinition } from "../engine/types.ts";
+import { benchAt, counterHeight } from "./labRoom.ts";
 
 interface PuffSprite {
+  data: T.Vector4;
   sprite: T.Sprite;
   mat: T.SpriteMaterial;
   vx: number;
@@ -56,7 +60,7 @@ const blastCool = new T.Color(1.7, 0.49, 0.085);
 const blastFade = new T.Color(0.15, 0.026, 0.009);
 const flameBase = new T.Color(1.52, 0.89, 0.056);
 const flameTip = new T.Color(1.06, 0.145, 0.004);
-const sparkBase = new T.Color(3.4, 1.8, 0.5);
+const sparkBase = new T.Color(6.4, 3.8, 0.95);
 const sparkTip = new T.Color(1.5, 0.3, 0.05);
 // Shared topology for an uneven wet film, its rounded edge and scattered
 // satellite drops. All lobes of one spill draw in a single pass.
@@ -96,26 +100,58 @@ function filmGeometry() {
   return geometry;
 }
 
-function wetFilm(geometry: T.BufferGeometry) {
+function wetFilm(geometry: T.BufferGeometry, time: T.Uniform<number>) {
   const mat = new T.MeshPhysicalMaterial({
     roughness: 0.065,
     ior: 1.34,
     clearcoat: 1,
     clearcoatRoughness: 0.026,
-    envMapIntensity: 1.7,
+    envMapIntensity: 1.65,
     transparent: true,
     opacity: 0.6,
     depthWrite: false,
   });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.wetTime = time;
+    shader.vertexShader =
+      "varying vec3 filmPoint;\n" +
+      shader.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nfilmPoint=position;",
+      );
+    shader.fragmentShader =
+      "varying vec3 filmPoint; uniform float wetTime;\n" +
+      shader.fragmentShader
+        .replace(
+          "#include <normal_fragment_maps>",
+          `
+      #include <normal_fragment_maps>
+      vec2 d=filmPoint.xz-vec2(.14,-.08);
+      float phase=length(d)*47.-wetTime*3.5;
+      vec2 ripple=.019*sin(phase)*d/max(.01,length(d))+.009*cos(31.*d+wetTime);
+      normal=normalize(normal+mat3(viewMatrix)*vec3(ripple.x,0.,ripple.y));
+      float rim=1.-smoothstep(.001,.006,filmPoint.y);
+      diffuseColor.rgb*=1.-.57*rim;
+      diffuseColor.a+=rim*.2;
+    `,
+        )
+        .replace(
+          "#include <clearcoat_normal_fragment_maps>",
+          "#include <clearcoat_normal_fragment_maps>\nclearcoatNormal=normal;",
+        );
+  };
   const film = new T.Mesh(geometry, mat);
   film.receiveShadow = true;
   film.renderOrder = 1;
   return film;
 }
 
+const cloudTextures = new Map<string, T.CanvasTexture>();
 function makeSoftCloudTexture(
   kind: "smoke" | "fire" | "spark" | "scorch" | "tongue" | "glint" | "ice" | "drop",
 ): T.CanvasTexture {
+  const cached = cloudTextures.get(kind);
+  if (cached) return cached;
   const size = kind === "fire" || kind === "smoke" || kind === "tongue" ? 256 : 128;
   const c = document.createElement("canvas");
   c.width = c.height = size;
@@ -252,6 +288,7 @@ function makeSoftCloudTexture(
 
   const tex = new T.CanvasTexture(c);
   tex.colorSpace = T.SRGBColorSpace;
+  cloudTextures.set(kind, retain(tex));
   return tex;
 }
 
@@ -281,8 +318,13 @@ export class RealisticVfxSystem {
     transparent: true,
     opacity: 0.62,
   });
+  // Each write replaces a complete scattering of fragments, with a fixed
+  // instance buffer and scratch transform. No object creation on impact.
+  private readonly fragments = new T.InstancedMesh(this.shardGeo, this.glassShardMat, 48 * 18);
+  private readonly shardTransform = new T.Object3D();
+  private fragmentCursor = 0;
   private readonly emberMat = new T.MeshBasicMaterial({
-    color: new T.Color(3.2, 1.85, 0.55),
+    color: new T.Color(7.2, 3.85, 0.85),
     blending: T.AdditiveBlending,
     transparent: true,
     depthWrite: false,
@@ -303,8 +345,12 @@ export class RealisticVfxSystem {
   private readonly matrix = new T.Matrix4();
   private readonly jetDir = new T.Vector3();
   private readonly jetPoint = new T.Vector3();
+  private readonly time = new T.Uniform(0);
+  private readonly fire = new T.Vector4(0, 0, 0, 0);
+  private readonly bolts = Array.from({ length: 12 }, () => new Bolt());
+  private nextBolt = 0;
   private readonly filmGeo = filmGeometry();
-  private readonly films = Array.from({ length: 48 }, () => wetFilm(this.filmGeo));
+  private readonly films = Array.from({ length: 48 }, () => wetFilm(this.filmGeo, this.time));
   private readonly spareFilms = [...this.films];
   private readonly spareFoam: T.InstancedMesh[] = Array.from({ length: 4 }, () => {
     const mesh = new T.InstancedMesh(this.foamGeo, this.foamMat, 280);
@@ -314,6 +360,18 @@ export class RealisticVfxSystem {
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     return mesh;
   });
+  private readonly spareDebris: DebrisPiece[] = Array.from({ length: 192 }, () => ({
+    mesh: this.fragments,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    rx: 0,
+    ry: 0,
+    rz: 0,
+    age: 0,
+    maxAge: 0,
+    restitution: 0,
+  }));
   private readonly spareShards: T.Mesh[] = Array.from(
     { length: 96 },
     () => new T.Mesh(this.shardGeo, this.glassShardMat),
@@ -330,10 +388,13 @@ export class RealisticVfxSystem {
       transparent: true,
       depthWrite: false,
     });
+    const data = new T.Vector4(0, 0, 0, 0);
+    plume(mat, data, this.fire);
     const sprite = new T.Sprite(mat);
     sprite.visible = false;
     return {
       sprite,
+      data,
       mat,
       colorStart: new T.Color(),
       colorEnd: new T.Color(),
@@ -354,7 +415,7 @@ export class RealisticVfxSystem {
     };
   });
   private readonly spareScorches: ScorchDecal["mesh"][] = Array.from(
-    { length: 12 },
+    { length: 40 },
     () =>
       new T.Mesh(
         this.scorchGeo,
@@ -392,9 +453,28 @@ export class RealisticVfxSystem {
   private flashIdx = 0;
   private readonly scorches: ScorchDecal[] = [];
 
-  private fireSpawnAccum = new Map<string, number>();
+  private readonly fireSpawnAccum = new Map<string, number>();
+  private readonly steamClock = new Map<string, number>();
+  private readonly sootClock = new Map<string, number>();
+  private readonly jetClock = new Map<string, number>();
 
-  constructor(private readonly scene: T.Scene) {
+  setFireLight(light?: T.PointLight) {
+    if (light) {
+      const p = light.getWorldPosition(this.jetPoint);
+      this.fire.set(p.x, p.y, p.z, light.intensity * 0.12);
+    } else this.fire.w = 0;
+  }
+  constructor(
+    private readonly scene: T.Scene,
+    private readonly level?: LevelDefinition,
+  ) {
+    for (const bolt of this.bolts) scene.add(bolt.mesh);
+    this.fragments.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    this.fragments.frustumCulled = false;
+    this.fragments.count = 0;
+    this.fragments.renderOrder = 2;
+    this.fragments.receiveShadow = true;
+    this.scene.add(this.fragments);
     this.foamMat.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
         "#include <opaque_fragment>",
@@ -544,6 +624,19 @@ export class RealisticVfxSystem {
     p.flame = false;
     p.spin = (Math.random() - 0.5) * 2.25;
     p.phase = Math.random() * 6.28;
+    const kind =
+      tex === this.fireTex || tex === this.tongueTex
+        ? 2
+        : tex === this.smokeTex || tex === this.iceTex
+          ? 1
+          : 0;
+    p.data.set(
+      0,
+      p.phase,
+      kind,
+      y >= counterHeight && this.level && benchAt(this.level, x, z) ? counterHeight : 0,
+    );
+    if (tex === this.sparkTex) p.colorStart.multiplyScalar(1.5);
     this.puffs.push(p);
     return p;
   }
@@ -562,7 +655,16 @@ export class RealisticVfxSystem {
     light.intensity = peakIntensity;
   }
 
-  private addScorch(x: number, y: number, z: number, size: number): void {
+  addScorch(x: number, y: number, z: number, size: number): void {
+    // Ongoing burn damage refreshes one mark instead of evicting other debris.
+    for (const sc of this.scorches) {
+      const at = sc.mesh.position;
+      if (Math.abs(at.y - y) < 0.02 && Math.hypot(at.x - x, at.z - z) < 0.22) {
+        sc.age = 0;
+        sc.mat.opacity = 0.78;
+        return;
+      }
+    }
     const mesh = this.spareScorches.pop() ?? this.scorches.shift()!.mesh;
     const mat = mesh.material;
     mat.opacity = 0.78;
@@ -571,7 +673,7 @@ export class RealisticVfxSystem {
     mesh.position.set(x, y, z);
     mesh.scale.setScalar(size);
     this.scene.add(mesh);
-    this.scorches.push({ mesh, mat, age: 0, maxAge: 120 });
+    this.scorches.push({ mesh, mat, age: 0, maxAge: 240 });
   }
 
   /** GTA-style layered chemical explosion: blinding flash + shockwave + fireball + thick dark smoke + hot sparks & glass debris. */
@@ -663,18 +765,18 @@ export class RealisticVfxSystem {
         mesh.scale.setScalar(0.8 + Math.random() * 0.6);
       }
       this.scene.add(mesh);
-      this.debris.push({
-        mesh,
-        vx: Math.cos(a) * spd,
-        vy: 0.7 + Math.random() * 5.2,
-        vz: Math.sin(a) * spd,
-        rx: isGlass ? (Math.random() - 0.5) * 18 : 0,
-        ry: isGlass ? (Math.random() - 0.5) * 18 : 0,
-        rz: isGlass ? (Math.random() - 0.5) * 18 : 0,
-        age: 0,
-        maxAge: isGlass ? 1.8 + Math.random() * 0.8 : 1.12 + Math.random() * 0.52,
-        restitution: isGlass ? 0.38 : 0.52,
-      });
+      const piece = this.spareDebris.pop()!;
+      piece.mesh = mesh;
+      piece.vx = Math.cos(a) * spd;
+      piece.vy = 0.7 + Math.random() * 5.2;
+      piece.vz = Math.sin(a) * spd;
+      piece.rx = isGlass ? (Math.random() - 0.5) * 18 : 0;
+      piece.ry = isGlass ? (Math.random() - 0.5) * 18 : 0;
+      piece.rz = isGlass ? (Math.random() - 0.5) * 18 : 0;
+      piece.age = 0;
+      piece.maxAge = isGlass ? 1.8 + Math.random() * 0.8 : 1.12 + Math.random() * 0.52;
+      piece.restitution = isGlass ? 0.38 : 0.52;
+      this.debris.push(piece);
     }
 
     // 6. Leave realistic charred soot marks on bench & floor
@@ -742,9 +844,8 @@ export class RealisticVfxSystem {
   }
 
   emitJet(id: string, nozzle: T.Vector3, target: T.Vector3, dt: number) {
-    const key = "jet" + id;
-    const n = (this.fireSpawnAccum.get(key) ?? 0) + dt * 144;
-    this.fireSpawnAccum.set(key, n % 1);
+    const n = (this.jetClock.get(id) ?? 0) + dt * 144;
+    this.jetClock.set(id, n % 1);
     const dir = this.jetDir.subVectors(target, nozzle);
     const distance = dir.length();
     dir.normalize();
@@ -754,23 +855,24 @@ export class RealisticVfxSystem {
       const pos = this.jetPoint
         .copy(nozzle)
         .addScaledVector(dir, offset - Math.min(dt, 0.025) * speed);
-      this.addPuff({
-        x: pos.x,
-        y: pos.y,
-        z: pos.z,
-        vx: dir.x * speed + Math.random() - 0.5,
-        vy: dir.y * speed + Math.random() - 0.5,
-        vz: dir.z * speed + Math.random() - 0.5,
-        drag: 0.45,
-        gravity: -0.45,
-        maxAge: 0.095 + distance / speed,
-        startScale: 0.145,
-        endScale: 0.26 + distance * 0.24,
-        startOpacity: 0.94,
-        colorStart: "#ffffff",
-        colorEnd: "#c6d9df",
-        kind: "smoke",
-      });
+      const puff = this.beginPuff(
+        this.smokeTex,
+        pos.x,
+        pos.y,
+        pos.z,
+        0.145,
+        0.94,
+        0xffffff,
+        0xc6d9df,
+      );
+      if (!puff) break;
+      puff.vx = dir.x * speed + Math.random() - 0.5;
+      puff.vy = dir.y * speed + Math.random() - 0.5;
+      puff.vz = dir.z * speed + Math.random() - 0.5;
+      puff.drag = 0.45;
+      puff.gravity = -0.45;
+      puff.maxAge = 0.095 + distance / speed;
+      puff.endScale = 0.26 + distance * 0.24;
     }
   }
 
@@ -801,8 +903,52 @@ export class RealisticVfxSystem {
     }
   }
 
+  scatterGlass(x: number, z: number) {
+    const shard = this.shardTransform;
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const distance = 0.1 + Math.random() ** 1.35 * 0.88;
+      shard.position.set(x + distance * Math.cos(a), 0.015, z + distance * Math.sin(a));
+      shard.rotation.set(Math.random() * 0.25, Math.random() * 6.28, Math.random() * 0.17);
+      shard.scale.set(
+        0.56 + Math.random() * 1.25,
+        0.12 + Math.random() * 0.14,
+        0.65 + Math.random() * 1.46,
+      );
+      shard.updateMatrix();
+      this.fragments.setMatrixAt(this.fragmentCursor++, shard.matrix);
+    }
+    this.fragments.count = Math.max(this.fragments.count, this.fragmentCursor);
+    this.fragmentCursor %= this.fragments.instanceMatrix.count;
+    this.fragments.instanceMatrix.needsUpdate = true;
+  }
+
+  emitSoot(id: string, x: number, y: number, z: number, dt: number) {
+    if (!this.emissionCount(this.sootClock, id, dt, 3.6)) return;
+    const p = this.beginPuff(
+      this.smokeTex,
+      x + Math.random() * 0.18,
+      y,
+      z,
+      0.16,
+      0.49,
+      "#282828",
+      "#63615e",
+    );
+    if (!p) return;
+    p.vx = Math.random() * 0.24 - 0.08;
+    p.vz = Math.random() * 0.16 - 0.08;
+    p.vy = 0.65;
+    p.drag = 0.62;
+    p.gravity = 0.13;
+    p.maxAge = 1.7 + Math.random() * 0.4;
+    p.endScale = 0.64;
+    p.aspect = 1.55;
+  }
+
   /** Shattering borosilicate glass shards bouncing across the laboratory floor. */
   triggerGlassShatter(x: number, y: number, z: number, count = 16): void {
+    this.scatter(x, y, z, sparkBase, Math.min(9, count), "spark");
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 1.4 + Math.random() * 3.4;
@@ -815,46 +961,43 @@ export class RealisticVfxSystem {
         0.7 + Math.random() * 1.0,
       );
       this.scene.add(mesh);
-      this.debris.push({
-        mesh,
-        vx: Math.cos(a) * spd,
-        vy: 1.4 + Math.random() * 2.8,
-        vz: Math.sin(a) * spd,
-        rx: (Math.random() - 0.5) * 20,
-        ry: (Math.random() - 0.5) * 20,
-        rz: (Math.random() - 0.5) * 20,
-        age: 0,
-        maxAge: 1.4 + Math.random() * 0.7,
-        restitution: 0.34,
-      });
+      const piece = this.spareDebris.pop()!;
+      piece.mesh = mesh;
+      piece.vx = Math.cos(a) * spd;
+      piece.vy = 1.4 + Math.random() * 2.8;
+      piece.vz = Math.sin(a) * spd;
+      piece.rx = (Math.random() - 0.5) * 20;
+      piece.ry = (Math.random() - 0.5) * 20;
+      piece.rz = (Math.random() - 0.5) * 20;
+      piece.age = 0;
+      piece.maxAge = 1.4 + Math.random() * 0.7;
+      piece.restitution = 0.34;
+      this.debris.push(piece);
     }
   }
 
   /** Gentle realistic steam wisps rising from heated water bath or hotplate. */
   emitSteam(id: string, x: number, y: number, z: number, dt: number, intensity = 1): void {
-    const key = `steam:${id}`;
-    const next = (this.fireSpawnAccum.get(key) ?? 0) + dt * (5.5 * intensity);
-    const count = Math.floor(next);
-    this.fireSpawnAccum.set(key, next - count);
+    const count = this.emissionCount(this.steamClock, id, dt, 5.5 * intensity);
     for (let i = 0; i < count; i++) {
-      this.addPuff({
-        x: x + (Math.random() - 0.5) * 0.22,
-        y: y + Math.random() * 0.08,
-        z: z + (Math.random() - 0.5) * 0.22,
-        vx: (Math.random() - 0.5) * 0.22,
-        vy: 0.55 + Math.random() * 0.45 * intensity,
-        vz: (Math.random() - 0.5) * 0.22,
-        drag: 0.9,
-        gravity: 0.2,
-        maxAge: 0.95 + Math.random() * 0.45,
-        startScale: 0.16,
-        endScale: 0.68 + Math.random() * 0.25,
-        startOpacity: 0.26 * Math.min(1.5, intensity),
-        colorStart: "#f4f6f8",
-        colorEnd: "#ffffff",
-        kind: "smoke",
-        additive: false,
-      });
+      const p = this.beginPuff(
+        this.smokeTex,
+        x + (Math.random() - 0.5) * 0.22,
+        y + Math.random() * 0.08,
+        z + (Math.random() - 0.5) * 0.22,
+        0.16,
+        0.26 * Math.min(1.5, intensity),
+        0xf4f6f8,
+        0xffffff,
+      );
+      if (!p) break;
+      p.vx = (Math.random() - 0.5) * 0.22;
+      p.vy = 0.55 + Math.random() * 0.45 * intensity;
+      p.vz = (Math.random() - 0.5) * 0.22;
+      p.drag = 0.9;
+      p.gravity = 0.2;
+      p.maxAge = 0.95 + Math.random() * 0.45;
+      p.endScale = 0.68 + Math.random() * 0.25;
     }
   }
 
@@ -974,31 +1117,7 @@ export class RealisticVfxSystem {
     if (!count) return;
     const tint = this.emissionColor.set(color).multiplyScalar(2.25);
     for (let i = 0; i < count; i++) {
-      for (let j = 0; j < 4; j++) {
-        const glint = j === 0;
-        const p = this.beginPuff(
-          this.glintTex,
-          x,
-          y,
-          z,
-          glint ? 0.21 : 0.041,
-          1,
-          tint,
-          glint ? tint : 0xffffff,
-          true,
-        );
-        if (!p) return;
-        const a = Math.random() * Math.PI * 2,
-          speed = glint ? 0 : 1.1 + Math.random() * 0.86;
-        p.vx = speed * Math.sin(a);
-        p.vz = speed * Math.cos(a);
-        p.vy = glint ? 0 : Math.random() * 1.86 - 0.46;
-        p.gravity = -0.45;
-        p.drag = 2.1;
-        p.maxAge = 0.075 + Math.random() * 0.11;
-        p.endScale = 0.008;
-        if (!glint) p.aspect = 3.8;
-      }
+      this.bolts[this.nextBolt++ % this.bolts.length]!.strike(x, y, z, tint);
       if (Math.random() < 0.28) this.addFlash(x, y, z, tint, 0.28 * Math.min(2, intensity));
     }
   }
@@ -1155,92 +1274,90 @@ export class RealisticVfxSystem {
 
   /** Keep the flame silhouette saturated against white cabinets in daylight. */
   emitFire(id: string, x: number, y: number, z: number, dt: number): void {
-    // Also support entering the room with an already burning station.
-    const surface = counterHeight + 0.037;
-    let charred = false;
-    for (const decal of this.scorches) {
-      const pos = decal.mesh.position;
-      if (pos.x === x && pos.z === z && pos.y === surface) {
-        charred = true;
-        decal.age = 0;
-        decal.mat.opacity = 0.78;
-        break;
+    // Skip countertop scorch decals for mobile player-burn effects so they never leave floating marks.
+    if (!id.startsWith("player-burn-")) {
+      // Also support entering the room with an already burning station.
+      const surface = counterHeight + 0.037;
+      let charred = false;
+      for (const decal of this.scorches) {
+        const pos = decal.mesh.position;
+        if (pos.x === x && pos.z === z && pos.y === surface) {
+          charred = true;
+          decal.age = 0;
+          decal.mat.opacity = 0.78;
+          break;
+        }
       }
+      if (!charred) this.addScorch(x, surface, z, 1.37);
     }
-    if (!charred) this.addScorch(x, surface, z, 1.37);
-    const key = `fire:${id}`;
-    const next = (this.fireSpawnAccum.get(key) ?? 0) + dt * 46;
-    const count = Math.floor(next);
-    this.fireSpawnAccum.set(key, next - count);
-    this.burn(x, y, z, count, false);
+    this.burn(x, y, z, this.emissionCount(this.fireSpawnAccum, id, dt, 46), false);
   }
 
   private burn(x: number, y: number, z: number, count: number, burst: boolean) {
+    const spread = burst ? 1.95 : 0.72;
     for (let i = 0; i < count; i++) {
-      const spread = burst ? 1.95 : 0.72;
       const core = Math.random() < 0.21;
-      // Flame tongue
-      this.addPuff({
-        x: x + (Math.random() - 0.5) * 0.76,
-        y: y + 0.08,
-        z: z + (Math.random() - 0.5) * 0.76,
-        vx: (Math.random() - 0.5) * spread,
-        vy: 1.6 + Math.random() * 1.65,
-        vz: (Math.random() - 0.5) * spread,
-        drag: 1.6,
-        gravity: 0.6,
-        maxAge: 0.39 + Math.random() * 0.25,
-        startScale: 0.55,
-        endScale: 0.92,
-        startOpacity: core ? 0.32 : 1,
-        colorStart: core ? blastHot : flameBase,
-        colorEnd: flameTip,
-        kind: "fire",
-        additive: core,
-      });
-
-      // Dark smoke above the flames
+      const flame = this.beginPuff(
+        this.tongueTex,
+        x + (Math.random() - 0.5) * 0.76,
+        y + 0.08,
+        z + (Math.random() - 0.5) * 0.76,
+        0.55,
+        core ? 0.32 : 1,
+        core ? blastHot : flameBase,
+        flameTip,
+        core,
+      );
+      if (!flame) break;
+      flame.vx = (Math.random() - 0.5) * spread;
+      flame.vy = 1.6 + Math.random() * 1.65;
+      flame.vz = (Math.random() - 0.5) * spread;
+      flame.drag = 1.6;
+      flame.gravity = 0.6;
+      flame.maxAge = 0.39 + Math.random() * 0.25;
+      flame.endScale = 0.92;
+      flame.flame = true;
+      if (!core) flame.sprite.renderOrder = 4;
       if (burst ? i % 2 === 0 : Math.random() < 0.36) {
-        this.addPuff({
-          x: x + (Math.random() - 0.5) * 0.34,
-          y: y + 0.79,
-          z: z + (Math.random() - 0.5) * 0.34,
-          vx: (Math.random() - 0.5) * 0.5,
-          vy: 1.15 + Math.random() * 0.9,
-          vz: (Math.random() - 0.5) * 0.5,
-          drag: 1.1,
-          gravity: 0.3,
-          maxAge: 1.15 + Math.random() * 0.65,
-          startScale: 0.54,
-          endScale: 1.48,
-          startOpacity: 0.92,
-          colorStart: "#292726",
-          colorEnd: "#4d5054",
-          kind: "smoke",
-          additive: false,
-        });
+        const smoke = this.beginPuff(
+          this.smokeTex,
+          x + (Math.random() - 0.5) * 0.34,
+          y + 0.79,
+          z + (Math.random() - 0.5) * 0.34,
+          0.54,
+          0.92,
+          0x292726,
+          0x4d5054,
+        );
+        if (!smoke) break;
+        smoke.vx = (Math.random() - 0.5) * 0.5;
+        smoke.vy = 1.15 + Math.random() * 0.9;
+        smoke.vz = (Math.random() - 0.5) * 0.5;
+        smoke.drag = 1.1;
+        smoke.gravity = 0.3;
+        smoke.maxAge = 1.15 + Math.random() * 0.65;
+        smoke.endScale = 1.48;
       }
-
-      // Drifting glowing ember
       if (Math.random() < 0.35) {
-        this.addPuff({
-          x: x + (Math.random() - 0.5) * 0.3,
-          y: y + 0.25,
-          z: z + (Math.random() - 0.5) * 0.3,
-          vx: (Math.random() - 0.5) * 2.2,
-          vy: 2.2 + Math.random() * 1.8,
-          vz: (Math.random() - 0.5) * 2.2,
-          drag: 1.2,
-          gravity: -1.5,
-          maxAge: 0.75 + Math.random() * 0.5,
-          startScale: 0.115,
-          endScale: 0.02,
-          startOpacity: 1.0,
-          colorStart: sparkBase,
-          colorEnd: sparkTip,
-          kind: "spark",
-          additive: true,
-        });
+        const ember = this.beginPuff(
+          this.sparkTex,
+          x + (Math.random() - 0.5) * 0.3,
+          y + 0.25,
+          z + (Math.random() - 0.5) * 0.3,
+          0.115,
+          1,
+          sparkBase,
+          sparkTip,
+          true,
+        );
+        if (!ember) break;
+        ember.vx = (Math.random() - 0.5) * 2.2;
+        ember.vy = 2.2 + Math.random() * 1.8;
+        ember.vz = (Math.random() - 0.5) * 2.2;
+        ember.drag = 1.2;
+        ember.gravity = -1.5;
+        ember.maxAge = 0.75 + Math.random() * 0.5;
+        ember.endScale = 0.02;
       }
     }
   }
@@ -1272,6 +1389,8 @@ export class RealisticVfxSystem {
   }
 
   update(dt: number): void {
+    this.time.value += dt;
+    for (const bolt of this.bolts) bolt.update(dt);
     for (const f of this.foam) {
       f.age += dt;
       const matrix = this.matrix;
@@ -1301,6 +1420,7 @@ export class RealisticVfxSystem {
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const p = this.puffs[i]!;
       p.age += dt;
+      p.data.x = p.age;
       if (p.age >= p.maxAge) {
         p.sprite.visible = false;
         this.spareSprites.push(p);
@@ -1318,6 +1438,13 @@ export class RealisticVfxSystem {
       p.sprite.position.x += (p.vx + eddy * Math.sin(curl)) * dt;
       p.sprite.position.y = Math.max(0.05, p.sprite.position.y + p.vy * dt);
       p.sprite.position.z += (p.vz + eddy * Math.cos(curl)) * dt;
+      // A jet can cross a counter edge long after its nozzle left the bench.
+      if (p.data.z && this.level) {
+        const pos = p.sprite.position;
+        const surface =
+          pos.y > counterHeight - 0.08 && benchAt(this.level, pos.x, pos.z) ? counterHeight : 0;
+        p.data.w = T.MathUtils.damp(p.data.w, surface, 26, dt);
+      }
       p.mat.rotation += p.spin * dt;
 
       const scale = p.startScale + (p.endScale - p.startScale) * (1 - Math.pow(1 - u, 2));
@@ -1346,7 +1473,9 @@ export class RealisticVfxSystem {
         d.mesh.removeFromParent();
         if (d.mesh.geometry === this.shardGeo) this.spareShards.push(d.mesh);
         else this.spareSparks.push(d.mesh);
-        this.debris.splice(i, 1);
+        this.spareDebris.push(d);
+        const last = this.debris.pop()!;
+        if (i < this.debris.length) this.debris[i] = last;
         continue;
       }
       d.vy -= 11.5 * dt;
@@ -1423,6 +1552,7 @@ export class RealisticVfxSystem {
 
   /** Return all live VFX particles, foam, shockwaves, scorch decals, and flashes to their pools. */
   clear(): void {
+    this.fragments.count = this.fragmentCursor = 0;
     while (this.foam.length > 0) {
       const f = this.foam.pop()!;
       f.mesh.removeFromParent();
@@ -1435,6 +1565,7 @@ export class RealisticVfxSystem {
     }
     while (this.debris.length > 0) {
       const d = this.debris.pop()!;
+      this.spareDebris.push(d);
       d.mesh.removeFromParent();
       if (d.mesh.geometry === this.shardGeo) this.spareShards.push(d.mesh);
       else this.spareSparks.push(d.mesh);
@@ -1448,16 +1579,25 @@ export class RealisticVfxSystem {
     for (const light of this.pooledFlashes) {
       light.intensity = 0;
     }
+    this.fire.setScalar(0);
+    this.time.value = 0;
+    this.waveIndex = this.flashIdx = this.nextBolt = 0;
+    this.jetClock.clear();
+    this.sootClock.clear();
+    this.steamClock.clear();
     this.fireSpawnAccum.clear();
     this.skidClock.clear();
     this.mistClock.clear();
     this.heatClock.clear();
     this.bioClock.clear();
     this.arcClock.clear();
+    for (const bolt of this.bolts) bolt.mesh.visible = false;
   }
 
   dispose(): void {
     this.clear();
+    this.fragments.removeFromParent();
+    this.fragments.dispose();
     this.standby.removeFromParent();
     this.filmGeo.dispose();
     for (const film of this.films) {
@@ -1475,22 +1615,18 @@ export class RealisticVfxSystem {
       p.mat.dispose();
     }
     this.spareSprites[0]?.sprite.geometry.dispose();
-    this.glintTex.dispose();
-    this.dropTex.dispose();
-    this.iceTex.dispose();
     this.foamMat.dispose();
     this.foamGeo.dispose();
-    this.smokeTex.dispose();
-    this.fireTex.dispose();
-    this.tongueTex.dispose();
-    this.sparkTex.dispose();
-    this.scorchTex.dispose();
     this.shardGeo.dispose();
     this.sparkStreakGeo.dispose();
     this.glassShardMat.dispose();
     this.emberMat.dispose();
     this.shockGeo.dispose();
     this.scorchGeo.dispose();
-    for (const f of this.pooledFlashes) f.removeFromParent();
+    for (const bolt of this.bolts) bolt.dispose();
+    for (const light of this.pooledFlashes) {
+      light.removeFromParent();
+      light.dispose();
+    }
   }
 }

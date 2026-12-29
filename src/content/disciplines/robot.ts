@@ -7,10 +7,22 @@ export const ROBOT_DISCIPLINE: DisciplineDefinition = {
     "模块化 HPLC、台式核磁 NMR、红外 FTIR 与龙门气相 GC 协同分析 — 精准标定，严防失超与过载起火",
   accentColor: "#3b82f6",
   safetySummary:
-    "未经 HPLC 纯化的原样误入台式核磁或龙门气相会堵塞精密管路并触发过载起火；氘代溶剂误入 FTIR 晶体会腐蚀起泡；核磁匀场或气相升温过急、或成品久置炉腔会过载起火。起火时取 CO₂ 灭火器扑救；残液请空手按空格用吸附棉擦净。",
+    "未经 HPLC 纯化的原样误入台式核磁或龙门气相会堵塞精密管路并触发过载起火；氘代溶剂误入 FTIR 晶体会腐蚀起泡；核磁匀场或气相升温过急、或成品久置炉腔会过载起火。起火时取 CO₂ 灭火器扑救；残液请空手按 E 用吸附棉擦净。",
   items: {
-    raw_sample: { id: "raw_sample", name: "未知原样", icon: "raw_sample", pourColor: "#3b82f6" },
-    solvent_d: { id: "solvent_d", name: "氘代溶剂", icon: "solvent_d", pourColor: "#f59e0b" },
+    raw_sample: {
+      id: "raw_sample",
+      name: "未知原样",
+      icon: "raw_sample",
+      pourColor: "#3b82f6",
+      toxic: true,
+    },
+    solvent_d: {
+      id: "solvent_d",
+      name: "氘代溶剂",
+      icon: "solvent_d",
+      pourColor: "#f59e0b",
+      toxic: true,
+    },
     standard: { id: "standard", name: "内标校准液", icon: "standard", pourColor: "#ec4899" },
     fraction: {
       id: "fraction",
@@ -44,7 +56,7 @@ export const ROBOT_DISCIPLINE: DisciplineDefinition = {
     hplc: {
       kind: "window",
       verb: "梯度洗脱",
-      hint: "洗脱峰值指针进入绿区时按空格或点击，精准切取目标纯馏分",
+      hint: "洗脱峰值指针进入绿区时按 E 或点击，精准切取目标纯馏分",
       low: 0.34,
       high: 0.66,
       cycleSeconds: 2.7,
@@ -52,7 +64,7 @@ export const ROBOT_DISCIPLINE: DisciplineDefinition = {
     ftir: {
       kind: "mash",
       verb: "ATR 压紧扫描",
-      hint: "连按空格或点击 3 次，压紧金刚石压砧快速采集红外指纹谱",
+      hint: "连按 E 或点击 3 次，压紧金刚石压砧快速采集红外指纹谱",
       taps: 3,
     },
     nmr: {

@@ -2,23 +2,41 @@
 
 ## Vision
 
-**Overlab** is an immediately playable, public-facing 3D cooperative laboratory game showcasing real architectural scientific instruments (powered by **LabReplica / ScienceOL**) in an Overcooked-style high-energy workflow.
+**Overlab** is a **Direction A Architectural Cinema** first-person interactive 3D laboratory sandbox built with Three.js, `cannon-es` rigid-body physics, and articulated **LabReplica / ScienceOL** scientific instruments.
 
-- **Direct-Entry 3D Showcase**: Opens directly into a live, native-Retina 3D modern daylight laboratory with 360° drag-to-orbit inspection, live bay switching, campaign star tracking, and instant launch (`Space`).
-- **Four Signature Laboratory Bays (All 4 Live)**:
-  - **Bay 01 (`organic-01`) — 有机合成舱**: Liquid-liquid extraction, heated magnetic esterification, vacuum rotary evaporation, photoredox catalysis, 6-axis robotic delivery arm, and full chemical safety loop.
-  - **Bay 02 (`inorganic-02`) — 无机极温室**: Benchtop muffle furnace sintering, liquid-nitrogen cryo-dewar quenching, dual-port inert glovebox synthesis, and RF plasma annealing.
-  - **Bay 03 (`bio-03`) — 生物荧光间**: Refrigerated 24-place microcentrifuge, 3-deck automated pipetting robot, motorized drawer qPCR thermal cycler, and gel-doc fluorescence imaging.
-  - **Bay 04 (`robot-04`) — 智控机械臂舱**: Modular HPLC stack, benchtop NMR spectrometer, ATR-FTIR spectrometer, overhead-gantry gas chromatograph, and dual collaborative 6-axis robotic arms.
+- **Direct-Entry 3D Showcase**: Opens straight into a live, native-Retina daylight architectural laboratory with 360° drag-to-orbit inspection, instant bay switching, completion/damage archive tracking, and one-press entry (`Space`).
+- **Four Flagship Architectural Bays (All 4 Live)**:
+  - **Bay 01 (`organic-01`) — 阳光有机合成室**: Sunlit organic atrium with liquid-liquid extraction, heated magnetic esterification, vacuum rotary evaporation, photoredox catalysis, and 6-axis robotic delivery.
+  - **Bay 02 (`inorganic-02`) — 极温材料实验车间**: Split refractory-baffle dual-wing kiln/cryo bay pairing a 1200°C muffle furnace and RF plasma oven with a -196°C liquid-nitrogen cryo-dewar and dual-port inert glovebox.
+  - **Bay 03 (`bio-03`) — 无菌生物洁净套间**: ISO glass-partition dual-room cleanroom suite with air-shower vestibule, refrigerated microcentrifuge, 3-deck automated pipetting station, motorized-drawer qPCR cycler, and gel-doc fluorescence imager.
+  - **Bay 04 (`robot-04`) — 千万级智控分析中枢**: Radial analytical hub with central power breaker, modular HPLC stack, benchtop NMR spectrometer, ATR-FTIR spectrometer, overhead-gantry gas chromatograph, and dual collaborative 6-axis robotic arms.
 
-## Core Loop & Controls
+## Dual-Path Sandbox Gameplay
 
-- **Modes**: Solo (`solo`), Solo-Dual (`solo-dual`, `Tab`/`Q` switch), Local 2P Co-op (`coop-local`, P1 `WASD + Space + F`, P2 `Arrows + Enter + .`) + Gamepad support.
-- **Cameras**: Seamless `V` toggle between **Third-Person Follow Cam** (default for solo / solo-dual) and **Free-3D Orbit Cam** (default for 2P co-op), with drag-to-orbit, scroll-to-zoom, camera-relative movement, and 3D raycast click/right-click.
-- **Precision Throwing**: Press `F` / right-click to toss glassware across benches — precision load into processors (`+10`), robot-belt slam-dunk delivery (`+15`), teammate catch, or floor shatter.
-- **Campaign & Save Portability**: Tracks best score, 3-star rating, best streak, play count, and discovered scientific accidents across all 4 bays with Base64 export/import in the Campaign Archive modal.
+Overlab has no countdown timer pressure — every bay supports two intertwined playstyles at any time:
 
-## Bay 01: Organic Synthesis (`organic-01`)
+1. **5 Curated Precision Experiments**: Follow the collapsible top-left Experiment Checklist to complete 5 discipline-authentic protocols, assisted by station skill QTEs and live guidance, earning a Pristine Scholar completion report (or a Dual Verdict Chaos Scholar report if you finish while wrecking the lab).
+2. **GTA-Style Freeform Destruction**: Intentionally misload volatile reagents, overheat chambers, drop glassware anywhere (`G`), hurl flasks or heavy CO₂ fire extinguishers (`F`), blast CO₂ foam across benches, or sprint across chemical spills and LN₂ ice to trigger slip-and-fling wipeouts. Every incident drives a live **RMB Damage Invoice**, **0–5★ Alert Level**, room **Integrity / Cleanliness** telemetry, and an insurance-claim verdict card on session finish.
+
+## Physics, Rendering & Expressive Specialists
+
+- **Rigid-Body Physics (`cannon-es`)**: `src/physics/labPhysics.ts` simulates physical dropped items, bench/floor placement (`G`), ballistic throws (`F`) including heavy CO₂ extinguishers, shattering glassware shards, and collision impulses.
+- **Architectural Cinema Rendering**: Native-resolution WebGL2 rendering with courtyard daylight, bay-specific architectural interiors, borosilicate glass/liquid shaders, procedural surface maps, and pooled fire/vapor/cryo-ice/CO₂ VFX.
+- **Expressive Cleanroom Specialists**: Four cleanroom trim presets (`cat` 琥珀组, `calico` 翡翠组, `berry` 钴蓝组, `plum` 紫晶组) featuring ceramic cleanroom helmets, panoramic smoked visors, tailored lab coats, animated locomotion/slip reactions, and a dedicated first-person articulated hand/tool viewmodel.
+
+## Cameras & Controls
+
+- **First-Person Primary Camera (`first-person`)**: Default play camera for `solo` and `solo-dual`. Click the 3D viewport to engage pointer-lock mouse-look with center reticle targeting (left-click interact/hold-skill, right-click throw, `Esc` to unlock).
+- **Overview Camera (`orbit`)**: Press **`V`** anytime to toggle cleanly between **First-Person** and **Overview (`orbit`)** (default for `coop-local`, with drag-to-orbit, scroll-to-zoom, and 3D raycast click-to-walk / right-click throw). URL parameters support `?bay=<id>&cam=first-person|orbit`.
+- **Modes & Bindings**:
+  - **Solo**: `WASD` move, `Space` jump & climb onto benches, `E` interact / pour / return extinguisher / pick up / blot spill, `Left-Click / Q` (alias `U`) use held tool (spray CO₂ extinguisher), `G` precision place, `R` rotate placement / restock empty reagent, `F` / `Right-Click` throw & slide across benches, `I` toggle Inspect Mode / Quick-Spec manual card, `Shift` sprint (slips on liquid spills or LN₂ ice!), `V` toggle First-Person / Overview, `H` Lab Manual, `Esc` pause.
+  - **Solo-Dual**: Adds `Tab` to switch between two specialists.
+  - **Local 2P Co-op**: P1 `WASD + Space jump + E interact + Q tool + G place + F throw + Left Shift`, P2 `Arrows + '/Numpad0 jump + Enter/Slash interact + ; tool + M/, place + . throw + Right Shift`, plus Gamepad support.
+- **Archive & Save Portability**: Persists per-bay research completion, max RMB damage, peak alert stars, and discovered scientific accidents with Base64 export/import.
+
+## Bay Recipes & Discipline Matrix
+
+### Bay 01: Organic Synthesis (`organic-01`)
 
 | Item                     | Role                                       | Chemical Color              |
 | ------------------------ | ------------------------------------------ | --------------------------- |
@@ -30,7 +48,7 @@
 | 旋蒸结晶 (`crystal`)     | `extract → rotavap` (+135, volatile)       | Icy Quartz (`#dff4ff`)      |
 | 光催化产物 (`photoglow`) | `extract + catalyst → photoreactor` (+150) | Luminous Indigo (`#7e4ce8`) |
 
-## Bay 02: Inorganic Extreme Temperature (`inorganic-02`)
+### Bay 02: Inorganic Extreme Temperature (`inorganic-02`)
 
 | Item                           | Role                                          | Color                     |
 | ------------------------------ | --------------------------------------------- | ------------------------- |
@@ -42,7 +60,7 @@
 | 超导晶体 (`superconductor`)    | `ceramic + ln2 → cryo_dewar` (+145)           | Cryo Cyan (`#38bdf8`)     |
 | 量子闪烁晶 (`quantum_crystal`) | `doped_ingot + ln2 → plasma` (+165, volatile) | Plasma Violet (`#a855f7`) |
 
-## Bay 03: Bio Fluorescence Cleanroom (`bio-03`)
+### Bay 03: Bio Fluorescence Cleanroom (`bio-03`)
 
 | Item                         | Role                                       | Color                      |
 | ---------------------------- | ------------------------------------------ | -------------------------- |
@@ -54,7 +72,7 @@
 | 定量扩增产物 (`amplicon`)    | `aliquot + primer → qpcr` (+150, volatile) | Electric Cyan (`#22d3ee`)  |
 | 荧光检定图谱 (`fluor_assay`) | `pellet + primer → imager` (+145)          | Mint Glow (`#34d399`)      |
 
-## Bay 04: Smart Robot Arm & Analytical Hub (`robot-04`)
+### Bay 04: Smart Robot Arm & Analytical Hub (`robot-04`)
 
 | Item                        | Role                                               | Color                    |
 | --------------------------- | -------------------------------------------------- | ------------------------ |
@@ -68,12 +86,8 @@
 
 ## Scientifically Grounded Lab Safety & Hazards
 
-- Every bay models authentic domain-specific hazards (flammable alcohol flash ignition, LN₂-in-furnace thermal shock explosion, unlysed aerosol foaming in qPCR, unpurified sample NMR quench / GC carbonization, thermal/RF runaway, and dry-burnout fires).
-- **Correct Emergency Protocol**: Put out fires strictly with the **CO₂ Fire Extinguisher** (`灭火器柜`); blot liquid floor spills **empty-handed with absorbent pads**.
-
-## Characters (Industrial Cleanroom Specialists)
-
-Four cleanroom specialist trim groups (`cat` 琥珀组, `calico` 翡翠组, `berry` 钴蓝组, `plum` 紫晶组) featuring matte ceramic cleanroom helmets, smoked curved panoramic visors, tailored architectural lab coats, and articulated nitrile gloves.
+- Every bay models authentic domain-specific hazards (flammable alcohol flash ignition, LN₂-in-furnace thermal shock explosion, unlysed aerosol foaming in qPCR, unpurified sample NMR quench / GC carbonization, thermal/RF runaway, power overload, and dry-burnout fires).
+- **Emergency Protocol**: Extinguish fires with the **CO₂ Fire Extinguisher** (`灭火器柜`); wipe liquid spills **empty-handed with absorbent pads** before sprinting through them.
 
 ## Verification
 

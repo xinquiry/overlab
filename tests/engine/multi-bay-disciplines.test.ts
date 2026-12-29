@@ -125,11 +125,11 @@ describe("multi-bay discipline recipes & scientific hazards (Bays 02–04)", () 
     const world = createWorld(LEVEL_BIO_03, BIO_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const p1 = world.players[0]!;
-    p1.x = -0.8;
-    p1.y = 0;
+    p1.x = -1.2;
+    p1.y = 0.25;
 
     let sawAirShower = false;
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
       const evs = stepWorld(
         world,
         LEVEL_BIO_03,

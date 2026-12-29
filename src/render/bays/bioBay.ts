@@ -1,3 +1,4 @@
+import { wallDetails, hepaTrunk, bioScreen } from "./bioDetails.ts";
 import * as T from "three";
 import type { StationState } from "../../engine/types.ts";
 import { borosilicate, group } from "../labModels.ts";
@@ -8,44 +9,48 @@ const { damp, lerp, smoothstep } = T.MathUtils;
 
 export const BIO_BAY_PLUGIN: BayRenderPlugin = {
   id: "bio",
-  cameraClearance: { centrifuge: 2.26, pipettor: 2.08, imager: 2.09 },
+  mountWall: wallDetails,
   roomTheme: {
-    darkMode: true,
-    windowNight: true,
-    skyColor: "#0e1f26",
-    fogColor: "#10232b",
-    wallColor: "#1b2e35",
-    floorTint: "#3a545d",
-    counterTint: "#121d21",
-    cabinetColor: "#24373e",
-    trimColor: "#10b981",
-    guideColor: "#22d3ee",
-    sunIntensity: 0.72,
-    hemiIntensity: 0.42,
-    bounceColor: "#1ec8a5",
-    bounceIntensity: 3.4,
+    sunColor: "#f1f8ff",
+    sunIntensity: 1.8,
+    fillColor: "#cde5ff",
+    fillIntensity: 0.48,
+    hemiColor: "#e9f5ff",
+    groundColor: "#cedce2",
+    hemiIntensity: 0.62,
+    bounceColor: "#ecf6ff",
+    bounceIntensity: 2.1,
+    fogColor: "#dce6ed",
+    wallColor: "#d3dee3",
+    windowTint: "#f0f9ff",
+    floorTint: "#f4fbff",
+    counterTint: "#daeaf3",
+    cabinetColor: "#d9e3e6",
+    trimColor: "#687984",
+    guideColor: "#139478",
   },
 
   mountRoomProps(ctx) {
     const { scene, models: m, loadGlbInto, captureJoint, setJointValue } = ctx;
     const bench = (x: number, z: number) => group(scene, x, counterHeight, z);
-    for (const side of [-1, 1]) {
-      loadGlbInto(group(scene, side * 5.45, 1, 3.94), "tap.glb", 0.58, Math.PI);
-      // Keep loose labware on the south end of the run, past the gantry and imager.
-      const facing = (-side * Math.PI) / 2;
-      loadGlbInto(bench(side * 4.91, 2.02), "rack.glb", 0.31, facing);
-      loadGlbInto(bench(side * 4.91, 2.49), "pcr_plate.glb", 0.054, facing);
-
-      const color = side < 0 ? "#10b981" : "#06b6d4";
-      m.box(scene, m.light(color), side * 4.16, 0.867, 0, 0.022, 0.018, 5.38);
-      const wash = new T.PointLight(color, 3.2, 4.4);
-      wash.position.set(side * 3.8, 2.86, -0.12);
-      scene.add(wash);
-    }
-    loadGlbInto(group(ctx.southWall, 4.84, 0, 4.8), "stool.glb", 0.61, -0.36);
+    loadGlbInto(bench(-3.65, 3.67), "rack.glb", 0.18, Math.PI);
+    loadGlbInto(bench(-3.65, 3.38), "pcr_plate.glb", 0.024, Math.PI);
 
     // Both corner units sit on the north run, with room for the incubator door to swing.
-    loadGlbInto(bench(-5.39, -3.65), "biosafety_cabinet.glb", 1.62, 0.32, (root) => {
+    ctx.addPropPickBox(
+      "biosafety_cabinet",
+      "biosafety_cabinet",
+      "二级生物安全柜",
+      -5.39,
+      counterHeight,
+      -3.65,
+      1.2,
+      1.62,
+      0.94,
+    );
+    const cabinet = bench(-5.39, -3.65);
+    hepaTrunk(ctx, cabinet);
+    loadGlbInto(cabinet, "biosafety_cabinet.glb", 1.62, 0.32, (root) => {
       const sash = captureJoint(root, "sash_lift_link", [0, 0.987688, -0.156434], "prismatic");
       root.traverse((node) => {
         if (node instanceof T.Mesh && node.material.name === "Opal tube")
@@ -60,6 +65,17 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
         uv.intensity = 0.095 + 0.014 * breath;
       });
     });
+    ctx.addPropPickBox(
+      "co2_incubator",
+      "co2_incubator",
+      "CO₂ 细胞培养箱",
+      5.31,
+      counterHeight,
+      -3.7,
+      1.06,
+      1.08,
+      1.12,
+    );
     loadGlbInto(bench(5.31, -3.7), "co2_incubator.glb", 1.08, -0.32, (root) => {
       // The outer insulated door stands open, leaving the sealed glass inner door visible.
       setJointValue(captureJoint(root, "outer_door_link", [0, 1, 0], "revolute"), 1.42);
@@ -97,6 +113,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
       rotation: number,
       setup: (root: T.Group) => Animate,
     ) => {
+      bioScreen(ctx, base, id, rotation);
       let animate: Animate | undefined;
       ctx.loadGlbInto(
         base,
@@ -131,7 +148,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
     };
 
     if (spec.stationType === "centrifuge") {
-      instrument("microcentrifuge", 0.6, Math.PI / 2, (root) => {
+      instrument("microcentrifuge", 0.42, Math.PI / 2, (root) => {
         const hood = captureJoint(root, "hood_link", [-1, 0, 0], "revolute")!;
         const rotor = captureJoint(root, "rotor_link", [0, 1, 0], "continuous")!;
         const cover = captureJoint(root, "cover_link", [0, 1, 0], "prismatic")!;
@@ -209,12 +226,12 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
           pair.visible = charge > 0;
           pair.position.y = st.ready ? cover.current * 0.57 : 0;
           sample.emissiveIntensity = st.ready ? 3.2 + imp.assist * 2 : 0.6 + charge;
-          if (spinning) vfx.emitCryoMist(id, x, y + 0.57, z, dt, 0.25);
+          if (spinning) vfx.emitCryoMist(id, x, y + 0.41, z, dt, 0.25);
         };
       });
     } else if (spec.stationType === "pipettor") {
       ctx.buildAuxiliaryPanels(base, spec, pos, "keys");
-      instrument("pipetting_robot", 0.86, Math.PI / 2, (root) => {
+      instrument("pipetting_robot", 0.68, Math.PI / 2, (root) => {
         const tower = captureJoint(root, "tower_link", [1, 0, 0], "prismatic");
         const arm = captureJoint(root, "arm_link", [0, 1, 0], "prismatic");
         const holder = captureJoint(root, "holder_link", [0, 0, -1], "prismatic")!;
@@ -317,7 +334,7 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
       });
     } else if (spec.stationType === "qpcr") {
       ctx.buildAuxiliaryPanels(base, spec, pos, "dial");
-      instrument("qpcr_drawer", 0.88, -Math.PI / 2, (root) => {
+      instrument("qpcr_drawer", 0.64, -Math.PI / 2, (root) => {
         const tray = captureJoint(root, "tray_link", [0, 0, 1], "prismatic")!;
         const dye = glow("#22d3ee");
         const seat = group(tray.node, 0, 0.0146, 0);
@@ -382,14 +399,14 @@ export const BIO_BAY_PLUGIN: BayRenderPlugin = {
           if (signal)
             vfx.emitBioFluorescence(
               id,
-              x - 0.34,
-              y + 0.59,
+              x - 0.25,
+              y + 0.44,
               z,
               dt,
               hot ? "#ff7022" : "#22d3ee",
               signal + imp.assist,
             );
-          if (running && st.heat > 0.65) vfx.emitSteam(id, x, y + 0.9, z, dt, st.heat);
+          if (running && st.heat > 0.65) vfx.emitSteam(id, x, y + 0.68, z, dt, st.heat);
         };
       });
     } else if (spec.stationType === "imager") {

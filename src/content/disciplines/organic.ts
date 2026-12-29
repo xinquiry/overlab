@@ -6,11 +6,17 @@ export const ORGANIC_DISCIPLINE: DisciplineDefinition = {
   tagline: "液液萃取、加热酯化、减压旋蒸与光氧化还原催化 — 规范操作，严防暴沸与起火",
   accentColor: "#199a84",
   safetySummary:
-    "易燃无水醇液误入热浴/强光腔会引发闪燃起火；未纯化粗液进釜或旋蒸抽真空过急会暴沸冲料；旋蒸结晶与琥珀酯在热源上久置会干烧起火。起火时取 CO₂ 灭火器扑灭；地面残液请空手靠近按空格用吸附棉擦净。",
+    "易燃无水醇液误入热浴/强光腔会引发闪燃起火；未纯化粗液进釜或旋蒸抽真空过急会暴沸冲料；旋蒸结晶与琥珀酯在热源上久置会干烧起火。起火时取 CO₂ 灭火器扑灭；地面残液请空手靠近按 E 用吸附棉擦净。",
   items: {
-    crude: { id: "crude", name: "粗合成液", icon: "crude", pourColor: "#247a8c" },
-    catalyst: { id: "catalyst", name: "光敏催化剂", icon: "catalyst", pourColor: "#7b46c4" },
-    amber: { id: "amber", name: "无水醇液", icon: "amber", pourColor: "#d98218" },
+    crude: { id: "crude", name: "粗合成液", icon: "crude", pourColor: "#247a8c", toxic: true },
+    catalyst: {
+      id: "catalyst",
+      name: "光敏催化剂",
+      icon: "catalyst",
+      pourColor: "#7b46c4",
+      toxic: true,
+    },
+    amber: { id: "amber", name: "无水醇液", icon: "amber", pourColor: "#d98218", toxic: true },
     extract: {
       id: "extract",
       name: "高纯萃取液",
@@ -27,7 +33,7 @@ export const ORGANIC_DISCIPLINE: DisciplineDefinition = {
     extractor: {
       kind: "window",
       verb: "控阀分液",
-      hint: "两相界面降至旋塞时按空格或点击，精准放出下层有机相",
+      hint: "两相界面降至旋塞时按 E 或点击，精准放出下层有机相",
       low: 0.34,
       high: 0.66,
       cycleSeconds: 2.8,
@@ -35,7 +41,7 @@ export const ORGANIC_DISCIPLINE: DisciplineDefinition = {
     photoreactor: {
       kind: "mash",
       verb: "蓝紫光激发",
-      hint: "连按空格或点击 3 次，提高光照通量加速光催化反应",
+      hint: "连按 E 或点击 3 次，提高光照通量加速光催化反应",
       taps: 3,
     },
     rotavap: {
@@ -49,7 +55,7 @@ export const ORGANIC_DISCIPLINE: DisciplineDefinition = {
     stirrer: {
       kind: "mash",
       verb: "磁力搅匀",
-      hint: "连按空格或点击 3 次，提高搅拌转速促进酯化传质",
+      hint: "连按 E 或点击 3 次，提高搅拌转速促进酯化传质",
       taps: 3,
     },
   },

@@ -7,6 +7,12 @@ export interface LevelProgress {
   stars: number;
   bestStreak: number;
   plays: number;
+  /** Highest GTA-style destruction cost (RMB) recorded in this bay */
+  maxDamageCost?: number;
+  /** Highest alert level (0..5) reached in this bay */
+  maxAlertLevel?: number;
+  /** Whether the curated 5-experiment checklist was ever completed in this bay */
+  researchCompleted?: boolean;
 }
 
 export interface SaveDataV1 {
@@ -44,9 +50,17 @@ function defaultStorage(): StorageLike | null {
   }
 }
 
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function safeFiniteNonNeg(value: unknown, max = Number.MAX_SAFE_INTEGER): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(max, n));
+}
+
 export function migrateSaveData(raw: unknown): SaveDataV1 {
   const base = createDefaultSave();
-  if (!raw || typeof raw !== "object") return base;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
   const obj = raw as Partial<SaveDataV1>;
 
   const controlMode: ControlMode =
@@ -57,14 +71,19 @@ export function migrateSaveData(raw: unknown): SaveDataV1 {
       : base.controlMode;
 
   const levels: Record<string, LevelProgress> = {};
-  if (obj.levels && typeof obj.levels === "object") {
+  if (obj.levels && typeof obj.levels === "object" && !Array.isArray(obj.levels)) {
     for (const [id, entry] of Object.entries(obj.levels)) {
-      if (!entry || typeof entry !== "object") continue;
+      if (UNSAFE_KEYS.has(id) || !entry || typeof entry !== "object" || Array.isArray(entry)) {
+        continue;
+      }
       levels[id] = {
-        bestScore: Math.max(0, Number(entry.bestScore) || 0),
-        stars: Math.max(0, Math.min(3, Number(entry.stars) || 0)),
-        bestStreak: Math.max(0, Number(entry.bestStreak) || 0),
-        plays: Math.max(0, Number(entry.plays) || 0),
+        bestScore: safeFiniteNonNeg(entry.bestScore),
+        stars: safeFiniteNonNeg(entry.stars, 3),
+        bestStreak: safeFiniteNonNeg(entry.bestStreak),
+        plays: safeFiniteNonNeg(entry.plays),
+        maxDamageCost: safeFiniteNonNeg(entry.maxDamageCost),
+        maxAlertLevel: safeFiniteNonNeg(entry.maxAlertLevel, 5),
+        researchCompleted: Boolean(entry.researchCompleted),
       };
     }
   }
@@ -115,6 +134,14 @@ export function totalStars(save: SaveDataV1): number {
   return sum;
 }
 
+export function totalMaxDamage(save: SaveDataV1): number {
+  let sum = 0;
+  for (const progress of Object.values(save.levels)) {
+    sum += progress.maxDamageCost ?? 0;
+  }
+  return sum;
+}
+
 export function recordLevelResult(
   save: SaveDataV1,
   levelId: string,
@@ -122,9 +149,27 @@ export function recordLevelResult(
   stars: number,
   bestStreak: number,
   accidents: readonly string[],
+  sandboxStats?: {
+    damageCost?: number;
+    alertLevel?: number;
+    researchCompleted?: boolean;
+  },
 ): SaveDataV1 {
-  const prev = save.levels[levelId] ?? { bestScore: 0, stars: 0, bestStreak: 0, plays: 0 };
+  const prev = save.levels[levelId] ?? {
+    bestScore: 0,
+    stars: 0,
+    bestStreak: 0,
+    plays: 0,
+    maxDamageCost: 0,
+    maxAlertLevel: 0,
+    researchCompleted: false,
+  };
   const mergedAccidents = Array.from(new Set([...save.discoveredAccidents, ...accidents]));
+  const safeScore = safeFiniteNonNeg(score);
+  const safeStars = safeFiniteNonNeg(stars, 3);
+  const safeStreak = safeFiniteNonNeg(bestStreak);
+  const safeDamage = safeFiniteNonNeg(sandboxStats?.damageCost);
+  const safeAlert = safeFiniteNonNeg(sandboxStats?.alertLevel, 5);
   return {
     ...save,
     lastLevelId: levelId,
@@ -132,10 +177,13 @@ export function recordLevelResult(
     levels: {
       ...save.levels,
       [levelId]: {
-        bestScore: Math.max(prev.bestScore, score),
-        stars: Math.max(prev.stars, stars),
-        bestStreak: Math.max(prev.bestStreak, bestStreak),
+        bestScore: Math.max(prev.bestScore, safeScore),
+        stars: Math.max(prev.stars, safeStars),
+        bestStreak: Math.max(prev.bestStreak, safeStreak),
         plays: prev.plays + 1,
+        maxDamageCost: Math.max(prev.maxDamageCost ?? 0, safeDamage),
+        maxAlertLevel: Math.max(prev.maxAlertLevel ?? 0, safeAlert),
+        researchCompleted: Boolean(prev.researchCompleted || sandboxStats?.researchCompleted),
       },
     },
   };
@@ -149,18 +197,38 @@ export function exportSaveCode(save: SaveDataV1): string {
   return btoa(binary);
 }
 
+function isValidSavePayload(raw: unknown): raw is Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  if (obj.version === 1) {
+    return (
+      obj.levels === undefined ||
+      (typeof obj.levels === "object" && obj.levels !== null && !Array.isArray(obj.levels))
+    );
+  }
+  return (
+    typeof obj.levels === "object" &&
+    obj.levels !== null &&
+    !Array.isArray(obj.levels) &&
+    (typeof obj.controlMode === "string" || typeof obj.lastLevelId === "string")
+  );
+}
+
 export function importSaveCode(code: string): SaveDataV1 | null {
   try {
     const trimmed = code.trim();
     if (!trimmed) return null;
-    if (trimmed.startsWith("{")) {
-      return migrateSaveData(JSON.parse(trimmed));
-    }
-    const binary = atob(trimmed);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    const json = new TextDecoder().decode(bytes);
-    return migrateSaveData(JSON.parse(json));
+    const json = trimmed.startsWith("{")
+      ? trimmed
+      : (() => {
+          const binary = atob(trimmed);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          return new TextDecoder().decode(bytes);
+        })();
+    const parsed: unknown = JSON.parse(json);
+    if (!isValidSavePayload(parsed)) return null;
+    return migrateSaveData(parsed);
   } catch {
     return null;
   }

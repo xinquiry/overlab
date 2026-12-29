@@ -7,11 +7,23 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
     "三工位自动移液、冷冻高速离心、电动抽屉 qPCR 与凝胶荧光成像 — 洁净操作，严防气溶胶污染与热盖过热",
   accentColor: "#10b981",
   safetySummary:
-    "未裂解菌液或纯缓冲液误入 qPCR 热循环腔会引发气溶胶发泡污染；荧光引物误入高速离心机会溅射污染；qPCR 控温过急或扩增产物久置热盖下会过热报警起火。起火时取 CO₂ 灭火器扑救；地面生物残液请空手靠近按空格用吸附棉擦净。",
+    "未裂解菌液或纯缓冲液误入 qPCR 热循环腔会引发气溶胶发泡污染；荧光引物误入高速离心机会溅射污染；qPCR 控温过急或扩增产物久置热盖下会过热报警起火。起火时取 CO₂ 灭火器扑救；地面生物残液请空手靠近按 E 用吸附棉擦净。",
   items: {
-    cell_stock: { id: "cell_stock", name: "活体菌液", icon: "cell_stock", pourColor: "#10b981" },
+    cell_stock: {
+      id: "cell_stock",
+      name: "活体菌液",
+      icon: "cell_stock",
+      pourColor: "#10b981",
+      toxic: true,
+    },
     primer: { id: "primer", name: "荧光引物", icon: "primer", pourColor: "#06b6d4" },
-    buffer: { id: "buffer", name: "裂解缓冲液", icon: "buffer", pourColor: "#a855f7" },
+    buffer: {
+      id: "buffer",
+      name: "裂解缓冲液",
+      icon: "buffer",
+      pourColor: "#a855f7",
+      toxic: true,
+    },
     pellet: {
       id: "pellet",
       name: "高纯菌体沉淀",
@@ -43,7 +55,7 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
     centrifuge: {
       kind: "window",
       verb: "配平降速",
-      hint: "白线进入绿区时按空格或点击，平稳制动转子避免沉淀重悬",
+      hint: "白线进入绿区时按 E 或点击，平稳制动转子避免沉淀重悬",
       low: 0.34,
       high: 0.66,
       cycleSeconds: 2.75,
@@ -51,7 +63,7 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
     pipettor: {
       kind: "mash",
       verb: "多道分液",
-      hint: "连按空格或点击 3 次，加速三工位自动移液机械臂精准分装",
+      hint: "连按 E 或点击 3 次，加速三工位自动移液机械臂精准分装",
       taps: 3,
     },
     qpcr: {
@@ -65,7 +77,7 @@ export const BIO_DISCIPLINE: DisciplineDefinition = {
     imager: {
       kind: "window",
       verb: "荧光对焦",
-      hint: "滤光波段指针进绿区时按空格或点击，锁定高清荧光成像",
+      hint: "滤光波段指针进绿区时按 E 或点击，锁定高清荧光成像",
       low: 0.35,
       high: 0.65,
       cycleSeconds: 2.8,

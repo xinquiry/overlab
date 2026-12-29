@@ -1,7 +1,16 @@
 import * as T from "three";
-import { counterHeight } from "./labRoom.ts";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { hatchTrim } from "./bays/bioDetails.ts";
+import { manifold } from "./bays/details.ts";
+import { openingShot } from "./bays/openingShot.ts";
+import { courtyard, sunbeams } from "./courtyard.ts";
+import { PostPipeline } from "./postPipeline.ts";
+import { bindReflections, hasAuthoredShader } from "./architecturalEnv.ts";
+import { counterHeight, roomSize, benchAt } from "./labRoom.ts";
+import { isShared, retainStageMaterial } from "./sharedResources.ts";
+import { LabPhysicsWorld } from "../physics/labPhysics.ts";
+import { PhysicalProps } from "./physicalProps.ts";
+import { nextFrame } from "./preloader.ts";
+import { loadGlbTemplate, microFinish } from "./glbCache.ts";
 import type {
   LevelDefinition,
   LevelStationSpec,
@@ -15,11 +24,10 @@ import {
   LabModels,
   liquids,
   sampleRack,
-  hornTip,
   makeSample,
-  disposeResources,
   getSamplesForDiscipline,
   sampleProfile,
+  sampleScale,
 } from "./labModels.ts";
 import { getDiscipline } from "../content/disciplines/index.ts";
 import { getBayPlugin } from "./bays/index.ts";
@@ -28,19 +36,17 @@ import type { BayRenderContext, BayRenderPlugin, JointRig, BayRoomTheme } from "
 import {
   buildEpoxyCounterMaps,
   buildPorcelainFloorMaps,
-  buildWindowBackdropTexture,
   buildWallLightMap,
   type PbrMapSet,
 } from "./labTextures.ts";
 import { RealisticVfxSystem } from "./realisticVfx.ts";
+import { viewmodel } from "./viewmodel.ts";
+import { returnBottle, stockBottleHeight, type SourceBottle } from "./actionRigs.ts";
 import { researcher, type ResearchAction } from "./researcher.ts";
+import type { PickResult3D, PlacementPreview3D } from "./pickTypes.ts";
 
-export type CameraViewMode = "showcase" | "third-person" | "orbit";
-
-export type PickResult3D =
-  | { kind: "station"; stationId: string }
-  | { kind: "floor"; x: number; y: number }
-  | null;
+export type CameraViewMode = "showcase" | "first-person" | "orbit";
+export type { PickResult3D, PlacementPreview3D } from "./pickTypes.ts";
 
 interface Flight {
   mesh: T.Group;
@@ -71,72 +77,6 @@ const sprayDuration = 0.68;
 const rotationStep = new T.Quaternion();
 const smooth = T.MathUtils.smoothstep;
 const mix = T.MathUtils.lerp;
-
-function roomTheme(level: LevelDefinition, base: BayRoomTheme): BayRoomTheme {
-  const bio = level.lab?.bayPreset === "bio";
-  if (!bio && level.lab?.bayPreset !== "robot" && !base.darkMode && !base.windowNight) return base;
-  // Older bay plugins supply a daylight palette. A night-aware plugin can
-  // override the twilight defaults without reintroducing daylight glare.
-  const overrides = base.darkMode || base.windowNight ? base : {};
-  return {
-    ...base,
-    sunColor: bio ? "#aa9bff" : "#92baff",
-    fillColor: bio ? "#76ffef" : "#7fcbff",
-    hemiColor: "#bccbff",
-    groundColor: level.theme.floorSecondary,
-    bounceColor: bio ? "#47fff2" : "#65baff",
-    environmentIntensity: 0.19,
-    wallColor: level.theme.wallColor,
-    cabinetColor: bio ? "#355461" : "#364460",
-    floorTint: bio ? "#546086" : "#485878",
-    skyColor: level.theme.skyColor,
-    fogColor: level.theme.skyColor,
-    windowTint: "#ffffff",
-    ...overrides,
-    darkMode: true,
-    windowNight: true,
-    sunIntensity: Math.min(base.sunIntensity ?? 0.83, 0.83),
-    hemiIntensity: Math.min(base.hemiIntensity ?? 0.34, 0.34),
-    fillIntensity: Math.min(base.fillIntensity ?? 0.47, 0.47),
-    bounceIntensity: Math.min(base.bounceIntensity ?? 3.8, 3.8),
-  };
-}
-
-function nightSkyline(bio: boolean) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 2048;
-  canvas.height = 640;
-  const ctx = canvas.getContext("2d")!;
-  const sky = ctx.createLinearGradient(0, 0, 0, 440);
-  sky.addColorStop(0, "#030920");
-  sky.addColorStop(0.5, bio ? "#322c70" : "#112652");
-  sky.addColorStop(1, bio ? "#619fb2" : "#ac6991");
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (let layer = 0; layer < 2; layer++) {
-    for (let i = 0; i < 52; i++) {
-      const x = i * 41 - 18 * layer;
-      const roof = Math.round(
-        335 + 69 * layer + 79 * Math.sin(i * 7.73 + layer) + 38 * Math.cos(i * 3.66),
-      );
-      const width = 24 + ((i * 11) % 23);
-      ctx.fillStyle = layer ? "#08152b" : "#203357";
-      ctx.fillRect(x, roof, width, 640 - roof);
-      ctx.fillRect(x + 5, roof - 7, width * 0.55, 8);
-      for (let row = roof + 4; row < 640; row += 8) {
-        for (let col = x + 3; col < x + width - 4; col += 6) {
-          const light = Math.sin(row * 5.6 + col * 31.1 + i * row);
-          if (light < 0.34) continue;
-          ctx.fillStyle = light > 0.97 ? "#ffca84" : layer ? "#81dfff" : "#678ec4";
-          ctx.fillRect(col, row, 3, 3);
-        }
-      }
-    }
-  }
-  const texture = new T.CanvasTexture(canvas);
-  texture.colorSpace = T.SRGBColorSpace;
-  return texture;
-}
 
 function setJointValue(rig: JointRig | undefined, value: number, dt = 0, smooth = 0): void {
   if (!rig) return;
@@ -196,18 +136,36 @@ function collectResources(
 
 /**
  * Native-resolution WebGL2 laboratory renderer with image-based lighting.
- * Supports seamless switching between Showcase Orbit, GTA-style Third-Person Follow Cam,
- * and Free-3D Tactical Orbit Cam — with drag-to-orbit, scroll-to-zoom, and 3D Raycasting.
+ * Three views share the camera and cutaway rig across bay changes.
  */
 export class SciFiLabRenderer {
   private readonly plugin: BayRenderPlugin | undefined;
   private readonly bay: BayRenderContext;
   private readonly theme: BayRoomTheme;
   private readonly sampleIds: string[];
-  private readonly renderer: T.WebGLRenderer;
+
   private readonly scene = new T.Scene();
-  private readonly camera = new T.PerspectiveCamera(46, 1.6, 0.12, 95);
+  private readonly camera = new T.PerspectiveCamera(46, 1.6, 0.035, 95);
+  private arms!: ReturnType<typeof viewmodel>;
+  private readonly bottles = new Map<string, SourceBottle[]>();
+  private turnRate = 0;
+  private eyePlayer?: "p1" | "p2";
   private readonly raycaster = new T.Raycaster();
+  private readonly pointer = new T.Vector2();
+  private readonly pickPoint = new T.Vector3();
+  private readonly stationBounds: { stationId: string; box: T.Box3 }[] = [];
+  private readonly propBounds: { propId: string; manualId: string; label: string; box: T.Box3 }[] =
+    [];
+  private readonly benchPlane = new T.Plane(new T.Vector3(0, 1, 0), -counterHeight);
+  private readonly placementMarker = group(this.scene);
+  private readonly placementPaint = new T.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  private readonly partitionBounds: T.Box3[] = [];
+  private completed = 0;
   private readonly floorPlane = new T.Plane(new T.Vector3(0, 1, 0), 0);
 
   private readonly models = new LabModels((parent, name) =>
@@ -218,20 +176,31 @@ export class SciFiLabRenderer {
   private readonly b = new T.Vector3();
   private readonly c = new T.Vector3();
   private readonly lightColor = new T.Color();
-  private readonly loader = new GLTFLoader();
-  private readonly glbSources = new Map<string, Promise<T.Group>>();
-  private readonly envMap: T.WebGLRenderTarget;
+  private readonly mounts: Promise<void>[] = [];
+  private readonly ready: Promise<void>;
+  private latestWorld: WorldState;
+  private prepared = false;
+  private committed = false;
+  private readonly physics: LabPhysicsWorld;
+  private readonly props: PhysicalProps;
+  private readonly damageSurfaces = new Map<string, T.Group>();
   private readonly floorMaps: PbrMapSet;
   private readonly epoxyMaps: PbrMapSet;
-  private readonly windowTex: T.CanvasTexture;
+  private readonly post: PostPipeline;
+  private readonly shot: ReturnType<typeof openingShot>;
+  private craneTime = 3;
+  private panTime = 0;
+  private readonly showcaseTarget = new T.Vector3(0, 1.08, 0.35);
   private readonly vfx: RealisticVfxSystem;
 
   private readonly sunLight: T.DirectionalLight;
   private readonly fillLight: T.DirectionalLight;
   private readonly hemiLight: T.HemisphereLight;
+  private readonly dimensions: ReturnType<typeof roomSize>;
   private readonly cutaways: { wall: T.Group; normal: T.Vector3; distance: number }[] = [];
   private readonly controls = new AbortController();
   private ceilingGroup!: T.Group;
+  private windowShadow?: T.Group;
 
   private readonly updates: ((world: WorldState, dt: number, t: number) => void)[] = [];
   private readonly showerFlashes = new Map<string, number>();
@@ -240,7 +209,6 @@ export class SciFiLabRenderer {
     ReturnType<BayRenderContext["getStationImpulse"]>
   >();
   private readonly stationAnchors = new Map<string, T.Vector3>();
-  private readonly stationPickMeshes: T.Object3D[] = [];
   private readonly mountedPlayers = new Map<
     "p1" | "p2",
     {
@@ -291,6 +259,7 @@ export class SciFiLabRenderer {
   private vpHeight = 0;
   private shakeIntensity = 0;
   private shakeTimer = 0;
+  private shakeDuration = 0.25;
   private fovPunch = 0;
   private clock = 0;
   private disposed = false;
@@ -308,68 +277,53 @@ export class SciFiLabRenderer {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    context: WebGL2RenderingContext,
+    private readonly renderer: T.WebGLRenderer,
     private readonly level: LevelDefinition,
     world: WorldState,
+    environment: T.Texture | null,
+    onProgress?: (progress: number, statusText: string) => void,
   ) {
+    this.latestWorld = world;
     const discipline = getDiscipline(level.disciplineId)!;
     this.sampleIds = getSamplesForDiscipline(discipline.id);
+    this.scene.add(this.camera);
     const preset = level.lab?.bayPreset;
     this.plugin = preset && getBayPlugin(preset);
-    this.theme = roomTheme(level, this.plugin?.roomTheme ?? {});
+    this.theme = this.plugin?.roomTheme ?? {};
+    this.dimensions = roomSize(level);
     const theme = this.theme;
-    this.renderer = new T.WebGLRenderer({
-      canvas,
-      context,
-      antialias: true,
-      powerPreference: "high-performance",
-    });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = T.PCFSoftShadowMap;
     this.renderer.outputColorSpace = T.SRGBColorSpace;
-    this.renderer.toneMapping = T.NeutralToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.shot = openingShot(level);
+    this.post = new PostPipeline(renderer, this.scene, this.camera);
+    this.renderer.toneMappingExposure = 0.84;
 
     this.scene.background = new T.Color(theme.skyColor ?? level.theme.skyColor);
     this.scene.fog = new T.Fog(theme.fogColor ?? level.theme.skyColor, 28, 72);
 
     // Architectural studio + sunlit window HDR environment reflections
-    const pmrem = new T.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    const sunPanel = new T.Mesh(
-      new T.PlaneGeometry(10, 5),
-      new T.MeshLambertMaterial({
-        color: 0,
-        emissive: theme.darkMode ? 0x8baaff : 0xfff3de,
-        emissiveIntensity: theme.darkMode ? 4 : 16,
-      }),
-    );
-    sunPanel.position.set(-14, 10, -8);
-    sunPanel.rotation.set(0, Math.PI / 3, 0);
-    roomEnv.add(sunPanel);
-    this.envMap = pmrem.fromScene(roomEnv, 0.015);
-    roomEnv.traverse((obj) => {
-      if (obj instanceof T.InstancedMesh) obj.dispose();
-    });
-    roomEnv.dispose();
-    pmrem.dispose();
-    this.scene.environment = this.envMap.texture;
-    this.scene.environmentIntensity = theme.environmentIntensity ?? 0.32;
+    this.scene.environment = environment;
+    this.scene.environmentIntensity = 1;
 
     // Grounded 3-layer architectural daylight lighting
     this.sunLight = new T.DirectionalLight(theme.sunColor ?? "#fff2dd", theme.sunIntensity ?? 2.15);
-    this.sunLight.position.set(-7.5, 12.5, -6.0);
+    this.sunLight.position.set(-7.25, 5.35, -12.5);
+    this.sunLight.target.position.set(1.2, 0.5, 1.8);
+    this.scene.add(this.sunLight.target);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.intensity = 0.78;
+    this.sunLight.shadow.intensity = 1;
+    this.sunLight.shadow.radius = 2.5;
     Object.assign(this.sunLight.shadow.camera, {
-      left: -9,
-      right: 9,
-      top: 8.5,
-      bottom: -8.5,
+      left: -8.2,
+      right: 8.2,
+      top: 8.2,
+      bottom: -8.2,
       near: 1,
       far: 32,
     });
+    this.sunLight.shadow.camera.updateProjectionMatrix();
     this.sunLight.shadow.normalBias = 0.006;
     this.sunLight.shadow.bias = -0.00009;
 
@@ -394,12 +348,10 @@ export class SciFiLabRenderer {
     bounce.position.set(0, 3.68, 0.46);
     this.scene.add(bounce);
 
-    this.vfx = new RealisticVfxSystem(this.scene);
+    this.vfx = new RealisticVfxSystem(this.scene, this.level);
     this.floorMaps = buildPorcelainFloorMaps(level);
     this.epoxyMaps = buildEpoxyCounterMaps();
-    this.windowTex = theme.windowNight
-      ? nightSkyline(preset === "bio")
-      : buildWindowBackdropTexture();
+
     const southWall = this.buildRealisticLabRoom();
     for (const spec of level.stations)
       this.stationImpulses.set(spec.id, { insert: 0, assist: 0, quench: 0 });
@@ -407,6 +359,7 @@ export class SciFiLabRenderer {
     this.bay = {
       scene: this.scene,
       southWall,
+      ceiling: this.ceilingGroup,
       models: this.models,
       vfx: this.vfx,
       level,
@@ -416,6 +369,7 @@ export class SciFiLabRenderer {
       setJointValue,
       createSpillTray: this.createSpillTray.bind(this),
       addStationPickBox: this.addStationPickBox.bind(this),
+      addPropPickBox: this.addPropPickBox.bind(this),
       registerUpdate: (fn) => this.updates.push(fn),
       getStationImpulse: (id) => this.stationImpulses.get(id) ?? idle,
       getStationAnchor: (id) => this.stationAnchors.get(id),
@@ -429,6 +383,15 @@ export class SciFiLabRenderer {
       buildAuxiliaryPanels: this.buildAuxiliaryPanels.bind(this),
     };
     this.plugin?.mountRoomProps(this.bay);
+    this.physics = new LabPhysicsWorld(level);
+    this.props = new PhysicalProps(
+      this.physics,
+      this.scene,
+      level,
+      this.models,
+      this.sampleIds,
+      this.bay.loadGlbInto,
+    );
 
     // Subtle matte architectural ring highlighting active guided bench
     const guideGeo = new T.RingGeometry(0.62, 0.69, 48);
@@ -446,14 +409,46 @@ export class SciFiLabRenderer {
     this.guideMarker.visible = false;
     this.scene.add(this.guideMarker);
 
+    // A narrow index points along the object's local +Z. Both meshes stay
+    // attached for the scene resource collector, even when hidden.
+    const target = new T.Mesh(new T.RingGeometry(0.135, 0.146, 56), this.placementPaint);
+    target.rotation.x = -Math.PI / 2;
+    const tick = new T.Mesh(new T.BoxGeometry(0.018, 0.003, 0.055), this.placementPaint);
+    tick.position.z = 0.164;
+    this.placementMarker.add(target, tick);
+    this.placementMarker.visible = false;
+
+    this.bindCameraControls();
+    this.syncViewportSize();
+    this.resizeObserver.observe(canvas);
+    window.addEventListener("resize", () => this.syncViewportSize(), {
+      signal: this.controls.signal,
+    });
+    this.setCameraMode("showcase");
+    this.updateCamera(world, 0);
+    this.ready = this.prepareRoom(onProgress);
+  }
+
+  private async prepareRoom(onProgress?: (progress: number, statusText: string) => void) {
+    // Build the room and each articulated rig on separate frames. Disposed
+    // bays must stop here even if their asset promises have already resolved.
+    const level = this.level;
+    await nextFrame();
+    if (this.disposed) return;
+    this.arms = viewmodel(this.models, this.camera, this.sampleIds);
     for (const spec of level.stations) {
       const pos = level.lab?.positions[spec.id] ?? [0, 0];
       this.buildRealisticStation(spec, pos);
     }
 
     for (const id of ["p1", "p2"] as const) {
+      await nextFrame();
+      if (this.disposed) return;
       // Warm both rigs even if the next round switches from solo to co-op.
-      this.mountResearcher(id, world.players.find((p) => p.id === id)?.characterId ?? "calico");
+      this.mountResearcher(
+        id,
+        this.latestWorld.players.find((p) => p.id === id)?.characterId ?? "calico",
+      );
       const rack = sampleRack(this.models, this.scene, this.sampleIds);
       for (const [item, mesh] of rack) {
         if (!this.throwPool.has(item)) this.throwPool.set(item, []);
@@ -464,20 +459,117 @@ export class SciFiLabRenderer {
     }
     this.mountChoreographedRobotArm();
     this.plugin?.mountExtraChoreography?.(this.bay);
-    this.syncResearchers(world, 0);
-    this.bindCameraControls();
-    this.syncViewportSize();
-    this.resizeObserver.observe(canvas);
-    window.addEventListener("resize", () => this.syncViewportSize(), {
-      signal: this.controls.signal,
-    });
-    // All mounts register their continuations before this barrier. Three also
-    // traverses hidden meshes during compile (carried samples, streams and FX).
-    void Promise.allSettled(this.glbSources.values()).then(() => {
+    this.completed = this.latestWorld.completed;
+    this.syncResearchers(this.latestWorld, 0);
+
+    // A mount callback can enqueue more GLBs (e.g. the qPCR plate).
+    while (this.mounts.length) {
+      await Promise.all(this.mounts.splice(0));
       if (this.disposed) return;
-      this.vfx.warmup(this.renderer);
+    }
+    onProgress?.(0.25, "挂载 3D 精密仪器...");
+    await nextFrame();
+    if (this.disposed) return;
+    this.props.prepare();
+    this.arms.root.traverse((obj) => {
+      obj.castShadow = false;
+      obj.receiveShadow = true;
+    });
+    bindReflections(this.scene, this.scene.environment);
+    for (const [id, base] of this.damageSurfaces) this.prepareDamagedFinishes(id, base);
+    onProgress?.(0.55, "准备受损材质与物理碰撞...");
+    await nextFrame();
+    if (this.disposed) return;
+    onProgress?.(0.78, "编译 WebGL2 光影着色器...");
+    this.vfx.warmup(this.renderer);
+    const previous = this.renderer.getRenderTarget();
+    try {
+      this.renderer.setRenderTarget(this.post.sceneTarget);
       this.renderer.compile(this.scene, this.camera);
-      this.uploadActionBuffers();
+    } finally {
+      this.renderer.setRenderTarget(previous);
+    }
+    // Do not force the driver to finish linking on the upload draw. Poll
+    // between paints so navigation remains cancellable during compilation.
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const parallel = gl.getExtension("KHR_parallel_shader_compile");
+    const programs = this.renderer.info.programs;
+    if (parallel && programs) {
+      gl.flush();
+      await nextFrame();
+      if (this.disposed) return;
+      while (
+        !gl.isContextLost() &&
+        programs.some(
+          ({ program }) =>
+            program && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR),
+        )
+      ) {
+        await nextFrame();
+        if (this.disposed) return;
+      }
+    }
+    await nextFrame();
+    if (this.disposed) return;
+    onProgress?.(0.92, "预热显存与首帧渲染...");
+    this.uploadActionBuffers();
+    // Three releases linked shader objects on first use. Resolve any
+    // remaining compile-only programs (invisible materials) before teardown.
+    if (programs && !gl.isContextLost()) for (const program of programs) program.getUniforms();
+    await nextFrame();
+    if (this.disposed) return;
+    // Draw the actual cutaway and player count before releasing the curtain.
+    this.prepared = true;
+    this.render(this.latestWorld, 0);
+    // A submitted WebGL frame may still be queued behind large texture
+    // uploads. Wait asynchronously for this frame's fence and a paint.
+    const fence = gl.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    try {
+      do {
+        await nextFrame();
+        if (this.disposed) return;
+      } while (fence && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED);
+    } finally {
+      if (fence) gl.deleteSync(fence);
+    }
+    this.committed = true;
+    onProgress?.(1, "实验室已就绪");
+  }
+
+  // Only opaque shells receive soot. The rig's moving glass, dynamic lights,
+  // and cached materials stay untouched. No material swaps during an incident.
+  private prepareDamagedFinishes(id: string, base: T.Group) {
+    const finishes = new Map<T.MeshStandardMaterial, T.MeshStandardMaterial>();
+    base.traverse((node) => {
+      if (!(node instanceof T.Mesh)) return;
+      const source = node.material;
+      if (
+        !(source instanceof T.MeshStandardMaterial) ||
+        source.transparent ||
+        (hasAuthoredShader(source) && !source.userData.microFinish) ||
+        !isShared(source) ||
+        source.emissive.getHex() !== 0
+      )
+        return;
+      let local = finishes.get(source);
+      if (!local) {
+        local = source.clone();
+        local.onBeforeCompile = source.onBeforeCompile.bind(source);
+        local.customProgramCacheKey = source.customProgramCacheKey.bind(source);
+        finishes.set(source, local);
+      }
+      node.material = local;
+    });
+    let charred = false;
+    this.updates.push((world) => {
+      const damaged = !!world.stations[id]?.charred;
+      if (charred === damaged) return;
+      charred = damaged;
+      for (const [source, local] of finishes) {
+        local.color.copy(source.color).multiplyScalar(charred ? 0.33 : 1);
+        local.roughness = charred ? 0.81 : source.roughness;
+      }
     });
   }
 
@@ -498,13 +590,27 @@ export class SciFiLabRenderer {
       }
     });
     const r = this.renderer;
+    // Match the composer's linear HDR output. Warming only the canvas
+    // variant would still compile hidden materials on their first use.
+    const previousTarget = r.getRenderTarget();
+    const target = this.post.sceneTarget;
     const scissor = r.getScissor(new T.Vector4());
     const enabled = r.getScissorTest();
     try {
+      if (target) {
+        target.scissorTest = true;
+        target.scissor.setScalar(0);
+        r.setRenderTarget(target);
+      }
       r.setScissor(0, 0, 0, 0);
       r.setScissorTest(true);
       r.render(this.scene, this.camera);
     } finally {
+      r.setRenderTarget(previousTarget);
+      if (target) {
+        target.scissorTest = false;
+        target.scissor.copy(target.viewport);
+      }
       r.setScissor(scissor);
       r.setScissorTest(enabled);
       for (const o of hidden) o.visible = false;
@@ -531,7 +637,8 @@ export class SciFiLabRenderer {
     this.canvas.addEventListener(
       "pointerdown",
       (e) => {
-        if (e.button !== 0 && e.button !== 1) return;
+        if (document.pointerLockElement === this.canvas || (e.button !== 0 && e.button !== 1))
+          return;
         pointerId = e.pointerId;
         startX = prevX = e.clientX;
         startY = prevY = e.clientY;
@@ -554,10 +661,16 @@ export class SciFiLabRenderer {
           this.lastDragMoved = true;
         }
         if (!this.lastDragMoved) return;
-        this.desiredYaw -= dx * 0.0062;
-        const minPitch = this.viewMode === "third-person" ? 0.14 : 0.24;
-        const maxPitch = this.viewMode === "third-person" ? 1.12 : 1.32;
-        this.desiredPitch = T.MathUtils.clamp(this.desiredPitch + dy * 0.0052, minPitch, maxPitch);
+        this.craneTime = 3;
+        if (this.viewMode === "first-person") this.adjustLookDelta(dx, dy);
+        else {
+          this.desiredYaw -= dx * 0.0062;
+          this.desiredPitch = T.MathUtils.clamp(
+            this.desiredPitch + dy * 0.0052,
+            this.viewMode === "showcase" ? 0.11 : 0.24,
+            1.32,
+          );
+        }
       },
       { signal },
     );
@@ -575,8 +688,10 @@ export class SciFiLabRenderer {
       "wheel",
       (e) => {
         e.preventDefault();
-        const minDist = this.viewMode === "third-person" ? 2.5 : 6.2;
-        const maxDist = this.viewMode === "third-person" ? 8.2 : 17.5;
+        if (this.viewMode === "first-person") return;
+        this.craneTime = 3;
+        const minDist = this.viewMode === "showcase" ? 3.5 : 6.2;
+        const maxDist = 17.5;
         this.desiredDistance = T.MathUtils.clamp(
           this.desiredDistance + e.deltaY * 0.0065,
           minDist,
@@ -591,6 +706,27 @@ export class SciFiLabRenderer {
     return this.lastDragMoved;
   }
 
+  whenReady(): Promise<void> {
+    return this.ready;
+  }
+
+  isReady(): boolean {
+    return this.committed && !this.disposed;
+  }
+
+  adjustLookDelta(dx: number, dy: number): void {
+    this.desiredYaw -= dx * 0.0024;
+    const minPitch = this.viewMode === "first-person" ? -0.82 : 0.24;
+    const maxPitch = this.viewMode === "first-person" ? 0.76 : 1.32;
+    this.desiredPitch = T.MathUtils.clamp(this.desiredPitch + dy * 0.0022, minPitch, maxPitch);
+  }
+
+  pickCenterScreen(): PickResult3D {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return this.pickAtClientPoint(rect.left + rect.width * 0.5, rect.top + rect.height * 0.5);
+  }
+
   getViewMode(): CameraViewMode {
     return this.viewMode;
   }
@@ -600,34 +736,42 @@ export class SciFiLabRenderer {
   }
 
   setCameraMode(mode: CameraViewMode): void {
+    const previous = this.viewMode;
     this.viewMode = mode;
-    if (mode === "showcase") {
-      this.desiredYaw = 0.42;
-      this.desiredPitch = 0.44;
-      this.desiredDistance = 9.2;
-      this.desiredFov = 40;
-    } else if (mode === "third-person") {
-      this.desiredYaw = 0;
-      this.desiredPitch = 0.358;
-      this.desiredDistance = 4.12;
-      this.desiredFov = 50;
-    } else {
-      // Elevated 3D Free Orbit
-      this.desiredYaw = 0;
+    this.craneTime = mode === "showcase" ? 0 : 3;
+    this.panTime = 0;
+    if (previous === "showcase") this.desiredYaw = 0;
+    if (mode === "first-person") {
+      this.desiredPitch = 0.234;
+      this.desiredFov = 68;
+      if (previous !== "first-person") {
+        this.camPitch = this.desiredPitch;
+        this.camYaw = this.desiredYaw;
+        this.camera.fov = this.desiredFov;
+        this.camera.updateProjectionMatrix();
+      }
+    } else if (mode === "orbit") {
       this.desiredPitch = 0.86;
       this.desiredDistance = 12.2;
       this.desiredFov = 38;
+      // First-person pitch can be negative and its position can be below a
+      // worktop during a fall. Start orbit from its own pose immediately.
+      if (previous === "first-person") this.updateCamera(this.latestWorld, 0);
     }
   }
 
   togglePlayCamera(): CameraViewMode {
-    const next: CameraViewMode = this.viewMode === "third-person" ? "orbit" : "third-person";
+    const next = this.viewMode === "first-person" ? "orbit" : "first-person";
     this.setCameraMode(next);
     return next;
   }
 
   /** Clear transient 3D VFX, pours, sprays, spills, thrown flasks, shake, and robot cycle on replay. */
   reset(world: WorldState): void {
+    this.latestWorld = world;
+    this.setPlacementPreview(null);
+    this.physics.reset();
+    this.props.reset();
     this.vfx.clear();
     for (const key of this.showerFlashes.keys()) this.showerFlashes.set(key, 0);
     for (const impulse of this.stationImpulses.values())
@@ -638,7 +782,17 @@ export class SciFiLabRenderer {
       slot.age = slot.duration;
       if (slot.stream) slot.stream.visible = false;
     }
-    for (const { action } of this.mountedPlayers.values()) action.assistPulse = 0;
+    this.completed = world.completed;
+    this.clock = this.turnRate = 0;
+    this.eyePlayer = undefined;
+    this.arms?.reset();
+    this.post.reset();
+    for (const { action, actor } of this.mountedPlayers.values()) {
+      actor.reset();
+      if (action.bottle) returnBottle(action.bottle);
+      action.bottle = null;
+      action.happyUntil = action.assistPulse = action.skatingTilt.x = action.skatingTilt.z = 0;
+    }
     this.sprays.p1.remaining = 0;
     this.sprays.p2.remaining = 0;
     this.clearedStations.length = 0;
@@ -659,7 +813,15 @@ export class SciFiLabRenderer {
     for (const light of this.fireLights.values()) {
       light.intensity = 0;
     }
-    this.syncResearchers(world, 0);
+    this.sunLight.color.set(this.theme.sunColor ?? "#fff2dd");
+    this.fillLight.color.set(this.theme.fillColor ?? this.level.theme.skyColor);
+    this.hemiLight.groundColor.set(this.theme.groundColor ?? this.level.theme.floorSecondary);
+    if (this.prepared) {
+      // Apply clean station finishes, beacons, fog and exposure synchronously.
+      for (const fn of this.updates) fn(world, 0, 0);
+      this.updateShadowLight(world, 0);
+      this.syncResearchers(world, 0);
+    }
   }
 
   /** Project a 3D world point to viewport CSS pixel coordinates. */
@@ -670,11 +832,12 @@ export class SciFiLabRenderer {
   ): { x: number; y: number; visible: boolean } {
     // Source coordinates remain the simulation's logical station centres.
     // Project labels over the bench-edge footprints used for picking.
-    for (const box of this.stationPickMeshes) {
-      const pos = this.level.lab?.positions[box.userData.stationId];
+    for (const { stationId, box } of this.stationBounds) {
+      const pos = this.level.lab?.positions[stationId];
       if (y > counterHeight && pos && x === pos[0] && z === pos[1]) {
-        x = box.position.x;
-        z = box.position.z;
+        const center = box.getCenter(this.pickPoint);
+        x = center.x;
+        z = center.z;
         break;
       }
     }
@@ -691,33 +854,82 @@ export class SciFiLabRenderer {
     };
   }
 
-  /** Cast a 3D ray from viewport client coordinates to pick a station or exact floor point. */
+  /** Cast a 3D ray from viewport client coordinates to the nearest visible object or surface. */
   pickAtClientPoint(clientX: number, clientY: number): PickResult3D {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const ndc = new T.Vector2(
+    const ndc = this.pointer.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
+    this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(ndc, this.camera);
 
-    const hits = this.raycaster.intersectObjects(this.stationPickMeshes, false);
-    if (hits.length > 0) {
-      const stationId = hits[0]!.object.userData.stationId as string | undefined;
-      if (stationId) return { kind: "station", stationId };
+    const ray = this.raycaster.ray;
+    const hit = this.pickPoint;
+    const point = () => ({ x: hit.x, y: hit.z, z: hit.y });
+    let nearest = Infinity;
+    let result: PickResult3D = null;
+    // Limit every candidate, including the floor behind a partition.
+    for (const box of this.partitionBounds) {
+      if (ray.intersectBox(box, hit))
+        nearest = Math.min(nearest, hit.distanceToSquared(ray.origin));
     }
+    const drop = this.props.pickDropped(ray, hit);
+    if (drop && drop.distanceSq < nearest) {
+      nearest = drop.distanceSq;
+      result = { kind: "dropped", droppedId: drop.id, point: point() };
+    }
+    for (const { stationId, box } of this.stationBounds) {
+      if (!ray.intersectBox(box, hit)) continue;
+      const distance = hit.distanceToSquared(ray.origin);
+      if (distance < nearest) {
+        nearest = distance;
+        result = { kind: "station", stationId, point: point() };
+      }
+    }
+    for (const { propId, manualId, label, box } of this.propBounds) {
+      if (!ray.intersectBox(box, hit)) continue;
+      const distance = hit.distanceToSquared(ray.origin);
+      if (distance < nearest) {
+        nearest = distance;
+        result = { kind: "prop", propId, manualId, label, point: point() };
+      }
+    }
+    // At grazing angles a settled item can penetrate the top by a few mm.
+    const bias = result?.kind === "dropped" ? 0.008 : 0;
+    if (
+      ray.intersectPlane(this.benchPlane, hit) &&
+      hit.distanceTo(ray.origin) + bias < Math.sqrt(nearest) &&
+      benchAt(this.level, hit.x, hit.z)
+    ) {
+      nearest = hit.distanceToSquared(ray.origin);
+      result = { kind: "surface", x: hit.x, y: hit.z, z: counterHeight, onBench: true };
+    }
+    if (
+      ray.intersectPlane(this.floorPlane, hit) &&
+      hit.distanceToSquared(ray.origin) < nearest &&
+      Math.abs(hit.x) <= this.dimensions.width / 2 &&
+      Math.abs(hit.z) <= this.dimensions.depth / 2
+    ) {
+      return { kind: "surface", x: hit.x, y: hit.z, z: 0, onBench: false };
+    }
+    return result;
+  }
 
-    const hitPt = new T.Vector3();
-    if (this.raycaster.ray.intersectPlane(this.floorPlane, hitPt)) {
-      return { kind: "floor", x: hitPt.x, y: hitPt.z };
-    }
-    return null;
+  setPlacementPreview(preview: PlacementPreview3D | null): void {
+    this.placementMarker.visible = !!preview && this.latestWorld.mode === "running";
+    if (!preview) return;
+    this.placementMarker.position.set(preview.x, preview.z + 0.008, preview.y);
+    this.placementMarker.rotation.y = preview.yaw;
+    this.placementPaint.color.set(preview.valid ? "#14b8a6" : "#f59e0b");
   }
 
   private syncViewportSize(): void {
-    const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
-    const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
-    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(2, this.canvas.clientWidth || window.innerWidth);
+    const height = Math.max(2, this.canvas.clientHeight || window.innerHeight);
+    const budgetRatio = Math.sqrt(2_400_000 / Math.max(1, width * height));
+    const ratio = Math.min(window.devicePixelRatio || 1, 2, budgetRatio);
     if (
       width === this.vpWidth &&
       height === this.vpHeight &&
@@ -726,8 +938,8 @@ export class SciFiLabRenderer {
       return;
     this.vpWidth = width;
     this.vpHeight = height;
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(width, height, false);
+    this.renderer.setDrawingBufferSize(width, height, ratio);
+    this.post.resize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
   }
@@ -737,13 +949,17 @@ export class SciFiLabRenderer {
       palette = this.level.theme;
     const m = this.models;
     const room = group(this.scene);
+    microFinish(m.steel, true);
+    const { width, depth, height } = this.dimensions;
+    const north = -depth / 2;
+    const gallery = this.level.lab?.architecture === "radial-hub";
+    const sterile = this.level.lab?.architecture === "cleanroom-suite";
 
     const floorMat = new T.MeshStandardMaterial({
       color: theme.floorTint ?? palette.floorPrimary,
       map: this.floorMaps.map,
       roughnessMap: this.floorMaps.roughnessMap,
-      bumpMap: this.floorMaps.bumpMap,
-      bumpScale: 0.003,
+      normalMap: this.floorMaps.normalMap,
       roughness: 1.0,
       metalness: 0,
     });
@@ -752,16 +968,19 @@ export class SciFiLabRenderer {
       color: theme.counterTint ?? new T.Color(palette.benchColor).multiplyScalar(28),
       map: this.epoxyMaps.map,
       roughnessMap: this.epoxyMaps.roughnessMap,
-      bumpMap: this.epoxyMaps.bumpMap,
-      bumpScale: 0.002,
-      clearcoat: 0.22,
-      clearcoatRoughness: 0.25,
-      roughness: 0.84,
+      normalMap: this.epoxyMaps.normalMap,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.48,
+      specularIntensity: 0.62,
+      roughness: 1,
       metalness: 0.015,
     });
+    const panelW = gallery ? 3.1 : sterile ? 2.12 : 1.5;
+    const panelD = gallery ? 1.86 : sterile ? 1.12 : 0.72;
     // Ceiling troffers reflected by the polished resin and glazed tiles.
     // Intersect the reflected camera ray with the actual ceiling plane.
     for (const surface of [epoxyMat, floorMat]) {
+      surface.customProgramCacheKey = () => `ceiling-${height}-${panelW}-${panelD}`;
       surface.onBeforeCompile = (shader) => {
         shader.vertexShader =
           "varying vec3 labPoint;\n" +
@@ -779,9 +998,10 @@ export class SciFiLabRenderer {
             `
         vec3 viewRay=normalize(labPoint-cameraPosition);
         vec3 ceilingRay=reflect(viewRay,inverseTransformDirection(normal,viewMatrix));
-        vec2 hit=labPoint.xz+ceilingRay.xz*(3.89-labPoint.y)/max(.08,ceilingRay.y);
+        vec2 hit=labPoint.xz+ceilingRay.xz*(${(height - 0.03).toFixed(2)}-labPoint.y)/max(.08,ceilingRay.y);
         vec2 panel=abs(hit-vec2(3.6*clamp(round(hit.x/3.6),-1.,1.),hit.y<-.3?-2.2:1.6));
-        vec2 edge=1.-smoothstep(vec2(.47,.12),vec2(1.1,.63),panel);
+        vec2 halfSize=vec2(${(panelW / 2).toFixed(2)},${(panelD / 2).toFixed(2)});
+        vec2 edge=1.-smoothstep(halfSize-0.24,halfSize+0.32,panel);
         float shine=edge.x*edge.y*smoothstep(.16,.42,ceilingRay.y);
         outgoingLight+=vec3(.088,.096,.106)*shine*(1.-roughnessFactor);
         #include <opaque_fragment>
@@ -823,14 +1043,11 @@ export class SciFiLabRenderer {
       metalness: 0.04,
       clearcoat: 1.0,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.135,
+      envMapIntensity: 1.5,
       depthWrite: false,
     });
-    const backdropMat = new T.MeshBasicMaterial({
-      map: this.windowTex,
-      color: theme.windowTint ?? palette.skyColor,
-    });
-    if (!theme.windowNight) backdropMat.color.multiplyScalar(1.52);
+
     const wallSegment = (x: number, z: number, distance: number) => {
       const wall = group(room);
       this.cutaways.push({ wall, normal: new T.Vector3(x, 0, z), distance });
@@ -845,19 +1062,33 @@ export class SciFiLabRenderer {
       wallMat,
       frameDarkMat,
       windowGlassMat,
-      backdropMat,
     );
 
     // Porcelain tiled floor
-    const floor = m.box(room, floorMat, 0, -0.06, 0, 16, 0.12, 12);
+    const floor = m.box(room, floorMat, 0, -0.06, 0, width, 0.12, depth);
+    // A recessed plinth and shadow-catching studio sweep close the frame at
+    // the widest overhead zoom, even when both adjacent walls are cut away.
+    m.box(room, frameDarkMat, 0, -0.16, 0, width + 0.08, 0.12, depth + 0.08);
+    const ground = m.surface(
+      room,
+      m.finish("studio-sweep", { color: theme.fogColor ?? palette.skyColor, roughness: 0.95 }),
+      new T.PlaneGeometry(110, 110),
+    );
+    ground.position.y = -0.224;
+    ground.rotation.x = -Math.PI / 2;
+    ground.castShadow = false;
     // Three shares one internal depth material across ordinary sun-shadow
     // casters. Capture it on the first pass so its shader is released too.
     floor.onBeforeShadow = (_r, _scene, _camera, _shadow, _geo, depth) => {
-      this.disposableMats.push(depth);
+      retainStageMaterial(depth);
       floor.onBeforeShadow = () => {};
     };
 
+    // Draw identical cabinet fronts and handles as instances. Baking copies
+    // every vertex of hundreds of rounded drawers on each bay switch.
+    const cabinets = group(room);
     const buildCabinetBench = (
+      id: string,
       x: number,
       z: number,
       w: number,
@@ -865,16 +1096,50 @@ export class SciFiLabRenderer {
       bays: number,
       angle = 0,
     ) => {
-      const b = group(room, x, 0, z);
+      const b = group(cabinets, x, 0, z);
       b.rotation.y = angle;
+      if (z < -3 || Math.abs(angle) === Math.PI / 2) manifold(m, b, w, d);
       m.box(b, recessMat, 0, 0.075, 0, w - 0.14, 0.15, d - 0.18);
       m.box(b, cabinetMat, 0, 0.51, 0, w - 0.06, 0.74, d - 0.1, 0.015);
-      const slab = m.box(b, epoxyMat, 0, 0.925, 0, w, 0.09, d, 0.014);
-      const uv = slab.geometry.getAttribute("uv");
-      if (!slab.geometry.userData.tiled) {
-        for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * w, uv.getY(j) * d);
-        slab.geometry.userData.tiled = true;
+      if (id === "south-wall") {
+        const locations: Record<string, number> = {
+          "organic-01": -1.85,
+          "inorganic-02": 2.05,
+          "bio-03": -1.75,
+          "robot-04": -2.25,
+        };
+        const deliveryX = this.level.lab?.positions.deliver?.[0] ?? 0;
+        const sinkX = locations[this.level.id] ?? (deliveryX < 0 ? 2.05 : -1.85);
+        const sinkZ = z - 0.09;
+        // The slab is extruded along +Y after rotation. Shape Y maps to local -Z.
+        const local = b.worldToLocal(new T.Vector3(sinkX, counterHeight, sinkZ));
+        const slab = new T.Shape();
+        slab
+          .moveTo(-w / 2, -d / 2)
+          .lineTo(w / 2, -d / 2)
+          .lineTo(w / 2, d / 2)
+          .lineTo(-w / 2, d / 2)
+          .closePath();
+        const hole = new T.Path();
+        hole
+          .moveTo(local.x - 0.33, -local.z - 0.25)
+          .lineTo(local.x - 0.33, -local.z + 0.25)
+          .lineTo(local.x + 0.33, -local.z + 0.25)
+          .lineTo(local.x + 0.33, -local.z - 0.25)
+          .closePath();
+        slab.holes.push(hole);
+        const top = new T.ExtrudeGeometry(slab, { depth: 0.09, bevelEnabled: false });
+        m.mesh(b, top, epoxyMat, 0, counterHeight - 0.09, 0).rotation.x = -Math.PI / 2;
+        this.mountSink(room, sinkX, sinkZ);
+      } else {
+        const slab = m.box(b, epoxyMat, 0, 0.925, 0, w, 0.09, d, 0.014, 3);
+        const uv = slab.geometry.getAttribute("uv");
+        if (!slab.geometry.userData.tiled) {
+          for (let j = 0; j < uv.count; j++) uv.setXY(j, uv.getX(j) * w, uv.getY(j) * d);
+          slab.geometry.userData.tiled = true;
+        }
       }
+      m.box(b, steelMat, 0, 0.889, 0, w + 0.005, 0.011, d + 0.005, 0.004);
       m.box(b, recessMat, 0, 0.875, 0, w - 0.03, 0.022, d - 0.02);
 
       const step = (w - 0.16) / bays;
@@ -888,17 +1153,7 @@ export class SciFiLabRenderer {
             [0.762, 0.18, 0.762],
             [0.409, 0.508, 0.593],
           ] as const) {
-            m.box(
-              front,
-              theme.darkMode ? cabinetMat : "#dfded5",
-              cx,
-              cy,
-              d * 0.5 - 0.023,
-              step - 0.01,
-              height,
-              0.029,
-              0.005,
-            );
+            m.box(front, cabinetMat, cx, cy, d * 0.5 - 0.023, step - 0.01, height, 0.029, 0.005);
             const span = step * 0.37;
             m.box(front, steelMat, cx, handle, d * 0.5 + 0.025, span, 0.017, 0.018, 0.006);
             for (const end of [-1, 1])
@@ -915,75 +1170,101 @@ export class SciFiLabRenderer {
           }
         }
       }
-      m.bake(b);
     };
 
-    buildCabinetBench(0, -3.65, 12.7, 1.73, 12);
-    buildCabinetBench(0, 3.56, 12.7, 1.6, 12, Math.PI);
-    for (const s of [-1, 1]) {
-      buildCabinetBench(s * 5.26, 0, 5.53, 2.2, 6, (-s * Math.PI) / 2);
+    for (const bench of this.level.lab?.benches ?? []) {
+      buildCabinetBench(bench.id, bench.x, bench.z, bench.w, bench.d, bench.bays, bench.angle);
     }
-    for (const o of this.level.obstacles) {
-      buildCabinetBench(
-        (o.minX + o.maxX) / 2,
-        (o.minY + o.maxY) / 2,
-        o.maxX - o.minX - 0.34,
-        o.maxY - o.minY - 0.34,
-        2,
+    m.instanceRepeats(cabinets);
+    this.mountPartitions(room);
+    if (this.level.airShowers?.length) this.mountCleanroom(room);
+    if (gallery) this.mountHubRings(room);
+    for (const zone of this.level.iceZones ?? []) {
+      const w = zone.maxX - zone.minX,
+        d = zone.maxY - zone.minY;
+      for (const sign of [-1, 1]) {
+        const key = zone.id + sign;
+        this.updates.push((_world, dt, t) =>
+          this.vfx.emitCryoMist(
+            key,
+            zone.minX + w * (0.5 + sign * 0.43),
+            0.095,
+            zone.minY + d * (0.5 + 0.39 * Math.sin(t * 0.69 + sign)),
+            dt,
+            0.54,
+          ),
+        );
+      }
+    }
+
+    const windows = wallSegment(0, -1, depth / 2 - 0.29);
+    const sill = 1.38,
+      lintel = height - 0.49;
+    const paneHeight = lintel - sill;
+    const paneW = width / 9;
+    m.box(windows, wallMat, 0, sill / 2, north - 0.12, width, sill, 0.24);
+    m.box(windows, wallMat, 0, height - 0.245, north - 0.12, width, 0.49, 0.24);
+    for (const y of [sill, lintel]) m.box(windows, frameDarkMat, 0, y, north, width, 0.092, 0.18);
+    const architecture = this.level.lab?.architecture ?? "atrium";
+    courtyard(windows, m, north, width, lintel, this.sunLight, architecture, theme.windowTint);
+    if (architecture === "atrium") {
+      const step = sunbeams(room, this.sunLight, north, width, sill, lintel);
+      this.updates.push((_world, _dt, t) => step(t));
+    }
+    m.box(windows, frameDarkMat, 0, lintel - 0.68, north, width, 0.048, 0.12);
+    m.box(windows, frameDarkMat, width / 2, sill + paneHeight / 2, north, 0.073, paneHeight, 0.14);
+    // Sunlight must still hit the shell when orbit hides the ceiling or
+    // west wall for the camera. Invisible depth-free casters stay in place.
+    const blocker = new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+    m.box(room, blocker, 0, height + 0.04, 0, width, 0.08, depth);
+    m.box(room, blocker, -width / 2 - 0.05, height * 0.5, 0, 0.1, height, depth);
+    const blind = (this.windowShadow = group(room));
+    m.box(blind, blocker, 0, sill / 2, north - 0.12, width, sill, 0.24);
+    m.box(blind, blocker, 0, height - 0.245, north - 0.12, width, 0.49, 0.24);
+    m.box(blind, blocker, 0, lintel - 0.68, north, width, 0.048, 0.12);
+    for (let i = 0; i <= 9; i++)
+      m.box(
+        blind,
+        blocker,
+        (i - 4.5) * paneW,
+        sill + paneHeight / 2,
+        north,
+        0.073,
+        paneHeight,
+        0.14,
+      );
+    m.instanceRepeats(blind);
+
+    for (let i = 0; i < 9; i++) {
+      const wx = -width / 2 + i * paneW;
+      m.box(windows, frameDarkMat, wx, sill + paneHeight / 2, north, 0.073, paneHeight, 0.14);
+      m.box(
+        windows,
+        windowGlassMat,
+        wx + paneW / 2,
+        sill + paneHeight / 2,
+        north - 0.025,
+        paneW - 0.073,
+        paneHeight - 0.092,
+        0.018,
+      );
+      m.box(
+        windows,
+        steelMat,
+        wx + paneW / 2,
+        sill - 0.06,
+        north + 0.055,
+        paneW - 0.01,
+        0.028,
+        0.24,
       );
     }
-
-    if (this.level.iceZones?.length) this.mountThermalFloor(room);
-    if (this.level.lab?.bayPreset === "bio" || this.level.airShowers?.length)
-      this.mountCleanroom(room);
-    if (this.level.lab?.bayPreset === "robot") this.mountHubRings(room);
-
-    const windows = wallSegment(0, -1, 4.58);
-    // Rear panoramic curtain-wall windows with realistic exterior campus sky panorama
-    m.box(windows, wallMat, 0, 0.72, -4.85, 13.6, 1.48, 0.32);
-    m.box(windows, wallMat, 0, 3.74, -4.85, 13.6, 0.64, 0.32);
-    m.box(windows, frameDarkMat, 0, 3.44, -4.72, 13.6, 0.14, 0.2);
-    m.box(windows, frameDarkMat, 0, 1.44, -4.72, 13.6, 0.1, 0.22);
-
-    // Exterior horizon backdrop behind the windows
-    const skyBackdrop = new T.Mesh(new T.PlaneGeometry(24, 7), backdropMat);
-    skyBackdrop.position.set(0, 2.6, -6.8);
-    windows.add(skyBackdrop);
-    this.disposableGeos.push(skyBackdrop.geometry);
-
-    for (let i = -4; i <= 4; i++) {
-      const wx = i * 1.85;
-      m.box(windows, frameDarkMat, wx, 2.44, -4.72, 0.09, 2.02, 0.18);
-      if (i < 4) {
-        m.box(windows, windowGlassMat, wx + 0.925, 2.44, -4.74, 1.74, 1.92, 0.03);
-        m.box(windows, "#cfd4da", wx + 0.925, 1.38, -4.64, 1.82, 0.05, 0.24);
-      }
-    }
-
-    const strip = m.light(this.level.lab?.bayPreset === "bio" ? "#997dff" : "#378aff");
-    if (theme.darkMode) {
-      for (const y of [1.44, 3.44]) m.box(windows, strip, 0, y, -4.6, 12.9, 0.033, 0.045);
-    }
-
-    // Side architectural walls + stainless steel sinks + overhead wall exhaust ducts
     for (const s of [-1, 1]) {
-      const side = group(wallSegment(s, 0, 6.35), s * 6.72, 0, 0);
-      m.box(side, sideWallMat, 0, 1.95, 0, 0.45, 4.0, 10.7);
-      m.box(side, "#c9cdd2", -s * 0.23, 1.04, 0, 0.04, 0.12, 10.5);
-      m.box(side, steelMat, -s * 0.26, 1.62, 0, 0.035, 0.045, 10.5);
-      if (theme.darkMode) {
-        for (const y of [1.03, 3.61]) m.box(side, strip, -s * 0.29, y, 0, 0.05, 0.044, 10);
-      }
-      // Stainless exhaust duct running along high upper wall
-      m.tube(side, steelMat, -s * 0.42, 3.25, 0, 0.16, 10.5).rotation.x = Math.PI / 2;
-
-      // Inset stainless steel sink & swan-neck faucet
-      const sx = s * 5.45;
-      m.box(room, steelMat, sx, 0.985, 3.55, 0.96, 0.03, 0.78, 0.02);
-      m.box(room, "#58636d", sx, 1.002, 3.55, 0.82, 0.02, 0.64, 0.015);
-      m.tube(room, steelMat, sx, 1.015, 3.58, 0.047, 0.005);
-      m.tube(room, recessMat, sx, 1.019, 3.58, 0.033, 0.004);
-
+      const side = group(wallSegment(s, 0, width / 2 - 0.68), s * (width / 2 + 0.21), 0, 0);
+      m.box(side, sideWallMat, 0, height / 2, 0, 0.42, height, depth + 0.48);
+      m.box(side, "#c9cdd2", -s * 0.23, 1.04, 0, 0.04, 0.12, depth);
+      m.box(side, steelMat, -s * 0.24, 1.62, 0, 0.035, 0.045, depth);
+      m.tube(side, steelMat, -s * 0.42, 3.25, 0, 0.16, depth).rotation.x = Math.PI / 2;
       // Wall rails, service outlets, overhead storage and stocked open shelves.
       const run = group(side, -s * 0.25, 0, 0);
       run.rotation.y = (-s * Math.PI) / 2;
@@ -997,70 +1278,62 @@ export class SciFiLabRenderer {
         if (Math.abs(i) > 1) continue;
         m.box(run, cabinetMat, u, 2.55, 0.23, 1.226, 0.73, 0.45, 0.012);
         for (const sign of [-1, 1]) {
-          m.box(
-            run,
-            theme.darkMode ? cabinetMat : "#e1e2db",
-            u + sign * 0.305,
-            2.55,
-            0.459,
-            0.603,
-            0.717,
-            0.025,
-            0.006,
-          );
+          m.box(run, cabinetMat, u + sign * 0.305, 2.55, 0.459, 0.603, 0.717, 0.025, 0.006);
           m.box(run, steelMat, u + sign * 0.052, 2.39, 0.484, 0.013, 0.182, 0.03, 0.004);
         }
       }
-      for (const end of [-1, 1]) {
-        const at = end * 1.76;
-        m.box(run, steelMat, at, 1.69, 0.18, 1.28, 0.032, 0.4);
-        m.mountProp!(group(run, at, 1.706, 0.21), "reagent_set");
-      }
+      const at = s * 1.76;
+      m.box(run, steelMat, at, 1.69, 0.18, 1.02, 0.032, 0.4);
+      const stock = group(run, at, 1.706, 0.21);
+      stock.scale.setScalar(0.78);
+      m.mountProp!(stock, "reagent_set");
+      const tick = this.plugin?.mountWall(run, m, s);
+      if (tick) this.updates.push((world, _dt, t) => tick(world, t));
       m.bake(run);
     }
-    const south = wallSegment(0, 1, 5.12);
-    m.box(south, wallMat, 0, 1.99, 5.38, 13.4, 4, 0.21);
+    const south = wallSegment(0, 1, depth / 2 - 0.34);
+    const facade = group(south, 0, 0, depth / 2 - 5.275);
+    m.box(facade, wallMat, 0, height / 2, 5.38, width, height, 0.21);
     for (const sign of [-1, 1]) {
-      m.box(south, frameDarkMat, sign * 2.84, 2.08, 5.21, 3.41, 1.64, 0.096, 0.012);
+      m.box(facade, frameDarkMat, sign * 2.84, 2.08, 5.21, 3.41, 1.64, 0.096, 0.012);
       for (let pane = -1; pane <= 1; pane++) {
-        m.box(south, "#465f69", sign * 2.84 + pane * 1.112, 2.08, 5.147, 1.078, 1.53, 0.026);
-        m.box(south, windowGlassMat, sign * 2.84 + pane * 1.112, 2.08, 5.124, 1.078, 1.53, 0.012);
+        m.box(facade, "#465f69", sign * 2.84 + pane * 1.112, 2.08, 5.147, 1.078, 1.53, 0.026);
+        m.box(facade, windowGlassMat, sign * 2.84 + pane * 1.112, 2.08, 5.124, 1.078, 1.53, 0.012);
       }
-      m.box(south, steelMat, sign * 0.524, 1.37, 5.184, 1.034, 2.75, 0.087);
-      m.box(south, frameDarkMat, sign * 0.55, 2.054, 5.134, 0.599, 0.844, 0.018, 0.009);
-      m.box(south, "#49616a", sign * 0.55, 2.054, 5.119, 0.546, 0.792, 0.018, 0.009);
-      m.box(south, frameDarkMat, sign * 0.116, 1.32, 5.111, 0.035, 0.466, 0.09, 0.008);
+      m.box(facade, steelMat, sign * 0.524, 1.37, 5.184, 1.034, 2.75, 0.087);
+      m.box(facade, frameDarkMat, sign * 0.55, 2.054, 5.134, 0.599, 0.844, 0.018, 0.009);
+      m.box(facade, "#49616a", sign * 0.55, 2.054, 5.119, 0.546, 0.792, 0.018, 0.009);
+      m.box(facade, frameDarkMat, sign * 0.116, 1.32, 5.111, 0.035, 0.466, 0.09, 0.008);
     }
 
-    // Smart architectural ceiling (visible in Third-Person view, automatically hides in high Orbit view!)
-    this.ceilingGroup = group(room, 0, 3.92, 0);
+    // Ceiling and suspended services share the same camera cutaway.
+    this.ceilingGroup = group(room, 0, height, 0);
     const ceilMat = new T.MeshStandardMaterial({
-      color: theme.darkMode ? "#202b42" : "#eceee9",
+      color: sterile ? "#f1f6ff" : "#eceee9",
       roughness: 0.82,
       side: T.DoubleSide,
     });
     const ledTrofferMat = new T.MeshBasicMaterial({ color: "#fafcff" });
     this.disposableMats.push(ceilMat, ledTrofferMat);
-    const ceilPlane = new T.Mesh(new T.PlaneGeometry(14.2, 10.6), ceilMat);
+    const ceilPlane = new T.Mesh(new T.PlaneGeometry(width, depth), ceilMat);
     ceilPlane.rotation.x = Math.PI / 2;
     this.ceilingGroup.add(ceilPlane);
     this.disposableGeos.push(ceilPlane.geometry);
     const grid = group(this.ceilingGroup);
-    for (let i = -7; i <= 7; i++) m.box(grid, "#a4aaab", i * 0.9, -0.004, 0, 0.012, 0.008, 10.6);
-    for (let i = -5; i <= 5; i++) m.box(grid, "#a4aaab", 0, -0.004, i * 0.9, 14, 0.008, 0.012);
+    for (let i = -8; i <= 8; i++)
+      m.box(grid, "#b3b9ba", (i * width) / 18, -0.004, 0, 0.012, 0.008, depth);
+    for (let i = -5; i <= 5; i++)
+      m.box(grid, "#a4aaab", 0, -0.004, (i * depth) / 12, width, 0.008, 0.012);
     for (const x of [-1.8, 1.8]) {
       m.box(grid, steelMat, x, -0.02, 0, 0.77, 0.058, 0.68, 0.018);
       for (let i = -6; i <= 6; i++)
         m.box(grid, recessMat, x, -0.051, i * 0.042, 0.655, 0.007, 0.021);
     }
-    if (theme.darkMode) {
-      ledTrofferMat.color.set(this.level.lab?.bayPreset === "bio" ? "#81c4ff" : "#76aaff");
-      for (const x of [-5.5, -2.6, 2.6, 5.5]) m.box(grid, strip, x, -0.03, 0, 0.065, 0.04, 9.2);
-    } else ledTrofferMat.color.multiplyScalar(4);
+    ledTrofferMat.color.multiplyScalar(3.8);
     for (const cx of [-3.6, 0, 3.6]) {
       for (const cz of [-2.2, 1.6]) {
-        m.box(grid, steelMat, cx, -0.013, cz, 1.56, 0.024, 0.78);
-        const panel = new T.Mesh(new T.PlaneGeometry(1.5, 0.72), ledTrofferMat);
+        m.box(grid, steelMat, cx, -0.013, cz, panelW + 0.08, 0.024, panelD + 0.08);
+        const panel = new T.Mesh(new T.PlaneGeometry(panelW, panelD), ledTrofferMat);
         panel.rotation.x = Math.PI / 2;
         this.disposableGeos.push(panel.geometry);
         panel.position.set(cx, -0.027, cz);
@@ -1068,6 +1341,7 @@ export class SciFiLabRenderer {
       }
     }
 
+    this.mountBeacons(grid);
     m.bake(grid);
     grid.traverse((o) => {
       o.castShadow = false;
@@ -1075,164 +1349,253 @@ export class SciFiLabRenderer {
     return south;
   }
 
-  private mountThermalFloor(room: T.Group) {
-    const m = this.models;
-    const frost = document.createElement("canvas");
-    frost.width = frost.height = 768;
-    const ice = frost.getContext("2d")!;
-    const tint = ice.createRadialGradient(385, 380, 35, 385, 380, 470);
-    tint.addColorStop(0, "#52bbeb");
-    tint.addColorStop(0.75, "#86dcfc");
-    tint.addColorStop(1, "#efffff");
-    ice.fillStyle = tint;
-    ice.fillRect(0, 0, 768, 768);
-    // Fine intersecting skate cuts and a chipped, opaque frost line around the rim.
-    for (let i = 0; i < 310; i++) {
-      ice.strokeStyle = i % 3 ? "#ffffff45" : "#389acf33";
-      ice.beginPath();
-      ice.arc(
-        384 + 480 * Math.sin(i * 47),
-        384 + 460 * Math.cos(i * 23),
-        140 + ((i * 61) % 450),
-        i,
-        i + 1.12,
-      );
-      ice.stroke();
-    }
-    for (let edge = 0; edge < 4; edge++) {
-      ice.fillStyle = "#ffffff63";
-      for (let i = 0; i < 768; i++)
-        ice.fillRect(i, 0, 2, 9 + 34 * Math.sin(i * 0.064) ** 2 * Math.cos(i * 2.22) ** 2);
-      ice.translate(768, 0);
-      ice.rotate(Math.PI / 2);
-    }
-    const map = new T.CanvasTexture(frost);
-    map.colorSpace = T.SRGBColorSpace;
-    const sheet = m.finish("cryo-rink", {
-      map,
-      color: "#cbfaff",
-      bumpMap: map,
-      bumpScale: 0.004,
-      transparent: true,
-      opacity: 0.81,
-      depthWrite: false,
-      roughness: 0.17,
+  private mountBeacons(grid: T.Group) {
+    const { width, height } = this.dimensions;
+    const lens = this.models.finish("safety-beacon", {
+      color: "#74645a",
+      roughness: 0.23,
       clearcoat: 1,
-      clearcoatRoughness: 0.055,
-      envMapIntensity: 1.5,
+      emissive: "#ff981e",
+      emissiveIntensity: 0,
     });
-    const rim = m.finish("cryo-edge", {
-      color: "#76edff",
-      emissive: "#0ebaff",
-      emissiveIntensity: 2.25,
-    });
-    for (const zone of this.level.iceZones ?? []) {
-      const w = zone.maxX - zone.minX,
-        d = zone.maxY - zone.minY;
-      const x = zone.minX + w / 2,
-        z = zone.minY + d / 2;
-      const rink = group(room, x, 0.008, z);
-      const surface = m.surface(rink, sheet, new T.PlaneGeometry(w, d));
-      surface.rotation.x = -Math.PI / 2;
-      surface.renderOrder = -1;
-      for (const side of [-1, 1]) {
-        m.box(rink, "#207798", (side * w) / 2, 0, 0, 0.083, 0.009, d);
-        m.box(rink, "#207798", 0, 0, (side * d) / 2, w, 0.009, 0.083);
-        m.box(rink, rim, (side * w) / 2, 0.005, 0, 0.04, 0.012, d);
-        m.box(rink, rim, 0, 0.005, (side * d) / 2, w, 0.012, 0.04);
-        const key = zone.id + side;
-        this.updates.push((_world, dt, t) => {
-          this.vfx.emitCryoMist(
-            key,
-            x + side * w * 0.48,
-            0.14,
-            z + Math.sin(t * 0.91 + side) * d * 0.45,
-            dt,
-            0.48,
-          );
-        });
+    // Keep light counts stable even in cutaway views and at zero alert.
+    const beams: T.SpotLight[] = [];
+    for (const sign of [-1, 1]) {
+      const x = width * 0.29 * sign,
+        z = sign * 0.66;
+      this.models.tube(grid, this.models.steel, x, -0.052, z, 0.165, 0.104);
+      this.models.tube(grid, lens, x, -0.17, z, 0.121, 0.14, 0.108);
+      this.models.ring(grid, this.models.steel, x, -0.24, z, 0.108, 0.014);
+      const beam = new T.SpotLight("#ffa438", 0, 13, 0.62, 0.72, 1.5);
+      beam.position.set(x, height - 0.27, z);
+      if (sign < 0) {
+        // Keep the shader's shadow sampler count stable. Freeze this map
+        // between emergencies and reuse the same spotlight for flame shadows.
+        beam.castShadow = true;
+        beam.shadow.mapSize.set(512, 512);
+        beam.shadow.normalBias = 0.012;
+        beam.shadow.bias = -0.00032;
+        beam.shadow.autoUpdate = false;
+        beam.shadow.needsUpdate = true;
       }
+      this.scene.add(beam, beam.target);
+      beams.push(beam);
     }
+    const primary = beams[0]!;
+    const beaconHome = primary.position.clone();
+    const fog = this.scene.fog as T.Fog;
+    const baseFog = fog.color.clone();
+    const smoke = new T.Color("#76635d");
+    this.updates.push((world, dt, t) => {
+      const level = world.alertLevel,
+        red = level >= 4;
+      const tension = level === 5 ? 1 : red ? 0.63 : 0;
+      const pulse = level < 3 ? 0 : (0.5 + 0.5 * Math.sin(t * (red ? 5.5 : 3.4))) ** 3;
+      const fade = dt ? 1 - Math.exp(-dt * 3) : 1;
+      primary.position.copy(beaconHome);
+      primary.angle = 0.62;
+      primary.shadow.autoUpdate = level >= 3;
+      lens.emissive.setHex(red ? 0xff1705 : 0xff8f0a);
+      lens.emissiveIntensity = level < 3 ? 0 : 0.46 + 5 * pulse;
+      for (const beam of beams) {
+        const sign = Math.sign(beam.position.x);
+        const phase = t * (1.1 + 0.48 * tension) + sign * 0.58;
+        beam.target.position.set(sign * 1.9 * Math.cos(phase), 0, sign * 4.7 * Math.sin(phase));
+        beam.color.copy(lens.emissive);
+        beam.intensity = red ? (78 + 124 * pulse) * tension : 56 * pulse;
+      }
+      this.renderer.toneMappingExposure = mix(
+        this.renderer.toneMappingExposure,
+        0.84 - 0.23 * tension,
+        fade,
+      );
+      this.sunLight.intensity = mix(
+        this.sunLight.intensity,
+        (this.theme.sunIntensity ?? 2.15) * (1 - 0.5 * tension),
+        fade,
+      );
+      fog.near = mix(fog.near, 28 - 24 * tension, fade);
+      fog.far = mix(fog.far, 72 - 43 * tension, fade);
+      fog.color.copy(baseFog).lerp(smoke, tension);
+    });
+    // The actual flame intensities are updated by station callbacks.
+    this.updateShadowLight = (world, t) => {
+      let fire: T.PointLight | undefined;
+      for (const light of this.fireLights.values())
+        if (light.intensity > 0) {
+          fire = light;
+          break;
+        }
+      this.vfx.setFireLight(fire);
+      if (!fire || world.alertLevel >= 4) return;
+      fire.getWorldPosition(primary.position);
+      primary.position.y += 0.12 * Math.sin(15 * t);
+      primary.target.position.set(
+        primary.position.x * 0.55 + 0.25 * Math.cos(t * 7),
+        0,
+        primary.position.z * 0.55 + 0.64,
+      );
+      primary.angle = 1.24;
+      primary.color.copy(fire.color);
+      primary.intensity = fire.intensity * 1.65;
+      primary.shadow.autoUpdate = true;
+    };
+  }
 
-    // Print directly on the porcelain diffuse map so the enamel inherits its grout and reflections.
-    const floor = this.floorMaps.map.image as HTMLCanvasElement;
-    const ctx = floor.getContext("2d")!;
-    ctx.save();
-    ctx.setTransform(floor.width / 16, 0, 0, floor.height / 12, floor.width / 2, floor.height / 2);
-    const west = this.level.bounds.minX,
-      width = -west - 0.3;
-    ctx.fillStyle = "#ef60276b";
-    ctx.fillRect(west, -2.3, width, 4.6);
-    ctx.strokeStyle = "#ff6114";
-    ctx.lineWidth = 0.045;
-    ctx.strokeRect(west, -2.3, width, 4.6);
+  private updateShadowLight!: (world: WorldState, t: number) => void;
+
+  private cleanroomTrim() {
+    const frame = this.models.finish("anodized shower frame", {
+      color: "#5f727a",
+      metalness: 0.51,
+      roughness: 0.6,
+      envMapIntensity: 0.72,
+    });
+    microFinish(frame, true);
+    return frame;
+  }
+
+  private mountSink(room: T.Group, sinkX: number, sinkZ: number) {
+    const m = this.models;
+    const basin = group(room, sinkX, counterHeight, sinkZ);
+    m.box(basin, m.steel, 0, -0.069, 0, 0.66, 0.01, 0.5, 0.005);
     for (const side of [-1, 1]) {
-      ctx.save();
-      ctx.translate(west + width / 2, 1.88 * side);
-      if (side < 0) ctx.rotate(Math.PI);
-      ctx.fillStyle = "#522e22";
-      ctx.fillRect(-width / 2, -0.19, width, 0.38);
-      ctx.fillStyle = "#ffab2c";
-      ctx.font = "900 0.27px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("HOT ZONE", 0, 0.1, width * 0.52);
-      ctx.transform(1, 0, -0.45, 1, 0, 0);
-      for (const sign of [-1, 1])
-        for (let i = 1; i < 5; i++)
-          ctx.fillRect(sign * (width / 2 - 0.18 * i) - 0.043, -0.19, 0.086, 0.38);
-      ctx.restore();
+      m.box(basin, m.steel, side * 0.325, -0.03, 0, 0.012, 0.074, 0.5);
+      m.box(basin, m.steel, 0, -0.03, side * 0.245, 0.65, 0.074, 0.012);
+      m.box(basin, m.steel, side * 0.339, 0.006, 0, 0.042, 0.013, 0.56, 0.005);
+      m.box(basin, m.steel, 0, 0.006, side * 0.259, 0.64, 0.013, 0.042, 0.005);
     }
-    ctx.restore();
-    this.floorMaps.map.needsUpdate = true;
+    m.tube(basin, "#26373b", 0, -0.063, 0, 0.041, 0.004);
+    m.ring(basin, m.steel, 0, -0.06, 0, 0.04, 0.004);
+    for (let i = -2; i <= 2; i++)
+      m.box(
+        basin,
+        m.steel,
+        i * 0.012,
+        -0.06,
+        0,
+        0.005,
+        0.003,
+        2 * Math.sqrt(0.04 ** 2 - (i * 0.012) ** 2),
+      );
+    // Green twin eyewash heads flank the gooseneck.
+    for (const side of [-1, 1]) {
+      m.tube(basin, m.steel, side * 0.226, 0.061, 0.296, 0.012, 0.122);
+      const head = group(basin, side * 0.226, 0.13, 0.296);
+      head.rotation.z = side * 0.42;
+      m.tube(head, "#00966d", 0, 0, 0, 0.018, 0.04, 0.037);
+      m.tube(head, "#e1f3ed", 0, 0.021, 0, 0.029, 0.004);
+    }
+    m.bake(basin);
+    this.loadGlbInto(group(basin, 0, 0, 0.222), "tap.glb", 0.42, Math.PI, undefined, 0, false);
+    this.addPropPickBox(
+      "lab_sink",
+      "lab_sink",
+      "实验水槽与洗眼台",
+      sinkX,
+      counterHeight,
+      sinkZ,
+      0.95,
+      0.72,
+      0.75,
+    );
+  }
+
+  private mountPartitions(room: T.Group) {
+    const m = this.models;
+    for (const p of this.level.lab?.partitions ?? []) {
+      const bottom = p.passThroughZ === undefined ? 0 : 1.9;
+      const height = p.kind === "low-wall" ? 1.35 : 2.6;
+      this.partitionBounds.push(
+        new T.Box3(
+          new T.Vector3(p.x - p.w / 2, bottom, p.z - p.d / 2),
+          new T.Vector3(p.x + p.w / 2, height, p.z + p.d / 2),
+        ),
+      );
+      const glass = p.kind === "glass";
+      const top = p.kind === "low-wall" ? 1.12 : glass ? 2.74 : 2.51;
+      const frame = group(room, p.x, 0, p.z);
+      const panel = glass
+        ? borosilicate("#d7e4e8", 0.21, 0.15)
+        : m.finish("refractory", { color: "#c3b6a1", roughness: 0.87 });
+      const frost = m.finish("etched-glass", {
+        color: "#dce9ec",
+        roughness: 0.63,
+        envMapIntensity: 1.6,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      });
+      const cap = glass
+        ? this.cleanroomTrim()
+        : m.finish("refractory coping", {
+            color: "#5b524b",
+            roughness: 0.91,
+            envMapIntensity: 0.48,
+          });
+      if (glass) this.disposableMats.push(panel);
+      const section = (start: number, end: number, bottom: number) => {
+        if (end <= start) return;
+        const mid = (start + end) / 2,
+          span = end - start;
+        m.box(
+          frame,
+          panel,
+          0,
+          (top + bottom) / 2,
+          mid,
+          glass ? 0.028 : p.w - 0.024,
+          top - bottom,
+          span,
+        );
+        if (glass && bottom < 1.4) m.box(frame, frost, 0, 1.25, mid, 0.033, 0.23, span);
+        if (!glass)
+          for (let y = bottom + 0.32; y < top; y += 0.32)
+            m.box(frame, "#8b8177", 0, y, mid, p.w - 0.021, 0.008, span);
+        for (const z of [start, end])
+          m.box(frame, m.steel, 0, (top + bottom) / 2, z, p.w, top - bottom, 0.044);
+        m.box(frame, m.steel, 0, bottom + 0.024, mid, p.w + 0.014, 0.048, span);
+        m.box(frame, cap, 0, top, mid, p.w + 0.014, 0.048, span);
+      };
+      if (p.passThroughZ !== undefined && top > 2) {
+        const mid = p.passThroughZ - p.z;
+        const edge = 0.49;
+        section(-p.d / 2, mid - edge, counterHeight);
+        section(mid + edge, p.d / 2, counterHeight);
+        section(mid - edge, mid + edge, 1.93);
+        if (glass) hatchTrim(m, frame, mid, edge);
+        for (const side of [-1, 1]) {
+          m.box(frame, m.steel, 0, 1.94, mid + side * edge, 0.8, 0.064, 0.068);
+          m.box(frame, m.steel, side * 0.375, 1.94, mid, 0.055, 0.066, 0.98);
+          m.box(frame, m.steel, 0, counterHeight + 0.018, mid + side * edge, 0.85, 0.036, 0.052);
+        }
+      } else section(-p.d / 2, p.d / 2, 0);
+      m.bake(frame);
+    }
   }
 
   private mountCleanroom(room: T.Group) {
     const m = this.models;
-    const glass = borosilicate("#73ecff", 0.24, 0.11);
-    glass.emissive.set("#167582");
-    glass.emissiveIntensity = 0.46;
-    this.disposableMats.push(glass);
-    const trim = m.light("#48ffdb");
-    const tray = this.level.lab?.positions.tray;
-    const frame = group(room);
-    for (const o of this.level.obstacles) {
-      if (o.id !== "north-partition" && o.id !== "south-partition") continue;
-      const x = (o.minX + o.maxX) / 2;
-      const panel = (start: number, end: number, bottom: number) => {
-        const top = 2.57,
-          mid = (start + end) / 2;
-        m.box(frame, glass, x, (bottom + top) / 2, mid, 0.042, top - bottom, end - start);
-        m.box(frame, m.steel, x, bottom, mid, 0.092, 0.054, end - start);
-        m.box(frame, m.steel, x, top, mid, 0.112, 0.078, end - start);
-        m.box(frame, trim, x, top - 0.05, mid, 0.113, 0.022, end - start);
-        for (const z of [start, end])
-          m.box(frame, m.steel, x, (bottom + top) / 2, z, 0.079, top - bottom, 0.048);
-      };
-      if (tray && tray[1] > o.minY && tray[1] < o.maxY) {
-        const z = tray[1];
-        panel(o.minY, z - 0.47, counterHeight);
-        panel(z + 0.47, o.maxY, counterHeight);
-        panel(z - 0.47, z + 0.47, 1.94);
-        for (const side of [-1, 1]) {
-          m.box(frame, m.steel, x, 1.94, z + side * 0.455, 0.85, 0.067, 0.07);
-          m.box(frame, m.steel, x + side * 0.39, 1.94, z, 0.055, 0.066, 0.91);
-          m.box(frame, trim, x + side * 0.42, 1.94, z, 0.012, 0.026, 0.91);
-        }
-      } else panel(o.minY, o.maxY, counterHeight);
-    }
-    m.bake(frame);
-
+    const glass = m.finish("shower glazing", {
+      color: "#b1d6de",
+      roughness: 0.46,
+      envMapIntensity: 0.45,
+      opacity: 0.18,
+      transparent: true,
+      depthWrite: false,
+    });
+    const frame = this.cleanroomTrim();
     for (const shower of this.level.airShowers ?? []) {
       const w = shower.maxX - shower.minX,
         d = shower.maxY - shower.minY;
       const portal = group(room, shower.minX + w / 2, 0, shower.minY + d / 2);
-      const light = m.finish("nozzles-" + shower.id, { color: "#80ffff", emissive: "#27dfff" });
+      const light = m.finish("nozzles-" + shower.id, { color: "#d6dee1", emissive: "#c6e6ff" });
       for (const side of [-1, 1]) {
         for (const z of [-d / 2, d / 2]) {
           m.box(portal, m.steel, side * (w / 2 - 0.09), 1.18, z, 0.09, 2.36, 0.086, 0.019);
           m.box(portal, light, side * (w / 2 - 0.046), 1.2, z, 0.015, 2.25, 0.03);
         }
-        m.box(portal, m.steel, side * (w / 2 - 0.09), 2.43, 0, 0.18, 0.16, d + 0.13, 0.024);
+        m.box(portal, frame, side * (w / 2 - 0.09), 2.43, 0, 0.18, 0.16, d + 0.13, 0.024);
         m.box(portal, light, side * (w / 2 - 0.09), 2.349, 0, 0.11, 0.014, d);
         m.box(portal, light, (side * w) / 2, 2.43, 0, 0.014, 0.057, d);
         m.box(portal, light, side * (w / 2 - 0.09), 0.006, 0, 0.036, 0.01, d);
@@ -1241,11 +1604,15 @@ export class SciFiLabRenderer {
       }
       // A glazed centre keeps the operator visible from above.
       m.box(portal, glass, 0, 2.46, 0, w - 0.36, 0.035, d);
-      for (const z of [-d / 2, d / 2]) m.box(portal, m.steel, 0, 2.43, z, w - 0.36, 0.14, 0.12);
+      for (const z of [-d / 2, d / 2]) m.box(portal, frame, 0, 2.43, z, w - 0.36, 0.14, 0.12);
+      for (let i = -6; i <= 6; i++)
+        m.box(portal, frame, 0, 2.4, (i * d) / 15, w - 0.36, 0.026, 0.042).rotation.x = -0.38;
       m.bake(portal);
-      const wash = new T.PointLight("#39fcff", 0, 3);
+
+      const wash = new T.PointLight("#cbebff", 0, 3);
       wash.position.y = 2.26;
-      portal.add(wash);
+      wash.position.add(portal.position);
+      this.scene.add(wash);
       this.showerFlashes.set(shower.id, 0);
       this.updates.push((_world, dt) => {
         const pulse = this.showerFlashes.get(shower.id)!;
@@ -1262,24 +1629,26 @@ export class SciFiLabRenderer {
     if (!hub) return;
     const rings = group(room, (hub.minX + hub.maxX) / 2, 0.007, (hub.minY + hub.maxY) / 2);
     const radius = Math.hypot(hub.maxX - hub.minX, hub.maxY - hub.minY) / 2;
-    const cobalt = m.finish("hub-cobalt", {
-      color: "#205aff",
-      emissive: "#145eff",
-      emissiveIntensity: 2.1,
+    const graphite = m.finish("anodized-graphite", {
+      color: "#3c4246",
+      metalness: 0.66,
+      roughness: 0.34,
     });
-    const amber = m.finish("hub-amber", {
-      color: "#ff9324",
-      emissive: "#ff8314",
-      emissiveIntensity: 1.4,
-    });
-    m.ring(rings, cobalt, 0, 0, 0, radius, 0.024);
-    m.ring(rings, amber, 0, 0, 0, radius + 0.19, 0.012);
+    const brass = m.finish("satin-brass", { color: "#bf9d64", metalness: 0.84, roughness: 0.29 });
+    microFinish(brass, true);
+    for (const [r, width, mat] of [
+      [radius, 0.041, graphite],
+      [radius + 0.18, 0.023, brass],
+      [radius + 0.26, 0.011, graphite],
+    ] as const) {
+      m.surface(rings, mat, new T.RingGeometry(r, r + width, 128)).rotation.x = -Math.PI / 2;
+    }
     for (let i = 0; i < 60; i++) {
       const a = (i * Math.PI) / 30,
         r = radius + 0.094;
       m.box(
         rings,
-        i % 5 ? cobalt : amber,
+        i % 5 ? graphite : brass,
         r * Math.sin(a),
         0,
         r * Math.cos(a),
@@ -1299,11 +1668,6 @@ export class SciFiLabRenderer {
       const fade = 1 - Math.exp(-dt * 9);
       boost.color.lerp(this.lightColor.setHex(alert ? 0xff3813 : 0x2beaff), fade);
       boost.intensity = mix(boost.intensity, alert ? 5 + pulse * 12 : fast ? 9 : 0, fade);
-      cobalt.emissive.lerp(
-        this.lightColor.setHex(alert ? 0xff3111 : fast ? 0x00ddff : 0x145eff),
-        fade,
-      );
-      amber.emissiveIntensity = alert ? 1 + 4 * pulse : 1.4;
     });
   }
 
@@ -1316,187 +1680,64 @@ export class SciFiLabRenderer {
     yOffset = 0,
     contactShadow = true,
   ): void {
-    const url = `${import.meta.env.BASE_URL}models/${file}`;
-    let source = this.glbSources.get(url);
-    if (!source) {
-      source = this.loader.loadAsync(url).then((gltf) => {
-        if (this.disposed) {
-          // A switch may finish before the browser decodes embedded textures.
-          const geos = new Set<T.BufferGeometry>(),
-            mats = new Set<T.Material>();
-          collectResources(gltf.scene, geos, mats);
-          disposeResources(geos, mats);
-          return gltf.scene;
-        }
-        const finishes = new Map<T.Material, T.Material>();
-        gltf.scene.traverse((obj) => {
-          if (!(obj instanceof T.Mesh)) return;
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          this.disposableGeos.push(obj.geometry);
-          const upgraded = mats.map((mat) => {
-            const cached = finishes.get(mat);
-            if (cached) return cached;
-            this.disposableMats.push(mat);
-            if (!(mat instanceof T.MeshStandardMaterial)) return mat;
-            const name = mat.name.toLowerCase();
-            // Even partially transmissive imported finishes opt the entire
-            // frame into Three's refraction pass unless explicitly disabled.
-            if (mat instanceof T.MeshPhysicalMaterial) mat.transmission = 0;
-            const isGlass =
-              mat.transparent ||
-              name.includes("glass") ||
-              name.includes("boron") ||
-              name.includes("borosilicate") ||
-              name.includes("quartz");
-            if (isGlass) {
-              const glassMat = name.includes("amber")
-                ? borosilicate("#b67243", 0.52, 0.11)
-                : name.includes("smoked")
-                  ? borosilicate("#374551", 0.46)
-                  : name.includes("frosted")
-                    ? borosilicate("#dae7e4", 0.46, 0.4)
-                    : borosilicate();
-              glassMat.vertexColors = mat.vertexColors;
-              finishes.set(mat, glassMat);
-              this.disposableMats.push(glassMat);
-              return glassMat;
-            }
-            finishes.set(mat, mat);
-            if (name.includes("pressed cork")) {
-              // Blender's procedural bark pattern is not carried through glTF.
-              // Sample the fragment in model space to keep the grain continuous
-              // over the rolled rim, cut faces and bore without UV seams.
-              mat.color.set("#b78352");
-              mat.roughness = 0.86;
-              mat.onBeforeCompile = (shader) => {
-                shader.vertexShader =
-                  "varying vec3 corkPoint;\n" +
-                  shader.vertexShader.replace(
-                    "#include <begin_vertex>",
-                    "#include <begin_vertex>\n corkPoint=position*890.0;",
-                  );
-                shader.fragmentShader =
-                  "varying vec3 corkPoint;\n" +
-                  shader.fragmentShader.replace(
-                    "#include <color_fragment>",
-                    `
-                  #include <color_fragment>
-                  vec3 cell = floor(corkPoint);
-                  float fleck = fract(sin(dot(cell,vec3(17.9,46.3,8.2)))*3245.73);
-                  diffuseColor.rgb *= mix(0.54+0.85*fleck,1.0,smoothstep(0.4,1.8,length(fwidth(corkPoint))));
-                `,
-                  );
-              };
-            } else if (name.startsWith("prism")) {
-              mat.color.lerp(this.lightColor.set("#dff4ff"), 0.44);
-              mat.transparent = true;
-              mat.opacity = 0.79;
-              mat.envMapIntensity = 2.1;
-              mat.roughness = 0.084;
-              mat.onBeforeCompile = (shader) => {
-                // Model-space height is shared by both the full-size dish
-                // and the smaller cluster growing in the evaporator.
-                shader.vertexShader =
-                  "varying float prismHeight;\n" +
-                  shader.vertexShader.replace(
-                    "#include <begin_vertex>",
-                    "#include <begin_vertex>\n prismHeight=position.y;",
-                  );
-                shader.fragmentShader =
-                  "varying float prismHeight;\n" +
-                  shader.fragmentShader.replace(
-                    "#include <opaque_fragment>",
-                    `
-                    float frost = smoothstep(0.0,0.17,prismHeight);
-                    float glint = pow(1.0-abs(dot(normal,normalize(vViewPosition))), 2.0);
-                    outgoingLight *= mix(vec3(0.38,0.72,0.94),vec3(1.),frost);
-                    outgoingLight += vec3(0.57,0.85,1.0)*(0.27*frost+0.75*glint);
-                    diffuseColor.a+=0.2*glint;
-                    #include <opaque_fragment>
-                  `,
-                  );
-              };
-            } else if (/steel|nickel|aluminium|bronze/.test(name)) {
-              mat.metalness = 0.91;
-              mat.roughness = name.includes("brushed") ? 0.33 : 0.206;
-              mat.envMapIntensity = 1.65;
-            } else if (/segment|status led/.test(name)) {
-              mat.emissive.copy(mat.color);
-              mat.emissiveIntensity = 0.68;
-            } else if (/enamel|coat|casting/.test(name)) {
-              mat.roughness = 0.315;
-              mat.metalness = 0.08;
-            }
-            return mat;
-          });
-          obj.material = Array.isArray(obj.material) ? upgraded : upgraded[0]!;
-          const isTransparent = upgraded.some((mm) => mm.transparent);
-          if (isTransparent) obj.renderOrder = 2;
-          obj.castShadow = !isTransparent;
-          obj.receiveShadow = true;
-        });
-
-        return gltf.scene;
-      });
-      this.glbSources.set(url, source);
-    }
-    void source
-      .then((template) => {
-        if (this.disposed) return;
-        const root = template.clone(true);
-        if (targetHeight === null) {
-          parent.add(root);
-          onLoaded?.(root);
-          return;
-        }
-        root.rotation.y = rotY;
-        root.updateMatrixWorld(true);
-        const box = new T.Box3().setFromObject(root);
-        const size = box.getSize(new T.Vector3());
-        const scale = targetHeight / Math.max(0.02, size.y);
-        root.scale.setScalar(scale);
-        root.updateMatrixWorld(true);
-        const scaledBox = new T.Box3().setFromObject(root);
-        const center = scaledBox.getCenter(new T.Vector3());
-        root.position.set(-center.x, yOffset - scaledBox.min.y, -center.z);
-
+    const mount = loadGlbTemplate(file).then((template) => {
+      if (this.disposed) return;
+      const root = template.clone(true);
+      if (targetHeight === null) {
         parent.add(root);
-        if (contactShadow) {
-          const shade = this.models.contact(
-            parent,
-            0,
-            0,
-            size.x * scale * 1.54,
-            size.z * scale * 1.62,
-          );
-          shade.position.y += yOffset;
-        }
         onLoaded?.(root);
-      })
-      .catch((error: unknown) => {
-        if (!this.disposed) console.error("Unable to mount laboratory model", file, error);
-      });
+        return;
+      }
+      root.rotation.y = rotY;
+      root.updateMatrixWorld(true);
+      const box = new T.Box3().setFromObject(root);
+      const size = box.getSize(new T.Vector3());
+      const scale = targetHeight / Math.max(0.02, size.y);
+      root.scale.setScalar(scale);
+      root.updateMatrixWorld(true);
+      const scaledBox = new T.Box3().setFromObject(root);
+      const center = scaledBox.getCenter(new T.Vector3());
+      root.position.set(-center.x, yOffset - scaledBox.min.y, -center.z);
+
+      parent.add(root);
+      if (contactShadow) {
+        const shade = this.models.contact(
+          parent,
+          0,
+          0,
+          size.x * scale * 1.54,
+          size.z * scale * 1.62,
+        );
+        shade.position.y += yOffset;
+      }
+      onLoaded?.(root);
+    });
+    this.mounts.push(mount);
   }
 
   private addStationPickBox(stationId: string, x: number, z: number, w = 1.35, h = 1.5, d = 1.2) {
-    const geo = new T.BoxGeometry(w, h, d);
-    const mat = new T.MeshBasicMaterial({ visible: false });
-    this.disposableGeos.push(geo);
-    this.disposableMats.push(mat);
-    const box = new T.Mesh(geo, mat);
-    box.position.set(x, counterHeight + h * 0.5, z);
-    box.userData.stationId = stationId;
-    const spec = this.level.stations.find((st) => st.id === stationId);
-    box.userData.clearance =
-      spec?.kind === "deliver"
-        ? 2.47
-        : spec?.kind === "extinguisher"
-          ? 2.22
-          : spec?.kind === "processor"
-            ? this.plugin?.cameraClearance?.[spec.stationType ?? ""]
-            : 1.61;
-    this.scene.add(box);
-    this.stationPickMeshes.push(box);
+    this.stationBounds.push({ stationId, box: this.pickBox(x, counterHeight, z, w, h, d) });
+  }
+
+  private pickBox(x: number, y: number, z: number, w: number, h: number, d: number) {
+    return new T.Box3(
+      new T.Vector3(x - w / 2, y, z - d / 2),
+      new T.Vector3(x + w / 2, y + h, z + d / 2),
+    );
+  }
+
+  private addPropPickBox(
+    propId: string,
+    manualId: string,
+    label: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+  ) {
+    this.propBounds.push({ propId, manualId, label, box: this.pickBox(x, y, z, w, h, d) });
   }
 
   private createSpillTray(parent: T.Group, w: number, d: number, accentHex: string): void {
@@ -1513,9 +1754,10 @@ export class SciFiLabRenderer {
   private buildRealisticStation(spec: LevelStationSpec, [x, z]: [number, number]): void {
     const m = this.models;
     const base = group(this.scene, x, counterHeight, z);
-    const sideBench = Math.abs(x) > 4.5;
+    const bench = benchAt(this.level, x, z);
+    const sideBench = bench && Math.abs(Math.sin(bench.angle ?? 0)) > 0.95;
     if (sideBench) {
-      x -= Math.sign(x) * 0.58;
+      x = bench.x + Math.sin(bench.angle ?? 0) * (bench.d / 2 - 0.57);
       base.position.x = x;
     }
     const anchor = base.getWorldPosition(new T.Vector3());
@@ -1527,7 +1769,11 @@ export class SciFiLabRenderer {
     });
     const accent = spec.tint ?? this.level.theme.accentColor;
 
-    this.addStationPickBox(spec.id, x, z, spec.kind === "deliver" ? 1.65 : 1.3, 1.45, 1.25);
+    if (spec.kind === "source") this.addStationPickBox(spec.id, x, z, 1.24, 0.36, 0.88);
+    else if (spec.kind === "tray") this.addStationPickBox(spec.id, x, z, 1, 0.4, 0.86);
+    else if (spec.kind === "bin") this.addStationPickBox(spec.id, x, z, 1.02, 0.68, 0.86);
+    else if (spec.kind === "extinguisher") this.addStationPickBox(spec.id, x, z, 0.68, 0.9, 0.68);
+    else this.addStationPickBox(spec.id, x, z, spec.kind === "deliver" ? 1.65 : 1.3, 1.45, 1.25);
 
     if (spec.kind === "processor") {
       const fireLight = new T.PointLight("#ff7c24", 0, 9.5, 1.6);
@@ -1536,6 +1782,29 @@ export class SciFiLabRenderer {
       this.fireLights.set(spec.id, fireLight);
     }
 
+    if (spec.kind === "breaker" || spec.kind === "processor") {
+      this.damageSurfaces.set(spec.id, base);
+      let marked = false;
+      this.updates.push((world, dt) => {
+        const st = world.stations[spec.id];
+        if (!st?.charred) {
+          marked = false;
+          return;
+        }
+        if (!marked) {
+          this.vfx.addScorch(x, counterHeight + 0.037, z, 1.22);
+          marked = true;
+        }
+        if (!st.onFire)
+          this.vfx.emitSoot(
+            spec.id,
+            x,
+            counterHeight + (spec.kind === "breaker" ? 0.46 : 0.84),
+            z,
+            dt,
+          );
+      });
+    }
     if (spec.kind === "breaker") {
       const graphite = m.finish("breaker", { color: "#263448", metalness: 0.5, roughness: 0.31 });
       m.box(base, graphite, 0, 0.104, 0, 0.78, 0.208, 0.88, 0.04);
@@ -1577,32 +1846,59 @@ export class SciFiLabRenderer {
     }
 
     if (spec.kind === "source") {
-      this.inlets.set(spec.id, group(base, 0, 0.09, 0.183));
       const item = spec.providesItem!;
       const liquidColor = liquids[item] ?? accent;
       this.createSpillTray(base, 1.24, 0.88, liquidColor);
-
-      for (const bx of [-0.3, 0.3]) {
-        const bottleSlot = group(base, bx, 0.035, -0.06);
-        this.loadGlbInto(bottleSlot, "reagent_bottle.glb", 0.56, bx < 0 ? 0.2 : -0.35);
-        m.tube(bottleSlot, liquidColor, 0, 0.381, 0, 0.132, 0.014);
+      const bottles: SourceBottle[] = [];
+      this.bottles.set(spec.id, bottles);
+      const maxStock = this.latestWorld.stations[spec.id]?.maxStock ?? spec.initialStock ?? 0;
+      const count = maxStock > 0 ? Math.min(4, maxStock) : 3;
+      for (let i = 0; i < count; i++) {
+        const bx = (i - (count - 1) / 2) * 0.176;
+        const slot = group(base, bx, 0.036, -0.105);
+        const bottle: SourceBottle = { slot, model: group(slot) };
+        bottles.push(bottle);
+        this.loadGlbInto(
+          bottle.model,
+          "reagent_bottle.glb",
+          stockBottleHeight,
+          -bx * 0.5,
+          (root) => {
+            bottle.cap = root.getObjectByName("cap_link");
+          },
+          0,
+          false,
+        );
+        m.contact(slot, 0, 0, 0.17, 0.17);
+        m.tube(bottle.model, liquidColor, 0, 0.187, 0, 0.0465, 0.009);
       }
-      if (!sampleProfile(item).flask) {
-        const sample = makeSample(m, group(base, 0, 0.036, 0.183), item);
+      const preview = group(base, 0, 0.036, 0.161);
+      this.inlets.set(spec.id, preview);
+      if (sampleProfile(item).flask) {
+        this.loadGlbInto(preview, "cork.glb", 0.048);
+        const vessel = group(preview, 0, 0.032, 0);
+        vessel.scale.setScalar(0.24 / 0.159);
+        vessel.rotation.y = 0.4;
+        m.flask(vessel);
+        this.inlets.set(spec.id, vessel);
+        const fill = m.fluid(vessel, liquidColor, (h) =>
+          Math.sqrt(Math.max(0, 0.049 ** 2 - (h - 0.052) ** 2)),
+        );
+        fill.fill(0.003, 0.064);
+      } else {
+        const sample = makeSample(m, preview, item);
         sample.rotation.y = 0.4;
-        return;
+        sample.scale.setScalar(0.24 / 0.28);
       }
-      const flaskSlot = group(base, 0, 0.036, 0.183);
-      this.loadGlbInto(flaskSlot, "cork.glb", 0.077);
-      const seated = group(flaskSlot, 0, 0.05, 0);
-      const vessel = group(seated);
-      vessel.scale.setScalar(0.42 / 0.159);
-      vessel.rotation.y = 0.4;
-      m.flask(vessel);
-      const fill = m.fluid(seated, liquidColor, (h) =>
-        Math.sqrt(Math.max(0, 0.132 ** 2 - (h - 0.138) ** 2)),
-      );
-      fill.fill(0.009, 0.165);
+      this.updates.push((world) => {
+        const st = world.stations[spec.id];
+        const remaining =
+          st && st.maxStock > 0
+            ? Math.ceil((st.stock / st.maxStock) * bottles.length)
+            : bottles.length;
+        preview.visible = remaining > 0;
+        for (let i = 0; i < bottles.length; i++) bottles[i]!.slot.visible = i < remaining;
+      });
       return;
     }
 
@@ -1626,15 +1922,26 @@ export class SciFiLabRenderer {
       return;
     }
 
+    // Both models open along local +Z. Aim the whole assembly at its dock,
+    // including the tray and the hinges on the side benches.
+    if (spec.kind === "extinguisher" || spec.kind === "bin") {
+      const dock = spec.docks[0];
+      base.rotation.y = dock ? Math.atan2(dock[0] - x, dock[1] - z) : (bench?.angle ?? 0);
+    }
     if (spec.kind === "extinguisher") {
       let flapRig: JointRig | undefined;
       let coverRig: JointRig | undefined;
-      this.loadGlbInto(base, "extinguisher_cabinet.glb", 1.14, Math.PI, (root) => {
+      this.loadGlbInto(base, "extinguisher_cabinet.glb", 0.86, 0, (root) => {
         flapRig = captureJoint(root, "flap_link", [1, 0, 0], "revolute");
         coverRig = captureJoint(root, "cover_link", [-1, 0, 0], "revolute");
       });
       this.updates.push((w, dt) => {
-        const taken = w.players.some((p) => p.hand === "extinguisher");
+        const st = w.stations[spec.id];
+        const taken =
+          (st ? st.stock <= 0 : false) ||
+          w.players.some((p) => p.hand === "extinguisher") ||
+          w.droppedItems.some((d) => d.isExtinguisher) ||
+          this.isLanding(spec.id);
         setJointValue(flapRig, taken ? 1.25 : 0, dt, 7);
         setJointValue(coverRig, taken ? 1.39 : 0, dt, 6);
       });
@@ -1644,13 +1951,13 @@ export class SciFiLabRenderer {
     if (spec.kind === "bin" || spec.kind === "tray") {
       if (spec.kind === "bin") {
         this.createSpillTray(base, 1.02, 0.86, "#c93b3b");
-        this.inlets.set(spec.id, group(base, 0, 0.74, 0));
+        this.inlets.set(spec.id, group(base, 0, 0.57, 0));
         let lid: JointRig | undefined;
         this.loadGlbInto(
           base,
           "waste_bin.glb",
-          0.79,
-          Math.PI,
+          0.6,
+          0,
           (root) => {
             lid = captureJoint(root, "lid_link", [-1, 0, 0], "revolute");
           },
@@ -1663,22 +1970,34 @@ export class SciFiLabRenderer {
           setJointValue(lid, open ? 1.31 : 0, dt, 10);
         });
       } else {
-        this.createSpillTray(base, 1.02, 0.86, "#2c7a8c");
+        const width = Math.min(bench?.w ?? 1.02, 1.02) - 0.03;
+        this.createSpillTray(base, width, 0.86, "#2c7a8c");
         // Removable deep seat on the staging mat.
         const seat = group(base, 0, 0.037, 0);
         const hasSeat = this.sampleIds.some((id) => sampleProfile(id).flask);
-        if (hasSeat) this.loadGlbInto(seat, "cork.glb", 0.106);
+        if (hasSeat) {
+          const pad = group(base);
+          pad.scale.x = width / 0.99;
+          const silicone = m.finish("staging mat", { color: "#294950", roughness: 0.86 });
+          m.box(pad, silicone, 0, 0.033, 0, 0.86, 0.008, 0.73, 0.004);
+          for (const s of [-1, 1])
+            for (const t of [-1, 1]) {
+              m.box(pad, "#8eb9b8", s * 0.299, 0.0375, t * 0.284, 0.082, 0.001, 0.009);
+              m.box(pad, "#8eb9b8", s * 0.336, 0.0375, t * 0.25, 0.009, 0.001, 0.068);
+            }
+          m.bake(pad);
+          this.loadGlbInto(seat, "cork.glb", 0.056);
+        }
         this.inlets.set(spec.id, seat);
         const stashMap = sampleRack(m, base, this.sampleIds);
         for (const [id, sample] of stashMap) {
-          sample.scale.setScalar(1.38);
-          sample.position.y = sampleProfile(id).flask ? 0.11 : 0.037;
+          sample.position.y = sampleProfile(id).flask ? 0.074 : 0.037;
         }
         this.updates.push((w, _dt, t) => {
           const st = w.stations[spec.id];
           if (!st) return;
           const landing = this.isLanding(spec.id);
-          seat.visible = hasSeat && (!st.stash || !!sampleProfile(st.stash).flask);
+          seat.visible = hasSeat && !!st.stash && !!sampleProfile(st.stash).flask;
           for (const [id, obj] of stashMap) {
             obj.visible = id === st.stash && !landing;
             if (obj.visible) obj.rotation.y = Math.sin(t * 0.8) * 0.15;
@@ -1714,7 +2033,12 @@ export class SciFiLabRenderer {
         statusLedMat.emissiveIntensity = 1.6;
       } else {
         if (fireLight) fireLight.intensity = 0;
-        if (st.ready) {
+        if (st.charred) {
+          statusLedMat.color.set("#431c14");
+          statusLedMat.emissive.set("#ff3e15");
+          statusLedMat.emissiveIntensity =
+            Math.sin(t * 13 + x) + Math.cos(t * 23) > 0.84 ? 3 : 0.14;
+        } else if (st.ready) {
           statusLedMat.color.set("#1f9d6c");
           statusLedMat.emissive.set("#1db876");
           statusLedMat.emissiveIntensity = 0.8 + 0.35 * Math.sin(t * 5);
@@ -1888,8 +2212,8 @@ export class SciFiLabRenderer {
     // starts 51.575 mm off axis, 135 mm below the flange, in model space.
     const scale = 2.04,
       neck = 0.391,
-      flaskScale = (0.29 * scale - 0.181) / neck;
-    const clampTravel = 0.051575 - (0.039 * flaskScale) / scale;
+      carrierScale = (0.29 * scale - 0.181) / neck;
+    const clampTravel = 0.051575 - (0.039 * carrierScale) / scale;
     const axis = new T.Vector3(0.0987847, 0.9950639, 0.0094612).normalize();
     const pickup = belt.getWorldPosition(new T.Vector3());
     const shoulder = group(
@@ -1908,11 +2232,10 @@ export class SciFiLabRenderer {
     m.contact(chute, 0, 0, 0.9, 0.86);
     const products = this.level.products.map((item) => sampleProfile(item).dispatch ?? item);
     const stock = sampleRack(m, this.scene, products);
-    // The gripper closes on a fixed 78 mm diameter neck. A lifting frame
-    // puts plates, billets and narrow tubes at that same calibrated pickup.
+    // A common carrier puts the smaller vessels under the same calibrated
+    // 78 mm grip as the plates and billets without enlarging the samples.
     for (const [id, sample] of stock) {
       const profile = sampleProfile(id);
-      if (profile.flask) continue;
       const frame = group(this.scene);
       frame.visible = false;
       m.box(frame, "#303e4d", 0, 0.012, 0, 0.366, 0.024, 0.296, 0.009);
@@ -1921,7 +2244,7 @@ export class SciFiLabRenderer {
       m.tube(frame, m.steel, 0, neck, 0, 0.039, 0.1);
       m.ring(frame, this.level.theme.accentColor, 0, neck + 0.044, 0, 0.042, 0.006);
       frame.add(sample);
-      sample.scale.setScalar(Math.min(0.77, 0.286 / profile.mouth));
+      sample.scale.setScalar(Math.min(1, 0.286 / profile.mouth));
       sample.position.y = 0.024;
       sample.visible = true;
       stock.set(id, frame);
@@ -1974,7 +2297,7 @@ export class SciFiLabRenderer {
               if (!flask) return;
               timer = 0;
               idle = 0;
-              flask.scale.setScalar(flaskScale);
+              flask.scale.setScalar(carrierScale);
               flask.visible = true;
               flask.position.copy(pickup);
               flask.quaternion.identity();
@@ -2007,7 +2330,7 @@ export class SciFiLabRenderer {
             grip.getWorldQuaternion(flask.quaternion).multiply(wristUp);
             grip
               .getWorldPosition(flask.position)
-              .add(this.a.set(0, -neck * flaskScale, 0).applyQuaternion(flask.quaternion));
+              .add(this.a.set(0, -neck * carrierScale, 0).applyQuaternion(flask.quaternion));
           } else if (c > 2.23) {
             // Keep the flask full-sized as it drops into the chute. Occlude it
             // at counter height even when viewing the opening from above.
@@ -2015,12 +2338,12 @@ export class SciFiLabRenderer {
               grip.getWorldQuaternion(flask.quaternion).multiply(wristUp);
               grip
                 .getWorldPosition(flask.position)
-                .add(this.a.set(0, -neck * flaskScale, 0).applyQuaternion(flask.quaternion));
+                .add(this.a.set(0, -neck * carrierScale, 0).applyQuaternion(flask.quaternion));
               flask.position.y -= 4.905 * (c - 2.23) ** 2;
             } else {
               flask.position.y = counterHeight + 0.3 - 4.905 * (c - 2.23) ** 2;
             }
-            flask.visible = flask.position.y + 0.47 * flaskScale > counterHeight;
+            flask.visible = flask.position.y + 0.47 * carrierScale > counterHeight;
           }
           if (c >= 3.52) {
             timer = -1;
@@ -2095,7 +2418,7 @@ export class SciFiLabRenderer {
     const profile = sampleProfile(event.item);
     slot.liquid =
       !!this.bay.discipline.items[event.item]?.pourColor &&
-      (profile.flask || (profile.mouth >= 0.45 && event.item !== "nmr_spectrum"));
+      (profile.flask || (profile.mouth >= 0.45 * sampleScale && event.item !== "nmr_spectrum"));
     slot.pouring = event.pouring && !event.picking && slot.liquid;
     slot.duration = slot.pouring ? Math.max(arcDuration, event.duration) : arcDuration;
     slot.color = liquids[event.item] ?? this.level.theme.accentColor;
@@ -2179,7 +2502,9 @@ export class SciFiLabRenderer {
       const u = pour.age / pour.duration;
       stream.visible = !!mesh && pour.pouring && u > 0.29 && u < 0.84;
       if (!stream.visible || !mesh) continue;
-      const start = mesh.localToWorld(this.a.set(0, sampleProfile(pour.item).mouth, 0.012));
+      const start = mesh.localToWorld(
+        this.a.set(0, sampleProfile(pour.item).mouth, 0.012 * sampleScale),
+      );
       const end = this.inletPosition(stationId, this.b);
       if (u > 0.37)
         this.vfx.emitBioFluorescence(pour.playerId, end.x, end.y, end.z, dt, pour.color, 2.7);
@@ -2210,15 +2535,25 @@ export class SciFiLabRenderer {
     m.contact(actor.root, 0, 0.04, 1.05, 0.86);
 
     const marker = group(actor.root);
-    const colHex = id === "p1" ? "#1f7a8c" : "#c77d2b";
-    m.ring(marker, "#232a32", 0, 0.012, 0, 0.39, 0.026);
-    m.ring(marker, colHex, 0, 0.024, 0, 0.39, 0.018);
-    for (const s of [-1, 1]) {
-      m.box(marker, colHex, s * 0.065, 0.026, 0.46, 0.16, 0.018, 0.046).rotation.y = s * 0.58;
-    }
+    const stripe = m.finish("floor marker " + id, {
+      color: id === "p1" ? "#277388" : "#ad662e",
+      roughness: 0.85,
+      opacity: 0.67,
+      transparent: true,
+      depthWrite: false,
+    });
+    const arc = m.surface(
+      marker,
+      stripe,
+      new T.RingGeometry(0.378, 0.396, 64, 1, -1.32, 2 * Math.PI - 0.5),
+    );
+    arc.rotation.x = -Math.PI / 2;
+    arc.position.y = 0.009;
+    m.box(marker, stripe, 0, 0.009, 0.39, 0.038, 0.002, 0.085);
 
     const action: ResearchAction = {
       kind: "idle",
+      bottle: null,
       target: new T.Vector3(),
       item: "",
       progress: 0,
@@ -2228,6 +2563,8 @@ export class SciFiLabRenderer {
       assistKind: "mash",
       holdingHeat: 0,
       skatingTilt: { x: 0, z: 0 },
+      alertLevel: 0,
+      happyUntil: 0,
       freshGlow: 0,
       freshColor: "#ffffff",
     };
@@ -2255,7 +2592,37 @@ export class SciFiLabRenderer {
     this.mountedPlayers.set(id, { actor, marker, action, assistStation: "", pick, put });
   }
 
+  private takeBottle(stationId: string) {
+    const bottles = this.bottles.get(stationId);
+    if (!bottles) return null;
+    // Borrow the last stocked bottle. A second player can use another slot
+    // while the first bottle is still attached to a hand.
+    const players = Array.from(this.mountedPlayers.values());
+    const inUse = (bottle: SourceBottle) => players.some(({ action }) => action.bottle === bottle);
+    for (let i = bottles.length - 1; i >= 0; i--) {
+      const bottle = bottles[i]!;
+      if (bottle.slot.visible && !inUse(bottle)) return bottle;
+    }
+    // When taking the final dose, stock may hit 0 before syncResearchers runs.
+    return bottles.find((bottle) => !inUse(bottle)) ?? null;
+  }
+
   private syncResearchers(world: WorldState, dt: number): void {
+    this.arms.root.visible = false;
+    const delivered = world.completed > this.completed;
+    this.completed = world.completed;
+    for (const [id, { action }] of this.mountedPlayers) {
+      if (!action.bottle) continue;
+      const state = world.players.find((p) => p.id === id)?.decanting;
+      if (
+        world.mode !== "running" ||
+        !state ||
+        !this.bottles.get(state.stationId)?.includes(action.bottle)
+      ) {
+        returnBottle(action.bottle);
+        action.bottle = null;
+      }
+    }
     // Station clears don't carry a player ID. Resolve the closest operator
     // holding a horn, leaving identified spill clears with their own player.
     for (const anchor of this.clearedStations) {
@@ -2272,6 +2639,17 @@ export class SciFiLabRenderer {
       if (operator) {
         const spray = this.sprays[operator];
         spray.target.set(anchor.x, anchor.y + 0.35, anchor.z);
+        const p = world.players.find((p) => p.id === operator)!;
+        this.physics.applyDirectionalJet(
+          p.x,
+          1.18,
+          p.y,
+          anchor.x - p.x,
+          spray.target.y - 1.18,
+          anchor.z - p.y,
+          3.7,
+          4.8,
+        );
         spray.remaining = sprayDuration;
       }
     }
@@ -2280,9 +2658,31 @@ export class SciFiLabRenderer {
       const spray = this.sprays[p.id];
       spray.remaining = Math.max(0, spray.remaining - dt);
       const active = this.mountedPlayers.get(p.id)!;
-      active.actor.root.visible = true;
+      const firstPerson = this.eyePlayer === p.id;
+      active.actor.root.visible = !firstPerson;
+      if (p.burnTimer > 0) {
+        const id = "player-burn-" + p.id;
+        if (firstPerson) this.vfx.emitFurnaceHeat(id, p.x, p.z + 0.85, p.y, dt, 0.35);
+        else this.vfx.emitFire(id, p.x, p.z + 0.85, p.y, dt);
+      }
+      if (p.toxicTimer > 0 && !firstPerson) {
+        this.vfx.emitBioFluorescence(
+          "player-toxic-" + p.id,
+          p.x,
+          p.z + 0.9,
+          p.y,
+          dt,
+          "#84cc16",
+          0.75,
+        );
+      }
       const { action, put, pick, actor } = active;
       action.kind = "idle";
+      action.alertLevel = world.alertLevel;
+      if (delivered) action.happyUntil = world.elapsed + 1.8;
+      const preview = this.viewMode === "showcase";
+      action.previewYaw = preview ? this.shot.endYaw + (p.id === "p1" ? 0.28 : -0.21) : undefined;
+      action.glance = preview ? this.camera.position : this.stationAnchors.get(p.nearestStation);
       action.progress = action.insertPulse = action.holdingHeat = 0;
       const speed = Math.hypot(p.vx, p.vy);
       const skating = p.onIce && speed > 0.12 && !!p.walk;
@@ -2313,7 +2713,17 @@ export class SciFiLabRenderer {
           p.holdingHeatStation ?? (action.assistPulse ? active.assistStation : p.nearestStation)
         ];
       const knob = station && this.handTargets.get(station.id);
-      if (toss) {
+      if (p.slipTimer > 0) {
+        action.kind = "slip";
+        action.progress = 1 - p.slipTimer / 1.05;
+        action.target.set(p.x + p.slipVx, 0, p.y + p.slipVy);
+        if (action.progress < 0.68 && !skating) this.vfx.emitIceSkidSparks(p.id, p.x, p.y, dt);
+      } else if (world.mode === "running" && p.decanting) {
+        action.kind = "decant";
+        action.progress = p.decanting.elapsed / p.decanting.duration;
+        action.target.copy(this.stationAnchors.get(p.decanting.stationId)!);
+        action.bottle ??= this.takeBottle(p.decanting.stationId);
+      } else if (toss) {
         action.kind = "throw";
         action.target.set(toss.to.x, 1.2, toss.to.y);
         action.item = toss.item;
@@ -2357,9 +2767,9 @@ export class SciFiLabRenderer {
           ? station.heat * 1.65
           : press * (action.assistKind === "mash" ? 0.26 : 1.32);
       }
-      actor.update(p, world.elapsed, dt, action);
+      actor.update(p, preview ? this.clock : world.elapsed, dt, action);
       action.assistPulse = Math.max(0, action.assistPulse - dt / 0.23);
-      if (action.freshGlow) {
+      if (action.freshGlow && !firstPerson) {
         const pos = actor.load.localToWorld(this.a.set(0, sampleProfile(p.hand).mouth * 0.55, 0));
         if (hot) this.vfx.emitFurnaceHeat(p.id, pos.x, pos.y, pos.z, dt, action.freshGlow);
         else
@@ -2373,24 +2783,120 @@ export class SciFiLabRenderer {
             action.freshGlow,
           );
       }
-      if (action.kind === "spray") {
-        const nozzle = active.actor.load.localToWorld(this.a.copy(hornTip));
+      if (firstPerson && world.mode === "running") {
+        const nozzle = this.arms.update(
+          p,
+          world.elapsed,
+          dt,
+          this.turnRate,
+          action.kind === "spray",
+          action.bottle,
+        );
+        if (nozzle) this.vfx.emitJet(p.id, nozzle, action.target, dt);
+      } else if (action.kind === "spray") {
+        const nozzle = actor.hornTip.getWorldPosition(this.a);
         this.vfx.emitJet(p.id, nozzle, action.target, dt);
       }
-      active.marker.visible = world.controlMode !== "solo-dual" || world.activePlayerId === p.id;
+      active.marker.visible =
+        this.viewMode === "orbit" &&
+        (world.controlMode !== "solo-dual" || world.activePlayerId === p.id);
     }
     for (const [id, entry] of this.mountedPlayers) {
-      if (!world.players.some((p) => p.id === id)) entry.actor.root.visible = false;
+      if (!world.players.some((p) => p.id === id)) {
+        entry.actor.root.visible = false;
+        entry.actor.glow.intensity = 0;
+      }
     }
+  }
+
+  private recoil(amplitude: number, duration: number, punch: number) {
+    // Keep camera feedback crisp and grounded without motion-sickness-inducing jolts.
+    const safeAmp = Math.min(0.14, amplitude * 0.42);
+    const safeDur = Math.min(0.26, Math.max(0.1, duration * 0.85));
+    const safePunch = Math.min(2.0, punch * 0.25);
+    this.shakeIntensity = Math.max(this.shakeIntensity, safeAmp);
+    this.shakeTimer = Math.max(this.shakeTimer, safeDur);
+    this.shakeDuration = Math.max(this.shakeDuration, safeDur);
+    this.fovPunch = Math.max(this.fovPunch, safePunch);
+  }
+
+  // Damage positions can be inside an island or on a perimeter instrument.
+  // Scatter fragments on the nearest exposed floor instead of inside cabinets.
+  private nearestFloor(x: number, z: number, out: T.Vector3) {
+    const b = this.level.bounds;
+    x = T.MathUtils.clamp(x, b.minX, b.maxX);
+    z = T.MathUtils.clamp(z, b.minY, b.maxY);
+    for (const o of this.level.obstacles) {
+      if (x < o.minX || x > o.maxX || z < o.minY || z > o.maxY) continue;
+      const distance = Math.min(x - o.minX, o.maxX - x, z - o.minY, o.maxY - z);
+      if (distance === x - o.minX) x = o.minX - 0.18;
+      else if (distance === o.maxX - x) x = o.maxX + 0.18;
+      else if (distance === z - o.minY) z = o.minY - 0.18;
+      else z = o.maxY + 0.18;
+    }
+    return out.set(x, 0, z);
   }
 
   consumeEvents(events: readonly SimEvent[], _level: LevelDefinition): void {
     let pairedFoam = 0;
     for (const [index, ev] of events.entries()) {
-      if (ev.type === "shake") {
-        this.shakeIntensity = Math.max(this.shakeIntensity, ev.intensity * 0.028);
-        this.shakeTimer = Math.max(this.shakeTimer, ev.duration);
-        this.fovPunch = Math.max(this.fovPunch, ev.intensity * 0.18);
+      if (ev.type === "sourceDecant") {
+        const action = this.mountedPlayers.get(ev.playerId)?.action;
+        if (!action) continue;
+        if (action.bottle) returnBottle(action.bottle);
+        action.bottle = null;
+        action.bottle = this.takeBottle(ev.stationId);
+      } else if (ev.type === "itemDropped") {
+        const placed =
+          !ev.thrown && this.latestWorld.droppedItems.find((item) => item.id === ev.id);
+        this.props.spawn(placed || ev);
+      } else if (ev.type === "itemPickedUp") {
+        this.props.remove(ev.id);
+      } else if (ev.type === "blastImpulse") {
+        this.physics.applyRadialImpulse(ev.x, ev.z, ev.y, ev.radius, ev.strength);
+      } else if (ev.type === "playerSlipped") {
+        if (ev.reason === "spill")
+          this.vfx.triggerInsertionSplash(ev.x, 0.055, ev.y, "#bdefff", true);
+        else this.vfx.emitIceSkidSparks(ev.playerId, ev.x, ev.y, 0.12);
+      } else if (ev.type === "extinguisherSpray") {
+        const spray = this.sprays[ev.playerId];
+        spray.remaining = sprayDuration;
+        spray.target.set(ev.targetX, 0.11, ev.targetY);
+        const { x, y, z } = spray.target;
+        this.physics.applyDirectionalJet(
+          ev.x,
+          1.02,
+          ev.y,
+          x - ev.x,
+          (y - 1.02) * 0.47,
+          z - ev.y,
+          3.7,
+          4.8,
+        );
+        this.vfx.triggerExtinguisherCloud(x, y, z);
+      } else if (ev.type === "glassShatter") {
+        const bench = benchAt(this.level, ev.x, ev.y);
+        const height = bench ? counterHeight + 0.27 : 0.19;
+        this.vfx.triggerGlassShatter(ev.x, height, ev.y, 24);
+        this.vfx.triggerPrecisionSpark(ev.x, height, ev.y, "#e2faff");
+        this.nearestFloor(ev.x, ev.y, this.a);
+        this.vfx.scatterGlass(this.a.x, this.a.z);
+        this.recoil(0.16, 0.23, 3.2);
+      } else if (ev.type === "damageAdded") {
+        if (
+          ev.kind === "fire" ||
+          ev.kind === "overload" ||
+          ev.kind === "sabotage" ||
+          ev.kind === "hazard"
+        ) {
+          this.nearestFloor(ev.x, ev.y, this.a);
+          this.vfx.addScorch(this.a.x, 0.006, this.a.z, ev.kind === "overload" ? 1.93 : 1.32);
+        }
+      } else if (ev.type === "alertLevelChanged" || ev.type === "lockdownTriggered") {
+        if (ev.type === "lockdownTriggered") this.recoil(0.21, 0.35, 5);
+        // Light phase and exposure are driven continuously by the world.
+      } else if (ev.type === "shake") {
+        this.recoil(ev.intensity * 0.024, ev.duration, ev.intensity * 0.28);
       } else if (ev.type === "transfer") {
         this.spawnTransfer(ev);
       } else if (ev.type === "stationAssist" || ev.type === "powerReset") {
@@ -2465,6 +2971,9 @@ export class SciFiLabRenderer {
           this.vfx.triggerChemicalBoilover(pos.x, height, pos.z, tint);
         } else if (ev.kind === "explosion") {
           this.vfx.triggerExplosion(pos.x, pos.y + 0.28, pos.z);
+          this.nearestFloor(pos.x, pos.z, this.a);
+          this.vfx.scatterGlass(this.a.x, this.a.z);
+          this.recoil(0.37, 0.43, 8);
         } else if (ev.kind === "fire") {
           this.vfx.triggerIgnition(pos.x, pos.y + 0.35, pos.z);
         }
@@ -2483,8 +2992,6 @@ export class SciFiLabRenderer {
       } else if (ev.type === "throwLanded") {
         if (ev.hit) {
           this.vfx.triggerPrecisionSpark(ev.x, counterHeight + 0.45, ev.y);
-        } else {
-          this.vfx.triggerGlassShatter(ev.x, 0.22, ev.y, 18);
         }
       } else if (ev.type === "robotDeliver") {
         this.robotQueue.push(ev.item);
@@ -2528,7 +3035,10 @@ export class SciFiLabRenderer {
     }
     for (const item of world.thrownItems) {
       const u = item.elapsed / item.duration;
-      if (u < 0.34) continue; // During wind-up the sample remains in the researcher's grasp.
+      const release = world.players.some((p) => p.id === item.playerId && p.slipTimer > 0)
+        ? 0
+        : 0.34;
+      if (u < release) continue;
       let flight = this.thrownMeshes.get(item.id);
       if (!flight) {
         const load = this.mountedPlayers.get(item.playerId)!.actor.load;
@@ -2540,7 +3050,7 @@ export class SciFiLabRenderer {
         this.thrownMeshes.set(item.id, flight);
       }
       const { mesh, start, rotation } = flight;
-      const v = (u - 0.34) / 0.66;
+      const v = (u - release) / (1 - release);
       const destination = item.targetStationId;
       const port =
         destination === this.deliveryId
@@ -2558,39 +3068,103 @@ export class SciFiLabRenderer {
   }
 
   private updateCamera(world: WorldState, dt: number): void {
-    const damp = dt === 0 ? 1 : 1 - Math.exp(-8.5 * dt);
-    if (this.viewMode === "showcase" && !this.isDragging) {
-      this.desiredYaw += dt * 0.13;
+    const first = this.viewMode === "first-person";
+    const crane = this.craneTime < 3;
+    const damp = dt === 0 || crane ? 1 : 1 - Math.exp(-(first ? 25 : 8.5) * dt);
+    const prevYaw = this.camYaw;
+    if (crane) {
+      // The app starts drawing underneath its loading curtain. Keep the
+      // opening composition until the first unobscured frame.
+      const covered =
+        this.craneTime === 0 &&
+        this.canvas.ownerDocument.querySelector(
+          "#loading:not([hidden]), #bay-transition:not([hidden])",
+        );
+      if (this.committed && !covered) this.craneTime = Math.min(3, this.craneTime + dt);
+      const k = 1 - (1 - this.craneTime / 3) ** 3;
+      const shot = this.shot;
+      const offset = T.MathUtils.clamp((1120 - this.vpWidth) / 300, 0, 1);
+      this.showcaseTarget.set(
+        mix(shot.x, shot.endX, k) - offset,
+        mix(shot.y, shot.endY, k),
+        mix(shot.z, shot.endZ, k),
+      );
+      this.desiredYaw = mix(shot.yaw, shot.endYaw, k);
+      this.desiredPitch = mix(shot.pitch, shot.endPitch, k);
+      this.desiredDistance = mix(shot.distance, shot.endDistance, k);
+      this.desiredFov = mix(35, 38, k);
+    } else if (this.viewMode === "showcase" && !this.isDragging) {
+      // A small arc keeps the automatic motion inside the composition.
+      // Apply the delta so a manual orbit retains its own centre.
+      const previous = this.panTime;
+      this.panTime += dt * 0.22;
+      this.desiredYaw -= 0.04 * (Math.sin(this.panTime) - Math.sin(previous));
     }
 
-    this.camYaw += (this.desiredYaw - this.camYaw) * damp;
-    this.camPitch += (this.desiredPitch - this.camPitch) * damp;
+    if (first) {
+      // Crisp 1:1 first-person look eliminates floaty vestibular lag.
+      this.camYaw = this.desiredYaw;
+      this.camPitch = this.desiredPitch;
+      this.turnRate = dt > 0 ? T.MathUtils.clamp((this.camYaw - prevYaw) / dt, -5, 5) : 0;
+    } else {
+      this.turnRate = dt > 0 ? ((this.desiredYaw - this.camYaw) * damp) / dt : 0;
+      this.camYaw += (this.desiredYaw - this.camYaw) * damp;
+      this.camPitch += (this.desiredPitch - this.camPitch) * damp;
+    }
     this.camDistance += (this.desiredDistance - this.camDistance) * damp;
 
-    const targetFov = this.desiredFov + this.fovPunch * 0.35;
+    const targetFov = this.desiredFov + this.fovPunch * 0.45;
     if (Math.abs(this.camera.fov - targetFov) > 0.02) {
       this.camera.fov += (targetFov - this.camera.fov) * damp;
       this.camera.updateProjectionMatrix();
     }
-    if (this.fovPunch > 0.01) this.fovPunch *= Math.exp(-7 * dt);
+    if (this.fovPunch > 0.01) this.fovPunch *= Math.exp(-9 * dt);
 
-    if (this.viewMode === "third-person") {
-      const player = world.players.find((p) => p.id === world.activePlayerId) ?? world.players[0];
-      if (player) {
-        const shoulder = 0.38 * Math.min(1, this.camera.aspect);
-        this.camTarget.set(
-          player.x + Math.cos(this.camYaw) * shoulder,
-          1.29,
-          player.y - Math.sin(this.camYaw) * shoulder,
-        );
-      }
-    } else if (this.viewMode === "orbit") {
+    const player = world.players.find((p) => p.id === world.activePlayerId) ?? world.players[0];
+    this.eyePlayer = first ? player?.id : undefined;
+    if (first && player) {
+      const u = 1 - player.slipTimer / 1.05;
+      const fall = smooth(u, 0, 0.45) * (1 - smooth(u, 0.55, 1));
+      const stepBlend = 1 - smooth(player.z, 0.06, 0.24);
+      // Ultra-subtle stride cue (5mm) with zero idle sway or walking horizon roll.
+      const bob =
+        Math.sin(player.walk * Math.PI) *
+        0.005 *
+        stepBlend *
+        Math.min(1, Math.hypot(player.vx, player.vy) / 3.2) *
+        (1 - fall);
+      const decay = this.shakeTimer > 0 ? Math.min(1, this.shakeTimer / this.shakeDuration) : 0;
+      const shake = this.shakeIntensity * decay * decay;
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      if (!this.shakeTimer) this.shakeIntensity = 0;
+      const joltY = shake * 0.08 * Math.sin(this.clock * 26);
+      const joltX = shake * 0.05 * Math.cos(this.clock * 21);
+      this.camera.position.set(
+        player.x + joltX,
+        player.z + 1.54 + bob + joltY - 0.52 * fall,
+        player.y,
+      );
+      this.camera.rotation.set(
+        -this.camPitch + 0.16 * fall + shake * 0.065 * Math.sin(this.clock * 24),
+        this.camYaw,
+        0.1 * fall,
+        "YXZ",
+      );
+      this.camera.updateMatrixWorld();
+      this.currentCamPos.copy(this.camera.position);
+      this.camera.getWorldDirection(this.currentLookAt).add(this.camera.position);
+      this.ceilingGroup.visible = true;
+      for (const { wall } of this.cutaways) wall.visible = true;
+      if (this.windowShadow) this.windowShadow.visible = false;
+      return;
+    }
+    if (this.viewMode === "orbit") {
       this.camTarget.set(0, 0.8, 0.25);
     } else {
-      this.camTarget.set(0, 1.08, 0.35);
+      this.camTarget.copy(this.showcaseTarget);
     }
 
-    this.currentLookAt.lerp(this.camTarget, dt === 0 ? 1 : Math.min(1, dt * 8.5));
+    this.currentLookAt.lerp(this.camTarget, damp);
 
     const horiz = Math.cos(this.camPitch) * this.camDistance;
     const desiredPos = this.a.set(
@@ -2599,62 +3173,48 @@ export class SciFiLabRenderer {
       this.currentLookAt.z + Math.cos(this.camYaw) * horiz,
     );
 
-    // Keep the follow camera inside the laboratory.
-    if (this.viewMode === "third-person") {
-      desiredPos.x = T.MathUtils.clamp(desiredPos.x, -5.9, 5.9);
-      desiredPos.z = T.MathUtils.clamp(desiredPos.z, -4.15, 4.95);
-      // Lift the camera when a tall station lies between the operator
-      // and lens, including at the closest wheel zoom.
-      const span = this.b.copy(desiredPos).sub(this.currentLookAt);
-      span.y = 0;
-      const distanceSq = Math.max(0.01, span.lengthSq());
-      for (const obstacle of this.stationPickMeshes) {
-        const delta = this.c.copy(obstacle.position).sub(this.currentLookAt);
-        delta.y = 0;
-        const along = delta.dot(span) / distanceSq;
-        if (along <= 0.08 || along > 1.18) continue;
-        const lateral = delta.addScaledVector(span, -along).length();
-        const influence = 1 - smooth(lateral, 0.21, 0.85);
-        if (!influence) continue;
-        const id = obstacle.userData.stationId;
-        const top = obstacle.userData.clearance ?? (this.inlets.has(id) ? 2.01 : 1.61);
-        const clear = this.currentLookAt.y + (top - this.currentLookAt.y) / Math.max(0.19, along);
-        desiredPos.y = Math.max(desiredPos.y, mix(desiredPos.y, Math.min(3.65, clear), influence));
-      }
-      desiredPos.y = T.MathUtils.clamp(desiredPos.y, 1.15, 3.65);
-    }
-
-    if (dt === 0) {
+    if (dt === 0 || crane) {
       this.currentCamPos.copy(desiredPos);
       this.currentLookAt.copy(this.camTarget);
     } else {
-      this.currentCamPos.lerp(desiredPos, Math.min(1, dt * 9));
+      this.currentCamPos.lerp(desiredPos, 1 - Math.exp(-dt * 10));
     }
 
     this.camera.position.copy(this.currentCamPos);
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - dt);
-      const mag = this.shakeIntensity * (this.shakeTimer / 0.35);
+      const decay = Math.min(1, this.shakeTimer / this.shakeDuration);
+      const mag = this.shakeIntensity * decay * decay;
       if (this.shakeTimer === 0) this.shakeIntensity = 0;
-      this.camera.position.x += (Math.random() - 0.5) * mag;
-      this.camera.position.y += (Math.random() - 0.5) * mag;
+      this.camera.position.x += Math.sin(this.clock * 28) * mag * 0.18;
+      this.camera.position.y += Math.cos(this.clock * 24) * mag * 0.2;
+      this.camera.position.addScaledVector(
+        this.a.subVectors(this.currentCamPos, this.currentLookAt).normalize(),
+        mag * 0.24,
+      );
     }
+    // A continuous clearance plane avoids a height jump at bench and island
+    // edges. Apply it after damping and shake, including during the crane shot.
+    this.camera.position.y = Math.max(counterHeight + 0.35, this.camera.position.y);
     this.camera.lookAt(this.currentLookAt);
 
-    // Show architectural ceiling in Third-Person view, hide automatically when camera rises above it
-    this.ceilingGroup.visible = this.camera.position.y < 3.72;
-    for (const { wall, normal, distance } of this.cutaways)
+    this.ceilingGroup.visible = this.camera.position.y < this.dimensions.height - 0.28;
+    for (const { wall, normal, distance } of this.cutaways) {
       wall.visible = normal.dot(this.camera.position) < distance;
+      if (this.windowShadow && normal.z < 0) this.windowShadow.visible = !wall.visible;
+    }
   }
 
   render(world: WorldState, dt: number): void {
+    this.latestWorld = world;
+    if (world.mode !== "running") this.placementMarker.visible = false;
+    if (!this.prepared || this.disposed) return;
     this.clock += dt;
 
-    // Shift daylight towards the west as the finale starts.
-    const goldenHour = !this.theme.darkMode && world.finale.active && world.mode === "running";
+    // Warm the finale without moving the sun away from the shafts.
+    const goldenHour = world.finale.active && world.mode === "running";
     if (goldenHour) {
       this.sunLight.color.lerp(this.lightColor.set("#ffb668"), Math.min(1, dt * 1.4));
-      this.sunLight.position.lerp(this.a.set(-10.5, 8.2, -5.5), Math.min(1, dt * 1.2));
       this.fillLight.color.lerp(this.lightColor.set("#9ab6d8"), Math.min(1, dt * 1.4));
       this.hemiLight.groundColor.lerp(this.lightColor.set("#b58c6d"), Math.min(1, dt * 1.4));
     } else {
@@ -2662,7 +3222,6 @@ export class SciFiLabRenderer {
         this.lightColor.set(this.theme.sunColor ?? "#fff2dd"),
         Math.min(1, dt * 2),
       );
-      this.sunLight.position.lerp(this.a.set(-7.5, 12.5, -6.0), Math.min(1, dt * 2));
       this.fillLight.color.lerp(
         this.lightColor.set(this.theme.fillColor ?? this.level.theme.skyColor),
         Math.min(1, dt * 2),
@@ -2681,6 +3240,7 @@ export class SciFiLabRenderer {
       this.guideMarker.scale.setScalar(1.0 + 0.05 * Math.sin(this.clock * 5));
     }
 
+    this.props.update(world, dt);
     this.stepInsertions(dt);
     for (const fn of this.updates) fn(world, dt, this.clock);
     // All plugin callbacks see the full peak on the first frame, regardless of mount order.
@@ -2690,16 +3250,16 @@ export class SciFiLabRenderer {
       impulse.assist = Math.max(0, impulse.assist - decay);
       impulse.quench = Math.max(0, impulse.quench - decay);
     }
+    this.updateCamera(world, dt);
     this.syncResearchers(world, dt);
     this.syncSpills3D(world, dt);
     this.syncThrown3D(world);
     this.poseInsertions();
     this.stepPourAnimations(dt);
+    this.updateShadowLight(world, this.clock);
     this.vfx.update(dt);
-    this.updateCamera(world, dt);
 
-    // Retain the native multisampled drawing buffer for every camera mode.
-    this.renderer.render(this.scene, this.camera);
+    this.post.render(dt, world.alertLevel);
   }
 
   dispose(): void {
@@ -2707,10 +3267,13 @@ export class SciFiLabRenderer {
     this.disposed = true;
     this.controls.abort();
     this.resizeObserver.disconnect();
-    this.glbSources.clear();
+    this.mounts.length = 0;
+    this.physics.dispose();
+    this.post.dispose();
+    bindReflections(this.scene, null);
     this.vfx.dispose();
     this.scene.environment = null;
-    this.envMap.dispose();
+
     const geometries = new Set(this.disposableGeos);
     const materials = new Set(this.disposableMats);
     // Also covers plugin meshes, pour streams, wall/epoxy/floor maps, hidden
@@ -2719,28 +3282,26 @@ export class SciFiLabRenderer {
     this.models.dispose(geometries, materials);
     this.scene.clear();
     this.disposableGeos.length = this.disposableMats.length = this.updates.length = 0;
-    this.stationPickMeshes.length = this.cutaways.length = this.activePours.length = 0;
+    this.partitionBounds.length =
+      this.propBounds.length =
+      this.stationBounds.length =
+      this.cutaways.length =
+      this.activePours.length =
+        0;
     this.activeInsertions.length = 0;
     this.mountedPlayers.clear();
+    this.bottles.clear();
     this.thrownMeshes.clear();
     this.throwPool.clear();
     this.spillMeshes.clear();
     this.fireLights.clear();
     this.stationAnchors.clear();
+    this.damageSurfaces.clear();
     this.showerFlashes.clear();
     this.stationImpulses.clear();
     this.handTargets.clear();
     this.inlets.clear();
     this.remotePanels.clear();
     this.resetRobotArm = undefined;
-    // StageRenderer immediately reuses this canvas and its WebGL2 context.
-    // Context loss is asynchronous and would invalidate the incoming room.
-    this.renderer.resetState();
-    // Three's state reset leaves the previous 2D texture upload flags set.
-    // WebGL2 rejects these flags when the next renderer creates 3D textures.
-    const gl = this.renderer.getContext();
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    this.renderer.dispose();
   }
 }

@@ -1,4 +1,5 @@
 import * as T from "three";
+import { isShared } from "./sharedResources.ts";
 import { DISCIPLINES, getDiscipline } from "../content/disciplines/index.ts";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -61,7 +62,51 @@ export class LabModels {
 
   private geometries = new Map<string, T.BufferGeometry>();
   private paints = new Map<string, T.Material>();
-  private solid = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 });
+  // Only string paints may be consolidated. Preserve authored finishes, and
+  // bake the rig's vertex occlusion into each class's diffuse colour.
+  private readonly baked = new Map<T.Material, T.Material>();
+  private paint(color: string) {
+    const physical = (key: string, parameters: T.MeshPhysicalMaterialParameters) => {
+      const source = new T.MeshPhysicalMaterial({ color, ...parameters });
+      this.baked.set(source, this.finish("batch-" + key, { ...parameters, vertexColors: true }));
+      return source;
+    };
+    switch (color) {
+      case "#f4f5f2":
+        return physical("polycarbonate", {
+          roughness: 0.14,
+          clearcoat: 0.95,
+          clearcoatRoughness: 0.06,
+        });
+      case "#e9eeed":
+      case "#afc1c5":
+      case "#243647":
+        return physical("cotton", {
+          roughness: 0.84,
+          sheen: 0.7,
+          sheenColor: "#b3c2cc",
+          sheenRoughness: 0.78,
+        });
+      case "#217993":
+        return physical("nitrile", {
+          roughness: 0.68,
+          specularIntensity: 0.45,
+          envMapIntensity: 0.55,
+        });
+      case "#202c35":
+        return physical("rubber", { roughness: 0.88 });
+      default: {
+        const source = new T.MeshStandardMaterial({ color, roughness: 0.56 });
+        if (!this.paints.has("batch-solid"))
+          this.paints.set(
+            "batch-solid",
+            new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.56 }),
+          );
+        this.baked.set(source, this.paints.get("batch-solid")!);
+        return source;
+      }
+    }
+  }
   readonly steel = new T.MeshStandardMaterial({
     color: 0xc0ced3,
     metalness: 0.72,
@@ -276,8 +321,7 @@ export class LabModels {
     y: number,
     z: number,
   ) {
-    if (typeof c === "string" && !this.paints.has(c))
-      this.paints.set(c, new T.MeshStandardMaterial({ color: c, roughness: 0.56 }));
+    if (typeof c === "string" && !this.paints.has(c)) this.paints.set(c, this.paint(c));
     const m = new T.Mesh(g, typeof c === "string" ? this.paints.get(c)! : c);
     m.position.set(x, y, z);
     m.castShadow = !m.material.transparent;
@@ -296,9 +340,13 @@ export class LabModels {
     h: number,
     d: number,
     r = 0,
+    segments = 1,
   ) {
     const g = r
-      ? this.geo([w, h, d, r].join("/"), () => new RoundedBoxGeometry(w, h, d, 1, r))
+      ? this.geo(
+          [w, h, d, r, segments].join("/"),
+          () => new RoundedBoxGeometry(w, h, d, segments, r),
+        )
       : this.geo("box", () => new T.BoxGeometry());
     const m = this.mesh(p, g, c, x, y, z);
     if (!r) m.scale.set(w, h, d);
@@ -383,6 +431,34 @@ export class LabModels {
     this.mesh(parent, geometry, paint, 0, 0, 0);
   }
 
+  /** Consolidate repeated static meshes without copying their vertex buffers. */
+  instanceRepeats(node: T.Group) {
+    const batches = new Map<string, T.Mesh[]>();
+    node.updateWorldMatrix(true, true);
+    const inv = node.matrixWorld.clone().invert();
+    node.traverse((obj) => {
+      if (!(obj instanceof T.Mesh) || Array.isArray(obj.material) || obj.material.transparent)
+        return;
+      const key = obj.geometry.id + "/" + obj.material.id;
+      const batch = batches.get(key);
+      if (batch) batch.push(obj);
+      else batches.set(key, [obj]);
+    });
+    const transform = new T.Matrix4();
+    for (const batch of batches.values()) {
+      if (batch.length < 2) continue;
+      const first = batch[0]!;
+      const instances = new T.InstancedMesh(first.geometry, first.material, batch.length);
+      instances.castShadow = first.castShadow;
+      instances.receiveShadow = first.receiveShadow;
+      batch.forEach((mesh, i) => {
+        instances.setMatrixAt(i, transform.multiplyMatrices(inv, mesh.matrixWorld));
+        mesh.removeFromParent();
+      });
+      node.add(instances);
+    }
+  }
+
   // Bake static subassemblies into one draw per finish. Moving joints stay separate.
   bake(node: T.Group) {
     const batches = new Map<T.Material, T.BufferGeometry[]>();
@@ -395,14 +471,8 @@ export class LabModels {
       const g: T.BufferGeometry = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
       g.applyMatrix4(new T.Matrix4().multiplyMatrices(inv, m.matrixWorld));
       let mat: T.Material = m.material;
-      if (
-        mat instanceof T.MeshStandardMaterial &&
-        mat !== this.steel &&
-        !mat.map &&
-        mat.metalness === 0 &&
-        mat.roughness === 0.56 &&
-        !mat.vertexColors
-      ) {
+      const batch = this.baked.get(mat);
+      if (batch && mat instanceof T.MeshStandardMaterial) {
         const count = g.getAttribute("position").count;
         const color = new T.BufferAttribute(new Float32Array(count * 3), 3);
         const shade = g.getAttribute("color");
@@ -411,7 +481,7 @@ export class LabModels {
           color.setXYZ(i, mat.color.r * ao, mat.color.g * ao, mat.color.b * ao);
         }
         g.setAttribute("color", color);
-        mat = this.solid;
+        mat = batch;
       }
       if (!batches.has(mat)) batches.set(mat, []);
       batches.get(mat)!.push(g);
@@ -427,10 +497,11 @@ export class LabModels {
   /** Include cached resources even if a baked batch replaced its source meshes. */
   dispose(geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()) {
     for (const g of this.geometries.values()) geometries.add(g);
-    for (const mat of [...this.paints.values(), this.solid, this.glass, this.lip, this.steel])
+    for (const mat of [...this.paints.values(), this.glass, this.lip, this.steel])
       materials.add(mat);
     this.geometries.clear();
     this.paints.clear();
+    this.baked.clear();
     disposeResources(geometries, materials);
   }
 }
@@ -439,8 +510,9 @@ export class LabModels {
 export function disposeResources(geometries: Set<T.BufferGeometry>, materials: Set<T.Material>) {
   const textures = new Set<T.Texture>();
   const images = new Set<ImageBitmap>();
-  for (const geometry of geometries) geometry.dispose();
+  for (const geometry of geometries) if (!isShared(geometry)) geometry.dispose();
   for (const material of materials) {
+    if (isShared(material)) continue;
     for (const value of Object.values(material)) {
       if (value instanceof T.Texture && !value.isRenderTargetTexture) textures.add(value);
     }
@@ -452,6 +524,7 @@ export function disposeResources(geometries: Set<T.BufferGeometry>, materials: S
     material.dispose();
   }
   for (const texture of textures) {
+    if (isShared(texture)) continue;
     if (typeof ImageBitmap !== "undefined" && texture.image instanceof ImageBitmap)
       images.add(texture.image);
     texture.dispose();
@@ -494,10 +567,21 @@ interface SampleProfile {
   glow?: number;
   dispatch?: string;
 }
+// The procedural samples and hand sockets were authored around a 455 mm vial.
+// Scale those together, leaving the outer pose group free for transfers.
+export const sampleScale = 0.28 / 0.455;
+function resized(profile: SampleProfile): SampleProfile {
+  const [lx, ly, rx, ry] = profile.grip;
+  return {
+    ...profile,
+    grip: [lx * sampleScale, ly * sampleScale, rx * sampleScale, ry * sampleScale],
+    mouth: profile.mouth * sampleScale,
+  };
+}
 const flask: SampleProfile = { grip: [-0.168, 0.102, 0.067, 0.366], mouth: 0.455, flask: true };
 const plate: SampleProfile = { grip: [-0.221, 0.04, 0.221, 0.04], mouth: 0.08 };
 const vial: SampleProfile = { grip: [-0.116, 0.088, 0.085, 0.352], mouth: 0.455 };
-const profiles: Record<string, SampleProfile> = {
+const authored: Record<string, SampleProfile> = {
   "": flask,
   extinguisher: vial,
   photoglow: { ...flask, glow: 0.54 },
@@ -519,8 +603,16 @@ const profiles: Record<string, SampleProfile> = {
   ir_profile: { grip: [-0.201, 0.027, 0.201, 0.027], mouth: 0.057, glow: 0.45 },
   nmr_spectrum: { grip: [-0.057, 0.131, 0.056, 0.384], mouth: 0.56 },
 };
+const profiles: Record<string, SampleProfile> = Object.fromEntries(
+  Object.entries(authored).map(([id, profile]) => [
+    id,
+    id === "extinguisher" ? profile : resized(profile),
+  ]),
+);
+const carriedFlask = resized(flask);
+const carriedVial = resized(vial);
 export function sampleProfile(id: string): SampleProfile {
-  return profiles[id] ?? (organicSamples.includes(id) ? flask : vial);
+  return profiles[id] ?? (organicSamples.includes(id) ? carriedFlask : carriedVial);
 }
 
 export function sampleRack(m: LabModels, parent: T.Object3D, items = organicSamples) {
@@ -534,8 +626,22 @@ export function sampleRack(m: LabModels, parent: T.Object3D, items = organicSamp
   return rack;
 }
 
+// Only the viewmodel changes fill levels and removes the cap. These handles
+// point at room-local transforms, never at the shared GLB or material cache.
+export function setSampleFill(sample: T.Group, amount: number, capped: boolean) {
+  const { cap, contents } = sample.userData as {
+    cap?: T.Group;
+    contents?: { fill: T.Group; bottom: number };
+  };
+  if (cap) cap.visible = capped;
+  if (contents) {
+    contents.fill.scale.y = Math.max(0.001, amount);
+    contents.fill.position.y = contents.bottom * (1 - contents.fill.scale.y);
+  }
+}
+
 // Flask pole to mouth is 159 mm in the upright LabReplica export.
-export const flaskScale = 0.455 / 0.159;
+export const flaskScale = 0.28 / 0.159;
 export const bulbHeight = flaskScale * 0.052;
 export const hornTip = new T.Vector3(-0.11, 0.545, 0.379);
 
@@ -544,11 +650,13 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
   const color = liquids[id] ?? "#adc5d1";
   if (id === "crystal") {
     const dish = group(sample);
-    dish.scale.setScalar(4.25);
+    dish.scale.setScalar(2.6);
     m.mountProp?.(dish, "petri");
     m.ring(dish, m.lip, 0, 0.0137, 0, 0.0442, 0.00072);
     m.ring(dish, m.lip, 0, 0.0014, 0, 0.044, 0.00068);
-    m.mountProp?.(group(sample, 0, 0.006, 0), "quartz");
+    const crystals = group(sample, 0, 0.004, 0);
+    crystals.scale.setScalar(2.6 / 4.25);
+    m.mountProp?.(crystals, "quartz");
   } else if (id === "extinguisher" && m.mountProp) {
     m.mountProp(sample, id);
   } else if (sampleProfile(id).flask) {
@@ -556,22 +664,30 @@ export function makeSample(m: LabModels, p: T.Object3D, id: string) {
     vessel.scale.setScalar(flaskScale);
     m.flask(vessel);
     if (id === "dispatchCrystal") {
-      const cargo = group(sample, 0, 0.048, 0);
-      cargo.scale.setScalar(0.67);
+      const cargo = group(sample, 0, 0.048 * sampleScale, 0);
+      cargo.scale.setScalar(0.67 * sampleScale);
       m.mountProp?.(cargo, "quartz");
     } else {
-      const fluid = m.fluid(sample, color, (y) => Math.sqrt(Math.max(0, 0.142 ** 2 - y * y)));
-      fluid.mesh.position.y = bulbHeight;
+      // The carry rig and insertion animation use the original local fill depths.
+      const bulb = group(sample, 0, bulbHeight, 0);
+      bulb.scale.setScalar(sampleScale);
+      const fluid = m.fluid(bulb, color, (y) => Math.sqrt(Math.max(0, 0.142 ** 2 - y * y)));
       fluid.fill(-0.142, 0.041);
       sample.userData.solution = fluid;
     }
-  } else if (sampleBuilders[id]) {
-    sampleBuilders[id](m, sample, color, id);
   } else {
-    m.tube(sample, m.glass, 0, 0.21, 0, 0.162, 0.42);
-    m.tube(sample, color, 0, 0.147, 0, 0.15, 0.27);
-    m.ring(sample, "#ebfaff", 0, 0.419, 0, 0.163, 0.012);
-    m.ring(sample, m.steel, 0, 0.02, 0, 0.155, 0.01);
+    const model = group(sample);
+    model.scale.setScalar(sampleScale);
+    if (sampleBuilders[id]) {
+      sampleBuilders[id](m, model, color, id);
+      sample.userData = model.userData;
+      model.userData = {};
+    } else {
+      m.tube(model, m.glass, 0, 0.21, 0, 0.162, 0.42);
+      m.tube(model, color, 0, 0.147, 0, 0.15, 0.27);
+      m.ring(model, "#ebfaff", 0, 0.419, 0, 0.163, 0.012);
+      m.ring(model, m.steel, 0, 0.02, 0, 0.155, 0.01);
+    }
   }
   if (!m.mountProp) m.bake(sample);
   return sample;
@@ -616,8 +732,10 @@ function makeCrucible(m: LabModels, sample: T.Group, color: string) {
   ]);
   m.ring(sample, "#a7907c", 0, 0.013, 0, 0.103, 0.007);
   const oxide = m.finish("oxide", { color, roughness: 0.97, flatShading: true });
+  const fill = group(sample);
+  sample.userData.contents = { fill, bottom: 0.184 };
   m.lathe(
-    sample,
+    fill,
     oxide,
     [
       [0.13, 0.185],
@@ -651,7 +769,9 @@ function makeDewar(m: LabModels, sample: T.Group, color: string) {
   m.tube(sample, color, 0, 0.22, 0, 0.127, 0.072);
   m.tube(sample, m.steel, 0, 0.401, 0, 0.093, 0.061);
   m.ring(sample, m.light("#b3f3ff"), 0, 0.377, 0, 0.091, 0.008);
-  m.tube(sample, color, 0, 0.444, 0, 0.08, 0.022);
+  const cap = group(sample);
+  sample.userData.cap = cap;
+  m.tube(cap, color, 0, 0.444, 0, 0.08, 0.022);
 }
 
 function makeBillet(m: LabModels, sample: T.Group, color: string, id: string) {
@@ -789,7 +909,9 @@ function makeCultureFlask(m: LabModels, sample: T.Group, color: string, id: stri
     [0.056, 0.428],
     [0, 0.428],
   ]);
-  m.lathe(vessel, m.solution(color), [
+  const fill = group(vessel);
+  sample.userData.contents = { fill, bottom: 0.009 };
+  m.lathe(fill, m.solution(color), [
     [0, 0.009],
     [0.117, 0.009],
     [0.136, 0.03],
@@ -798,8 +920,10 @@ function makeCultureFlask(m: LabModels, sample: T.Group, color: string, id: stri
     [0, 0.203],
   ]).renderOrder = 1;
   m.ring(vessel, m.lip, 0, 0.021, 0, 0.14, 0.006);
-  m.tube(vessel, culture ? "#19596c" : m.steel, 0, 0.418, 0, 0.074, 0.074);
-  m.ring(vessel, color, 0, 0.397, 0, 0.074, 0.005);
+  const cap = group(vessel);
+  sample.userData.cap = cap;
+  m.tube(cap, culture ? "#19596c" : m.steel, 0, 0.418, 0, 0.074, 0.074);
+  m.ring(cap, color, 0, 0.397, 0, 0.074, 0.005);
   m.graduations(vessel, 0.035, 0.153, () => 0.145);
 }
 
@@ -838,7 +962,9 @@ function makeMicrotube(m: LabModels, sample: T.Group, color: string, id: string)
       ],
     ).renderOrder = 1;
   } else {
-    m.lathe(sample, m.solution(color), [
+    const fill = group(sample);
+    sample.userData.contents = { fill, bottom: 0.008 };
+    m.lathe(fill, m.solution(color), [
       [0, 0.008],
       [0.013, 0.008],
       [0.058, 0.144],
@@ -848,16 +974,22 @@ function makeMicrotube(m: LabModels, sample: T.Group, color: string, id: string)
     m.box(sample, "#b9edfc", 0, 0.42, -0.086, 0.046, 0.019, 0.071, 0.007);
   }
   m.graduations(sample, 0.16, 0.366, () => r);
-  m.tube(sample, centrifuge ? "#205478" : "#bcf2fb", 0, 0.428, 0, r + 0.013, 0.054);
-  m.ring(sample, color, 0, 0.409, 0, r + 0.013, 0.005);
+  const cap = group(sample);
+  sample.userData.cap = cap;
+  m.tube(cap, centrifuge ? "#205478" : "#bcf2fb", 0, 0.428, 0, r + 0.013, 0.054);
+  m.ring(cap, color, 0, 0.409, 0, r + 0.013, 0.005);
 }
 
 function makeBufferBottle(m: LabModels, sample: T.Group, color: string) {
   m.box(sample, m.glass, 0, 0.161, 0, 0.248, 0.322, 0.216, 0.031);
-  m.box(sample, m.solution(color), 0, 0.119, 0, 0.228, 0.218, 0.196, 0.022).renderOrder = 1;
+  const fill = group(sample);
+  sample.userData.contents = { fill, bottom: 0.01 };
+  m.box(fill, m.solution(color), 0, 0.119, 0, 0.228, 0.218, 0.196, 0.022).renderOrder = 1;
   m.tube(sample, m.lip, 0, 0.346, 0, 0.073, 0.063);
-  m.tube(sample, "#43366f", 0, 0.413, 0, 0.086, 0.084);
-  m.ring(sample, color, 0, 0.381, 0, 0.086, 0.006);
+  const cap = group(sample);
+  sample.userData.cap = cap;
+  m.tube(cap, "#43366f", 0, 0.413, 0, 0.086, 0.084);
+  m.ring(cap, color, 0, 0.381, 0, 0.086, 0.006);
   m.box(sample, "#f8f9fe", 0, 0.173, 0.109, 0.151, 0.075, 0.002);
   m.box(sample, color, 0, 0.193, 0.111, 0.126, 0.012, 0.002);
 }
@@ -921,12 +1053,16 @@ function makeVial(m: LabModels, sample: T.Group, color: string, id: string) {
     [neck, 0.41],
     [0, 0.41],
   ]);
-  m.tube(sample, m.solution(color), 0, 0.131, 0, r - 0.007, 0.236).renderOrder = 1;
+  const fill = group(sample);
+  sample.userData.contents = { fill, bottom: 0.013 };
+  m.tube(fill, m.solution(color), 0, 0.131, 0, r - 0.007, 0.236).renderOrder = 1;
   m.ring(sample, m.lip, 0, 0.012, 0, r, 0.005);
   m.graduations(sample, 0.045, 0.291, () => r);
-  m.tube(sample, crimp ? m.steel : "#1f2b3b", 0, 0.418, 0, neck + 0.012, 0.074);
-  m.tube(sample, crimp ? "#273347" : color, 0, 0.455, 0, neck * 0.62, 0.003);
-  m.ring(sample, crimp ? m.steel : color, 0, 0.388, 0, neck + 0.012, 0.005);
+  const cap = group(sample);
+  sample.userData.cap = cap;
+  m.tube(cap, crimp ? m.steel : "#1f2b3b", 0, 0.418, 0, neck + 0.012, 0.074);
+  m.tube(cap, crimp ? "#273347" : color, 0, 0.455, 0, neck * 0.62, 0.003);
+  m.ring(cap, crimp ? m.steel : color, 0, 0.388, 0, neck + 0.012, 0.005);
   if (id === "gc_report") {
     m.tube(sample, m.steel, 0, 0.077, 0, r + 0.005, 0.154);
     m.tube(sample, m.light(color), 0, 0.124, 0, r + 0.006, 0.026);

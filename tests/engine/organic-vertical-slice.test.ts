@@ -26,14 +26,14 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     );
   });
 
-  it("is completable to at least 1 star by the headless guidance bot", () => {
+  it("completes all 5 curated experiments via headless guidance bot", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     startWorld(world, []);
     const dt = 1 / 30;
-    const maxSteps = Math.ceil((LEVEL_ORGANIC_01.duration + 2) / dt);
+    const maxSteps = Math.ceil(160 / dt);
     let thinkCooldown = 0;
 
-    for (let step = 0; step < maxSteps && world.mode === "running"; step++) {
+    for (let step = 0; step < maxSteps && !world.researchCompleted; step++) {
       const p1 = world.players[0]!;
       thinkCooldown -= dt;
       if (thinkCooldown <= 0 && p1.route.length === 0 && world.guidance.targetStationId) {
@@ -42,13 +42,13 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
         if (!(targetStation?.kind === "processor" && targetStation.left > 0)) {
           commandGoToStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, "p1", targetId, []);
         }
-        thinkCooldown = 0.25;
+        thinkCooldown = 0.2;
       }
       stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, dt);
     }
 
-    expect(world.mode).toBe("ended");
-    expect(world.completed).toBeGreaterThanOrEqual(4);
+    expect(world.researchCompleted).toBe(true);
+    expect(world.completed).toBeGreaterThanOrEqual(5);
     expect(computeStars(world.score, LEVEL_ORGANIC_01.goals)).toBeGreaterThanOrEqual(1);
   });
 
@@ -111,13 +111,13 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     ).toBe(true);
     expect(world.spills[0]?.color).toBe(ORGANIC_DISCIPLINE.items.amber!.pourColor);
 
-    // Wait out stun and throw catalyst into open aisle -> shatters into a violet spill
+    // Wait out stun and throw catalyst into open SE plaza aisle -> shatters into a violet spill
     expect(p1.stun).toBe(0);
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "catalyst", events);
     const prevSpills = world.spills.length;
-    p1.x = 0;
-    p1.y = 1.3;
-    p1.face = 4;
+    p1.x = 2.8;
+    p1.y = 1.6;
+    p1.face = 0; // south toward empty SE corner
     expect(throwHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, events)).toBe(true);
     const shatterEvents: SimEvent[] = [];
     for (let i = 0; i < 30; i++) {
@@ -151,17 +151,17 @@ describe("Stage 01 Organic Synthesis vertical slice", () => {
     }
     expect(p2!.hand).toBe("crude");
 
-    // Precision throw +10 crossing 1-star threshold (280) emits starEarned
-    world.score = 275;
+    // Precision throw +10 crossing 1-star threshold (220) emits starEarned
+    world.score = 215;
     p1!.hand = "crude";
-    p1!.x = -3.0;
-    p1!.y = -0.2;
+    p1!.x = -3.4;
+    p1!.y = -0.85;
     commandThrowToStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, "p1", "extractor", events);
     const loadEvents: SimEvent[] = [];
     for (let i = 0; i < 30; i++) {
       loadEvents.push(...stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 30));
     }
-    expect(world.score).toBe(285);
+    expect(world.score).toBe(225);
     expect(loadEvents.some((e) => e.type === "starEarned" && e.stars === 1)).toBe(true);
   });
 });

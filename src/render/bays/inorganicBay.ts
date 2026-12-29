@@ -1,3 +1,4 @@
+import { wallDetails, thermalStation, cryoManifold } from "./inorganicDetails.ts";
 import * as T from "three";
 import type { StationState } from "../../engine/types.ts";
 import { group } from "../labModels.ts";
@@ -54,28 +55,29 @@ type Animate = (
 
 export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
   id: "inorganic",
-  cameraClearance: { glovebox: 1.45 },
+  mountWall: wallDetails,
   roomTheme: {
     sunColor: "#f4f9ff",
-    sunIntensity: 1.55,
+    sunIntensity: 2.8,
     fillColor: "#89caff",
-    fillIntensity: 0.82,
+    fillIntensity: 0.31,
     hemiColor: "#e4efff",
     groundColor: "#9eaebe",
-    hemiIntensity: 0.54,
+    hemiIntensity: 0.34,
     bounceColor: "#d9edff",
-    bounceIntensity: 3.8,
+    bounceIntensity: 1.86,
     fogColor: "#cedbe9",
     windowTint: "#ebf5ff",
     wallColor: "#8f9cae",
     floorTint: "#e6effb",
-    counterTint: "#202630",
+    counterTint: "#d7e1ef",
     cabinetColor: "#cfd5de",
-    trimColor: "#e85d2a",
+    trimColor: "#43484c",
     guideColor: "#e85d2a",
   },
 
   mountRoomProps(ctx) {
+    cryoManifold(ctx);
     const { scene, southWall, loadGlbInto, captureJoint, setJointValue } = ctx;
     for (const [id, color] of [
       ["furnace", "#ff6728"],
@@ -83,26 +85,42 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
     ] as const) {
       const pos = ctx.level.lab?.positions[id];
       if (!pos) continue;
-      const pool = new T.PointLight(color, 6.4, 4.5);
+      const pool = new T.PointLight(color, 3.6, 3.65);
       pool.position.set(pos[0], 2.58, pos[1] + 0.42);
       scene.add(pool);
     }
 
-    for (const s of [-1, 1]) {
-      loadGlbInto(group(scene, s * 5.45, 1, 3.78), "tap.glb", 0.58, Math.PI);
-      loadGlbInto(
-        group(scene, s * 4.99, counterHeight, -1.93),
-        "rack.glb",
-        0.31,
-        (-s * Math.PI) / 2,
-      );
-      loadGlbInto(group(scene, s * 1.85, counterHeight, -3.71), "balance.glb", 0.57, -s * 0.2);
-    }
+    loadGlbInto(group(scene, -5.16, counterHeight, -1.76), "rack.glb", 0.18, Math.PI / 2);
+    const bx = -0.85,
+      bz = -3.65;
+    loadGlbInto(group(scene, bx, counterHeight, bz), "balance.glb", 0.35, 0.2);
+    ctx.addPropPickBox(
+      "analytical_balance",
+      "analytical_balance",
+      "精密分析天平",
+      bx,
+      counterHeight,
+      bz,
+      0.55,
+      0.45,
+      0.55,
+    );
 
     // The service aisle runs from the rear cabinet pulls (4.394) to the
     // inside wall (5.275). Keep the freezer full height with a shallow case.
+    ctx.addPropPickBox(
+      "ult_freezer",
+      "ult_freezer",
+      "-80℃ 超低温冰箱",
+      5.48,
+      0,
+      4.83,
+      0.98,
+      2.18,
+      0.78,
+    );
     const freezer = group(southWall, 5.48, 0, 4.83);
-    freezer.scale.z = 0.72;
+    freezer.scale.z = 0.66;
     loadGlbInto(freezer, "ult_freezer.glb", 2.18, Math.PI, (root) => {
       const led = illuminatedFinish(ctx, root, "StatusGreenLed");
       if (!led) return;
@@ -112,15 +130,31 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         led.emissiveIntensity = 1.5 + 0.9 * Math.sin(2.2 * t);
       });
     });
-    loadGlbInto(group(southWall, -5.42, 0, 4.82), "stool.glb", 0.61, -0.36);
-    loadGlbInto(
-      group(southWall, -4.69, counterHeight, 3.36),
-      "fire_sand_bucket.glb",
+    ctx.addPropPickBox(
+      "fire_sand_bucket",
+      "fire_sand_bucket",
+      "消防砂桶",
+      -4.77,
+      counterHeight,
+      3.36,
+      0.51,
       0.56,
-      Math.PI,
+      0.38,
     );
+    loadGlbInto(group(scene, -4.77, counterHeight, 3.36), "fire_sand_bucket.glb", 0.56, Math.PI);
 
-    const rack = group(scene, 5.56, counterHeight, -2.25);
+    ctx.addPropPickBox(
+      "gas_cylinder",
+      "gas_cylinder",
+      "惰性保护气瓶组",
+      6.04,
+      counterHeight,
+      -2.22,
+      0.6,
+      1.52,
+      0.6,
+    );
+    const rack = group(scene, 6.04, counterHeight, -2.22);
     loadGlbInto(rack, "gas_cylinder.glb", 1.52, -0.68, (root) => {
       const upper = captureJoint(root, "upper_link", [0, 0, 1], "revolute");
       const outer = captureJoint(root, "outer_link", [0, 0, 1], "revolute");
@@ -143,6 +177,7 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       setup: (root: T.Group) => Animate,
       parent = base,
     ) => {
+      thermalStation(ctx, base, id, rotation);
       let animate: Animate | undefined;
       let closeDelay = 0;
       ctx.loadGlbInto(
@@ -181,10 +216,9 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       ctx.buildAuxiliaryPanels(base, spec, pos, "dial");
       // Leave the rear dial clear and keep the drop-down door above the peninsula.
       const slot = group(base, 0, 0, -0.035);
-      slot.scale.z = 0.8;
       mount(
         "muffle_furnace.glb",
-        0.78,
+        0.64,
         0,
         (root) => {
           const door = captureJoint(root, "door_link", [1, 0, 0], "revolute");
@@ -290,6 +324,7 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         const inlet = group(root, 0, 0.624, 0);
         ctx.registerInlet(id, inlet);
         const frost = m.finish("dewar frost", {
+          envMapIntensity: 1.85,
           color: "#a8e8ff",
           emissive: "#38bdf8",
           roughness: 0.23,
@@ -441,10 +476,10 @@ export const INORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       // The RF cleaner is wider than the side tray. Keep its rubber feet
       // inside the lip and leave room for the status LED at the rear corner.
       const slot = group(base, -0.06);
-      slot.scale.set(0.75, 1, 0.82);
+      slot.scale.x = 0.91;
       mount(
         "plasma_cleaner.glb",
-        0.58,
+        0.44,
         Math.PI / 2,
         (root) => {
           const door = captureJoint(root, "chamber_door", [0, -1, 0], "revolute");

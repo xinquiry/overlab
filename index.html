@@ -7,7 +7,7 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#cfd6dd" />
-    <meta name="description" content="OVERLAB 胡闹实验室 · 实时 3D 交互式实验室合作游戏" />
+    <meta name="description" content="OVERLAB 胡闹实验室 · 实时 3D 电影级交互式实验室沙盒" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -20,12 +20,30 @@
   <body>
     <div id="rotate">请横屏游玩以获得完整 3D 实验台视野</div>
 
-    <div id="loading">
+    <div id="loading" aria-live="polite">
       <div class="loading-card">
-        <span class="loading-kicker">LABREPLICA · INTERACTIVE 3D</span>
-        <h2>OVERLAB · 胡闹实验室</h2>
+        <span class="loading-kicker">LABREPLICA · INTERACTIVE 3D SANDBOX</span>
+        <div class="loading-brand">
+          <h2>OVERLAB</h2>
+          <span class="loading-sep" aria-hidden="true"></span>
+          <span class="loading-cn">胡闹实验室</span>
+        </div>
+        <div class="loading-meta">
+          <p id="loading-text">加载 3D 精密仪器...</p>
+          <span id="loading-pct">0%</span>
+        </div>
         <div class="loading-track"><i id="loading-fill"></i></div>
-        <p id="loading-text">正在初始化 3D 实验室...</p>
+      </div>
+    </div>
+
+    <div id="bay-transition" hidden aria-live="polite">
+      <div class="bt-card">
+        <div class="bt-head">
+          <span id="bt-bay">BAY 01</span>
+          <span id="bt-pct">0%</span>
+        </div>
+        <div class="bt-track"><i id="bt-fill"></i></div>
+        <p id="bt-text">加载 3D 精密仪器...</p>
       </div>
     </div>
 
@@ -33,21 +51,66 @@
       <div id="floor">
         <canvas id="lab-3d"></canvas>
         <div id="dusk"></div>
+        <div id="alert-vignette"></div>
+        <div id="slip-flash" aria-hidden="true"></div>
+        <div id="damage-flash" aria-hidden="true"></div>
         <div id="interactions"></div>
+        <div id="fp-reticle" hidden aria-hidden="true">
+          <span class="fp-ring"></span>
+          <span class="fp-dot"></span>
+          <span class="fp-caption" id="fp-caption" hidden></span>
+        </div>
       </div>
 
-      <div id="tickets"></div>
+      <aside id="checklist" aria-label="实验清单"></aside>
 
       <div id="stats">
-        <div class="stat" id="time"></div>
-        <div class="stat" id="points"></div>
+        <div class="stat damage-stat" id="damage-box">
+          <div class="damage-row">
+            <span class="stat-label">定损</span>
+            <span id="damage-value">¥0</span>
+          </div>
+          <div id="alert-stars" class="alert-stars" aria-label="警戒星级"></div>
+        </div>
+        <div class="stat integrity-stat" id="integrity-box">
+          <div class="integrity-head">
+            <span id="integrity-label">完好</span>
+            <span id="integrity-value">100%</span>
+          </div>
+          <div class="integrity-track"><i id="integrity-fill"></i></div>
+        </div>
+        <div class="stat hp-stat" id="hp-box">
+          <div class="hp-head">
+            <span class="hp-label">生命</span>
+            <span id="hp-status" class="hp-status" hidden></span>
+            <span id="hp-value">100</span>
+          </div>
+          <div class="hp-track"><i id="hp-fill"></i></div>
+        </div>
+        <button id="finish-session" class="hud-pill hud-pill-primary">结算报告</button>
+        <button id="reset-lab" class="hud-pill" title="恢复整洁实验室">重置</button>
         <button id="pause" class="round" aria-label="暂停"></button>
         <button id="sound" class="round" aria-label="声音"></button>
       </div>
 
-      <div id="challenge" hidden aria-live="polite"></div>
+      <div id="incident-feed" aria-live="polite"></div>
+      <div id="milestone-banner" hidden aria-live="polite"></div>
       <div id="bay-status" hidden aria-live="polite"></div>
-      <div id="combo" hidden></div>
+      <div id="recovery-overlay" hidden aria-live="assertive"></div>
+      <div id="inspect-banner" hidden role="status" aria-live="polite">
+        <span class="ib-text"
+          >🔍 检视模式 · 点击任意仪器/设施查看说明 · 按 <kbd>I</kbd> 或
+          <kbd>Esc</kbd> 返回操作</span
+        >
+        <button id="inspect-exit" class="ib-exit" type="button">退出</button>
+      </div>
+      <aside
+        id="instrument-manual"
+        class="manual-popover"
+        hidden
+        role="dialog"
+        aria-label="仪器使用说明书"
+      ></aside>
 
       <div id="dock">
         <div id="left-dock">
@@ -56,9 +119,48 @@
         </div>
         <div id="tip" hidden role="status"></div>
         <div id="right">
+          <button
+            id="inspect-toggle"
+            class="secondary"
+            type="button"
+            aria-pressed="false"
+            title="切换检视模式 · 点击任意仪器/设施查看说明 (I)"
+          ></button>
+          <button
+            id="capture-shot"
+            class="secondary dock-icon"
+            aria-label="截取纯净 PNG"
+            title="截取纯净 PNG 画面"
+          ></button>
+          <button id="hud-toggle" class="secondary" title="纯净视角 · 隐藏界面 (P)"></button>
           <button id="help" class="secondary"></button>
         </div>
       </div>
+
+      <div id="photo-hud" hidden aria-live="polite">
+        <div class="photo-pill" id="photo-pill">
+          <span class="photo-pill-text"
+            >纯净视角 · 按 <kbd>P</kbd> 恢复界面 · 按 <kbd>C</kbd> 截图</span
+          >
+          <div class="photo-pill-actions">
+            <button
+              id="photo-capture"
+              class="photo-btn"
+              type="button"
+              aria-label="截取纯净 PNG"
+              title="截取纯净 PNG (C)"
+            ></button>
+            <button
+              id="photo-exit"
+              class="photo-btn"
+              type="button"
+              aria-label="恢复界面"
+              title="恢复界面 (P)"
+            ></button>
+          </div>
+        </div>
+      </div>
+      <div id="photo-toast" hidden role="status" aria-live="polite"></div>
 
       <div id="shade" class="shade-layer" hidden>
         <section class="panel" id="panel" role="dialog" aria-modal="true"></section>
@@ -72,13 +174,18 @@
               <span class="sf-divider" aria-hidden="true"></span>
               <span class="sf-title-cn">胡闹实验室</span>
             </div>
-            <span class="sf-kicker">LABREPLICA · INTERACTIVE 3D LABORATORY</span>
           </div>
-          <div class="sf-orbit-hint">拖动 360° 环视 · 滚轮缩放 · 实时 3D 渲染</div>
+          <div class="sf-orbit-hint">拖动 360° 环视 · 滚轮缩放 · 点击仪器查看说明书</div>
           <div class="sf-top-actions">
-            <button id="sf-stars" class="sf-chip" title="查看全部实验舱进度与存档"></button>
+            <button id="sf-stars" class="sf-chip" title="查看全部实验舱结题与定损档案"></button>
             <button id="sf-suit" class="sf-chip" title="切换洁净室防护服配色"></button>
             <button id="sf-mode" class="sf-chip" title="切换游玩模式"></button>
+            <button
+              id="sf-clean-view"
+              class="sf-chip sf-icon"
+              aria-label="纯净视角"
+              title="纯净视角 · 隐藏界面 (P)"
+            ></button>
             <button id="sf-sound" class="sf-chip sf-icon" aria-label="声音"></button>
           </div>
         </header>
@@ -86,47 +193,22 @@
         <section class="sf-bottom">
           <div class="sf-hero-card">
             <div class="sf-hero-meta">
-              <span id="sf-hero-pill" class="sf-pill">BAY 01 · LIVE</span>
-              <span id="sf-hero-best" class="sf-pill sf-pill-dim">120S · 第三人称 / 自由 3D</span>
+              <span id="sf-hero-pill" class="sf-pill">BAY 01 · 阳光有机合成室</span>
+              <span id="sf-hero-best" class="sf-pill sf-pill-dim">5项实验 / 自由破坏</span>
             </div>
-            <h3 id="sf-stage-title">有机合成舱</h3>
-            <p id="sf-stage-desc">
-              液液萃取、加热酯化、减压旋蒸与光氧化还原催化。按
-              <kbd>F</kbd> 或右键隔台抛投，小心减压暴沸与热台起火。
-            </p>
+            <p id="sf-stage-desc">老实做完 5 项精密实验，或彻底放飞把这里掀翻。</p>
             <div class="sf-cta-row">
               <button id="sf-launch" class="sf-primary"></button>
-              <div class="sf-keys">
-                <span><kbd>WASD</kbd> 移动</span>
-                <span><kbd>空格</kbd> 互动</span>
-                <span><kbd>F</kbd> 抛物</span>
-                <span><kbd>V</kbd> 视角</span>
-              </div>
+              <button
+                id="sf-manual"
+                class="sf-ghost"
+                type="button"
+                title="打开实验手册与操作说明 (H)"
+              ></button>
             </div>
           </div>
 
-          <nav class="sf-bays" id="sf-bays" aria-label="选择实验舱">
-            <button class="sf-bay active" data-bay="organic-01">
-              <div class="sf-bay-head"><em>01</em><span class="sf-bay-status live">LIVE</span></div>
-              <strong>有机合成舱</strong>
-              <small>萃取 · 旋蒸 · 光催化 · 机械臂</small>
-            </button>
-            <button class="sf-bay" data-bay="inorganic-02">
-              <div class="sf-bay-head"><em>02</em><span class="sf-bay-status live">LIVE</span></div>
-              <strong>无机极温室</strong>
-              <small>高温烧结 · 液氮淬冷 · 手套箱 · 等离子</small>
-            </button>
-            <button class="sf-bay" data-bay="bio-03">
-              <div class="sf-bay-head"><em>03</em><span class="sf-bay-status live">LIVE</span></div>
-              <strong>生物荧光间</strong>
-              <small>自动移液 · 电动 qPCR · 离心 · 荧光成像</small>
-            </button>
-            <button class="sf-bay" data-bay="robot-04">
-              <div class="sf-bay-head"><em>04</em><span class="sf-bay-status live">LIVE</span></div>
-              <strong>智控机械臂舱</strong>
-              <small>双臂协同 · 核磁 NMR · HPLC · 龙门 GC</small>
-            </button>
-          </nav>
+          <nav class="sf-bays" id="sf-bays" aria-label="选择实验舱"></nav>
         </section>
       </div>
     </main>

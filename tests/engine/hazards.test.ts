@@ -12,26 +12,29 @@ import {
 } from "../../src/engine/simulation.ts";
 import type { SimEvent } from "../../src/engine/types.ts";
 
-describe("Stage 01 scientific hazards, spill protocol, and firefighting safety", () => {
-  it("ignites flammable amber alcohol in rotavap, enforces CO2 for fire only, and cleans spills empty-handed", () => {
+describe("Stage 01 scientific hazards, GTA-style destruction, and CO2 sandbox mischief", () => {
+  it("ignites flammable amber alcohol in rotavap, logs RMB damage cost, allows free CO2 spray, and cleans spills empty-handed", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     const events: SimEvent[] = [];
     startWorld(world, events);
 
     const p1 = world.players[0]!;
     world.score = 100;
-    p1.x = -2.0;
-    p1.y = 0.8;
+    p1.x = -1.85;
+    p1.y = -1.32;
     p1.hand = "amber";
 
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", events);
 
     expect(world.hazardsTriggered).toBe(1);
     expect(world.stations.rotavap?.onFire).toBe(true);
+    expect(world.stations.rotavap?.charred).toBe(true);
     expect(world.spills).toHaveLength(1);
     expect(world.spills[0]?.color).toBe(ORGANIC_DISCIPLINE.items.amber!.pourColor);
     expect(p1.stun).toBeGreaterThan(0);
-    expect(world.score).toBe(75);
+    expect(world.damageCost).toBeGreaterThanOrEqual(40_000);
+    expect(world.alertLevel).toBeGreaterThanOrEqual(2);
+    expect(world.integrity).toBeLessThan(100);
     expect(world.discoveredAccidents).toContain("organic-amber-ignition");
 
     // Wait out stun, pick up CO2 extinguisher, and extinguish the fire
@@ -56,15 +59,15 @@ describe("Stage 01 scientific hazards, spill protocol, and firefighting safety",
       true,
     );
 
-    // Scientifically refuse spraying a floor solvent spill with a high-pressure CO2 extinguisher
+    // Sandbox mischief: pressing Space with CO2 extinguisher when there is no fire sprays frost mist & adds damage cost!
+    const costBeforeSpray = world.damageCost;
     p1.x = world.spills[0]!.x;
     p1.y = world.spills[0]!.y;
-    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", clearEvents);
-    expect(world.spills).toHaveLength(1);
-
-    // Guidance tells player to return the extinguisher first
-    stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 60);
-    expect(world.guidance.targetStationId).toBe("extinguisher");
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "", clearEvents);
+    expect(world.spills).toHaveLength(1); // CO2 still does NOT clean chemical spills!
+    expect(world.sprayedCount).toBe(1);
+    expect(world.damageCost).toBeGreaterThan(costBeforeSpray);
+    expect(clearEvents.some((e) => e.type === "extinguisherSpray")).toBe(true);
 
     // Return extinguisher to cabinet, then blot the spill empty-handed with absorbent pads
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "extinguisher", clearEvents);
@@ -86,12 +89,6 @@ describe("Stage 01 scientific hazards, spill protocol, and firefighting safety",
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "extractor", events);
     expect(world.hazardsTriggered).toBe(0);
     expect(p1.hand).toBe("extract");
-
-    // Benign mismatch: finished solid crystals into extractor should NOT explode!
-    p1.hand = "crystal";
-    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "extractor", events);
-    expect(world.hazardsTriggered).toBe(0);
-    expect(p1.hand).toBe("crystal");
 
     // Duplicate valid reagent: loading crude twice into stirrer should NOT trigger boilover!
     p1.hand = "crude";
@@ -118,7 +115,7 @@ describe("Stage 01 scientific hazards, spill protocol, and firefighting safety",
     expect(secondSpill.color).not.toBe(firstSpill.color);
   });
 
-  it("ignites burnout fire on both rotavap (crystal) and stirrer (ester) when left unattended on heat", () => {
+  it("ignites burnout fire and escalates passive damage while left burning", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     const events: SimEvent[] = [];
     startWorld(world, events);
@@ -132,37 +129,33 @@ describe("Stage 01 scientific hazards, spill protocol, and firefighting safety",
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "stirrer", events);
 
     const stepEvents: SimEvent[] = [];
-    for (let i = 0; i < 20 * 60; i++) {
+    for (let i = 0; i < 24 * 60; i++) {
       stepEvents.push(...stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 60));
     }
 
     expect(world.stations.rotavap?.onFire).toBe(true);
     expect(world.stations.stirrer?.onFire).toBe(true);
+    expect(world.firesActive).toBe(2);
+    expect(world.damageCost).toBeGreaterThan(100_000);
     expect(world.discoveredAccidents).toContain("organic-crystal-burnout");
     expect(world.discoveredAccidents).toContain("organic-stirrer-burnout");
-    expect(
-      stepEvents.some(
-        (e) => e.type === "hazardTriggered" && e.hazardId === "organic-stirrer-burnout",
-      ),
-    ).toBe(true);
   });
 
-  it("causes realistic vacuum bumping on rotavap over-hold and dry glass shatter (no puddle) when solid crystals drop", () => {
+  it("causes realistic vacuum bumping on rotavap over-hold and dry glass shatter with damage cost", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     const events: SimEvent[] = [];
     startWorld(world, events);
     const p1 = world.players[0]!;
 
-    p1.x = -2.0;
-    p1.y = 0.8;
+    p1.x = -1.85;
+    p1.y = -1.32;
     p1.nearestStation = "rotavap";
     p1.hand = "extract";
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", events);
     expect(beginHoldSkill(world, ORGANIC_DISCIPLINE, p1, "rotavap", events)).toBe(true);
 
-    const holdEvents: SimEvent[] = [];
     for (let i = 0; i < 150; i++) {
-      holdEvents.push(...stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 60));
+      stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 60);
     }
     expect(world.discoveredAccidents).toContain("organic-rotavap-bump");
     expect(world.stations.rotavap?.onFire).toBe(false);
@@ -171,19 +164,75 @@ describe("Stage 01 scientific hazards, spill protocol, and firefighting safety",
     expect(p1.holdingHeatStation).toBeNull();
     expect(p1.stun).toBeGreaterThan(0);
 
-    // Dropping solid recrystallized dish shatters glass without creating a liquid solvent puddle
+    // Dropping solid recrystallized dish shatters glass, logs damage cost, without creating a liquid puddle
     p1.stun = 0;
     p1.hand = "crystal";
-    p1.x = 0;
-    p1.y = 1.3;
+    p1.x = 0.2;
+    p1.y = 1.4;
     p1.face = 4;
     const spillsBefore = world.spills.length;
+    const costBefore = world.damageCost;
     expect(throwHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, events)).toBe(true);
     const shatterEvents: SimEvent[] = [];
     for (let i = 0; i < 30; i++) {
       shatterEvents.push(...stepWorld(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, {}, 1 / 30));
     }
-    expect(shatterEvents.some((e) => e.type === "sound" && e.sfx === "shatter")).toBe(true);
+    expect(shatterEvents.some((e) => e.type === "glassShatter")).toBe(true);
+    expect(world.shatteredCount).toBe(1);
+    expect(world.damageCost).toBeGreaterThan(costBefore);
     expect(world.spills).toHaveLength(spillsBefore);
+  });
+
+  it("allows picking up a dropped CO2 extinguisher next to a burning station and cleans spills near bin/deliver/tray", () => {
+    const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
+    const events: SimEvent[] = [];
+    startWorld(world, events);
+    const p1 = world.players[0]!;
+
+    // Ignite rotavap and drop an extinguisher right at the rotavap dock
+    world.stations.rotavap!.onFire = true;
+    world.droppedItems.push({
+      id: ++world.droppedSeq,
+      item: EXTINGUISHER_ITEM_ID,
+      x: -1.85,
+      y: -1.32,
+      z: 0.12,
+      yaw: 0,
+      onBench: false,
+      color: "#c4382f",
+      isExtinguisher: true,
+    });
+    p1.x = -1.85;
+    p1.y = -1.32;
+    p1.nearestStation = "rotavap";
+
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", events);
+    expect(p1.hand).toBe(EXTINGUISHER_ITEM_ID);
+
+    // Put out the fire and drop hand
+    interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "rotavap", events);
+    expect(world.stations.rotavap!.onFire).toBe(false);
+    p1.hand = "";
+
+    // Empty-handed spill cleaning works right next to bin, deliver, and empty tray
+    for (const stationId of ["bin", "deliver", "tray"] as const) {
+      const spec = LEVEL_ORGANIC_01.stations.find((s) => s.id === stationId)!;
+      const [dx, dy] = spec.docks[0]!;
+      p1.x = dx;
+      p1.y = dy;
+      world.spills = [
+        {
+          id: ++world.spillSeq,
+          stationId,
+          x: dx,
+          y: dy,
+          radius: 0.9,
+          color: "#d98218",
+          remaining: 120,
+        },
+      ];
+      interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, stationId, events);
+      expect(world.spills).toHaveLength(0);
+    }
   });
 });

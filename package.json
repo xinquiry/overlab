@@ -12,6 +12,9 @@
     "prepare": "vp config"
   },
   "dependencies": {
+    "cannon-es": "^0.20.0",
+    "n8ao": "^2.1.2",
+    "postprocessing": "^6.39.6",
     "three": "0.180.0"
   },
   "devDependencies": {

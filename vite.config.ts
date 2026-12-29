@@ -33,6 +33,8 @@ export default defineConfig(({ mode }) => ({
           groups: [
             { name: "three-core", test: /three\/build\/three\.core\.js/ },
             { name: "three-webgl", test: /three\/build\/three\.module\.js/ },
+            { name: "physics", test: /cannon-es/ },
+            { name: "postfx", test: /postprocessing|n8ao/ },
           ],
         },
       },

@@ -6,11 +6,17 @@ export const INORGANIC_DISCIPLINE: DisciplineDefinition = {
   tagline: "高温马弗烧结、液氮深冷淬火、双口惰性手套箱与射频等离子退火 — 严控温差，严防热震起火",
   accentColor: "#e85d2a",
   safetySummary:
-    "液氮冷媒误入高温烧结炉会引发剧烈热震爆裂；炽热陶瓷坯体误入手套箱会破坏惰性气氛并起火；烧结炉升温过急或成品久置炉内会过热起火。起火时取 CO₂ 灭火器扑灭；地面冷凝液与粉尘残液请空手靠近按空格用吸附棉清理。",
+    "液氮冷媒误入高温烧结炉会引发剧烈热震爆裂；炽热陶瓷坯体误入手套箱会破坏惰性气氛并起火；烧结炉升温过急或成品久置炉内会过热起火。起火时取 CO₂ 灭火器扑灭；地面冷凝液与粉尘残液请空手靠近按 E 用吸附棉清理。",
   items: {
     precursor: { id: "precursor", name: "陶瓷前驱粉", icon: "precursor", pourColor: "#c27d52" },
-    dopant: { id: "dopant", name: "稀土掺杂剂", icon: "dopant", pourColor: "#34d399" },
-    ln2: { id: "ln2", name: "液氮冷媒", icon: "ln2", pourColor: "#38bdf8" },
+    dopant: {
+      id: "dopant",
+      name: "稀土掺杂剂",
+      icon: "dopant",
+      pourColor: "#34d399",
+      toxic: true,
+    },
+    ln2: { id: "ln2", name: "液氮冷媒", icon: "ln2", pourColor: "#38bdf8", toxic: true },
     ceramic: {
       id: "ceramic",
       name: "烧结陶瓷坯",
@@ -49,7 +55,7 @@ export const INORGANIC_DISCIPLINE: DisciplineDefinition = {
     cryo_dewar: {
       kind: "window",
       verb: "精准淬冷",
-      hint: "白线进入最佳冷浴窗口时按空格或点击，平稳完成超导相变",
+      hint: "白线进入最佳冷浴窗口时按 E 或点击，平稳完成超导相变",
       low: 0.34,
       high: 0.66,
       cycleSeconds: 2.7,
@@ -57,13 +63,13 @@ export const INORGANIC_DISCIPLINE: DisciplineDefinition = {
     glovebox: {
       kind: "mash",
       verb: "惰气置换",
-      hint: "连按空格或点击 3 次，加速手套箱氩气置换与压锭成型",
+      hint: "连按 E 或点击 3 次，加速手套箱氩气置换与压锭成型",
       taps: 3,
     },
     plasma: {
       kind: "mash",
       verb: "射频激发",
-      hint: "连按空格或点击 3 次，提升射频辉光功率加速退火晶化",
+      hint: "连按 E 或点击 3 次，提升射频辉光功率加速退火晶化",
       taps: 3,
     },
   },

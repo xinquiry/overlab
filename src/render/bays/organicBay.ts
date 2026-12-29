@@ -1,4 +1,5 @@
 import * as T from "three";
+import { instrumentReadout, exhaust, wallDetails } from "./organicDetails.ts";
 import { group, liquids } from "../labModels.ts";
 import { counterHeight } from "../labRoom.ts";
 import type { StationState } from "../../engine/types.ts";
@@ -10,49 +11,74 @@ type Impulse = ReturnType<BayRenderContext["getStationImpulse"]>;
 
 export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
   id: "organic",
-  cameraClearance: { rotavap: 2.47, stirrer: 2.22 },
+  mountWall: wallDetails,
   roomTheme: {
-    sunColor: "#fff2dd",
-    sunIntensity: 2.15,
+    sunColor: "#ffdbab",
+    sunIntensity: 4.25,
     fillColor: "#d6e6f7",
-    fillIntensity: 0.58,
+    fillIntensity: 0.28,
     hemiColor: "#f2f6fb",
     groundColor: "#b6afa4",
-    hemiIntensity: 0.52,
+    hemiIntensity: 0.32,
     bounceColor: "#f3faff",
-    bounceIntensity: 6.3,
+    bounceIntensity: 1.8,
     fogColor: "#d4dde4",
     windowTint: "#ffffff",
     wallColor: "#d0d4d4",
     floorTint: "#ffffff",
     counterTint: "#ffffff",
-    cabinetColor: "#c7c5ba",
+    cabinetColor: "#adbcc0",
     trimColor: "#262b32",
     guideColor: "#1b8a7a",
   },
-  mountRoomProps({ scene: room, southWall: south, loadGlbInto }) {
-    for (const s of [-1, 1]) {
-      const sx = s * 5.45;
-      loadGlbInto(group(room, sx, 1.0, 3.94), "tap.glb", 0.58, Math.PI);
-      loadGlbInto(
-        group(room, s * 4.91, counterHeight, -1.74),
-        "rack.glb",
-        0.31,
-        (-s * Math.PI) / 2,
-      );
-      loadGlbInto(group(room, s * 1.85, counterHeight, -3.71), "balance.glb", 0.57, -s * 0.2);
-      loadGlbInto(group(south, s * 5.48, 0, 4.826), "refrigerator.glb", 2.34, Math.PI);
-    }
-    // Corner workstations
-    for (const s of [-1, 1]) {
-      const hoodSlot = group(room, s * 5.42, counterHeight, -3.52);
-      loadGlbInto(hoodSlot, "fume_hood.glb", 1.52, s < 0 ? 0.35 : -0.35);
-    }
+  mountRoomProps(ctx) {
+    const { scene: room, southWall: south, loadGlbInto } = ctx;
+    loadGlbInto(group(room, 5.82, counterHeight, -2.21), "rack.glb", 0.18, -Math.PI / 2);
+    const bx = -1.7,
+      bz = -3.65;
+    loadGlbInto(group(room, bx, counterHeight, bz), "balance.glb", 0.35, 0.2);
+    ctx.addPropPickBox(
+      "analytical_balance",
+      "analytical_balance",
+      "精密分析天平",
+      bx,
+      counterHeight,
+      bz,
+      0.55,
+      0.45,
+      0.55,
+    );
+    loadGlbInto(group(south, 5.48, 0, 4.83), "refrigerator.glb", 2.05, Math.PI);
+    ctx.addPropPickBox(
+      "refrigerator",
+      "refrigerator",
+      "实验室冷藏柜",
+      5.48,
+      0,
+      4.83,
+      1.04,
+      2.05,
+      0.8,
+    );
 
-    // Architectural lab potted plant + realistic rolling laboratory stool
-    const plant = group(room, -5.55, counterHeight, 1.95);
+    const hoodSlot = group(room, -5.42, counterHeight, -3.64);
+    exhaust(ctx, hoodSlot);
+    loadGlbInto(hoodSlot, "fume_hood.glb", 1.42, 0.18);
+    ctx.addPropPickBox(
+      "fume_hood",
+      "fume_hood",
+      "通风橱",
+      -5.42,
+      counterHeight,
+      -3.64,
+      1.4,
+      1.42,
+      1.25,
+    );
+
+    // Architectural lab potted plant
+    const plant = group(room, -5.89, counterHeight, 2.13);
     loadGlbInto(plant, "plant.glb", 0.87);
-    loadGlbInto(group(room, 3.99, 0, 1.84), "stool.glb", 0.61, -0.36);
   },
 
   buildProcessorStation(ctx, spec, base, _anchor, [x, z], updateCommon) {
@@ -104,6 +130,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       y = 0.036,
     ) => {
       let animate: ReturnType<typeof setup> | undefined;
+      const show = instrumentReadout(m, base, file, rotation);
       ctx.loadGlbInto(
         base,
         file + ".glb",
@@ -119,18 +146,13 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         const st = w.stations[station];
         if (!st) return;
         updateCommon(st, dt, t);
-        animate?.(
-          st,
-          dt,
-          t,
-          ctx.computeCharge(w, st, spec),
-          w.mode === "ready",
-          ctx.getStationImpulse(station),
-        );
+        const amount = ctx.computeCharge(w, st, spec);
+        show(st, t, w.mode === "ready", amount);
+        animate?.(st, dt, t, amount, w.mode === "ready", ctx.getStationImpulse(station));
       });
     };
     if (spec.stationType === "rotavap") {
-      instrument("rotavap", 1.28, 0, (root) => {
+      instrument("rotavap", 0.94, 0, (root) => {
         const lift = captureJoint(root, "head_link", [0, 1, 0], "prismatic");
         const spindle = captureJoint(root, "spindle_link", [0.8, -0.6, 0], "continuous");
         const dial = captureJoint(root, "speed_link", [0, 0, 1], "continuous");
@@ -212,7 +234,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
             dt,
           );
           angle += rpm * dt;
-          const pct = st.ready ? 1 : busy ? 1 - st.left / st.duration : preview ? 0.42 : 0;
+          const pct = st.ready ? 1 : busy ? 1 - st.left / st.duration : preview ? 0.22 : 0;
           setJointValue(spindle, angle);
           // A successful vacuum release sets ready immediately. Keep the flask up
           // until collection, while an unattended batch stays in the bath.
@@ -235,7 +257,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
           const crystal = liquids[st.out || "crystal"]!;
           const growth = smooth(pct, 0.52, 1);
           const top = -0.054 + 0.077 * amount * (1 - 0.94 * pct);
-          film.tint(feedColor, crystal, growth ** 2);
+          film.tint(feedColor, crystal, growth ** 2, preview ? 0.52 : 0.16);
           film.fill(-0.054, top, 0.011 * insert);
           surge(insert, top - 0.011 * insert ** 4, Math.sqrt(0.055 ** 2 - top ** 2));
           precipitate.visible = growth > 0;
@@ -283,7 +305,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         emissiveIntensity: 0,
       });
       ctx.registerDisposableMat(lamp);
-      instrument("photoreactor", 0.84, 0, (root) => {
+      instrument("photoreactor", 0.64, 0, (root) => {
         const head = captureJoint(root, "crosshead_link", [0, 1, 0], "prismatic");
         const keys = ["left", "right", "outlet"].map((key) =>
           captureJoint(root, key + "_link", [1, 0, 0], "revolute"),
@@ -309,6 +331,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         // A single open shell carries twelve shafts of light. Fade both ends
         // and the spaces between emitters to keep the vial readable through it.
         const uv = glow("#7850ff");
+        uv.color.multiplyScalar(3.7);
         uv.side = T.DoubleSide;
         uv.forceSinglePass = true;
         uv.vertexColors = true;
@@ -357,8 +380,8 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
           uv.opacity = Math.min(1, power);
           photoglow.visible = st.ready || assist > 0;
           core.opacity = Math.min(1, 0.35 + beat * 0.45 + flash);
-          light.intensity = 0.46 * power;
-          lamp.emissiveIntensity = 3 * power;
+          light.intensity = 0.85 * power;
+          lamp.emissiveIntensity = 8 * power;
           if (assist > 0) {
             const p = light.getWorldPosition(worldPoint);
             ctx.vfx.emitElectricArc(station, p.x, p.y, p.z, dt, "#a78bfa", 2.4 * assist);
@@ -366,7 +389,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
         };
       });
     } else if (spec.stationType === "stirrer") {
-      instrument("stirrer", 1.19, -Math.PI / 2, (root) => {
+      instrument("stirrer", 0.72, -Math.PI / 2, (root) => {
         const dials = ["control1_link", "control2_link"].map((key) =>
           captureJoint(root, key, [0, 0.894, 0.447], "revolute"),
         );
@@ -447,13 +470,16 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
       });
     } else if (spec.stationType === "extractor") {
       // Raise both rails above the collection beaker, leaving a clear drip gap.
-      const deck = group(base);
-      m.contact(deck, 0, 0, 0.53, 0.53).position.y = 0.037;
-      for (const side of [-1, 1])
-        m.box(deck, m.steel, 0, 0.116, side * 0.223, 0.24, 0.16, 0.101, 0.01);
+      const height = 0.6;
+      const scale = height / 0.3112; // Measured rail assembly, cup base at local y = -0.063.
+      const riser = 0.063 * scale;
+      const deck = group(base, 0, 0.037, 0);
+      m.contact(deck, 0, 0, 0.41, 0.41);
+      for (const rail of [-0.097, 0.079])
+        m.box(deck, m.steel, 0, riser / 2, -rail * scale, 0.184, riser, 0.078, 0.008);
       instrument(
         "extractor",
-        0.78,
+        height,
         Math.PI / 2,
         (root) => {
           // The GLB batches the funnel glass with the static rail assembly.
@@ -576,7 +602,7 @@ export const ORGANIC_BAY_PLUGIN: BayRenderPlugin = {
             completion(assist, 0.03 + 0.024 * (1 - assist), 0.068);
           };
         },
-        0.196,
+        0.037 + riser,
       );
     }
     return true;
