@@ -10,13 +10,23 @@ import {
   commandGoToStation,
   computeGuidance,
   createWorld,
+  dropHeldItem,
   emptyInput,
   interactAtStation,
+  pickupNearbyDroppedItem,
+  rinseAtSink,
   startWorld,
   stepWorld,
+  throwHeldItem,
   useHeldTool,
 } from "../../src/engine/simulation.ts";
-import type { DisciplineDefinition, LevelDefinition, SimEvent } from "../../src/engine/types.ts";
+import type {
+  DisciplineDefinition,
+  LevelDefinition,
+  PortalKind,
+  SimEvent,
+  SoundEffectId,
+} from "../../src/engine/types.ts";
 import { validateLevel } from "../../src/engine/validation.ts";
 
 function createScienceTestDiscipline(): DisciplineDefinition {
@@ -357,7 +367,15 @@ describe("Phase 1: multi-room spatial architecture, science mechanics & alert-on
     const toggleEvents: SimEvent[] = [];
     interactAtStation(world, level, discipline, p1, "fume_switch", toggleEvents);
     expect(world.stations.fume_switch!.safetyEnabled).toBe(true);
-    expect(toggleEvents.some((e) => e.type === "sound" && e.sfx === "switch")).toBe(true);
+    expect(toggleEvents.some((e) => e.type === "sound" && e.sfx === "safety_on")).toBe(true);
+
+    // Toggle safety_control OFF and back ON to verify safety_off + safety_on cues
+    const offEvents: SimEvent[] = [];
+    interactAtStation(world, level, discipline, p1, "fume_switch", offEvents);
+    expect(world.stations.fume_switch!.safetyEnabled).toBe(false);
+    expect(offEvents.some((e) => e.type === "sound" && e.sfx === "safety_off")).toBe(true);
+    interactAtStation(world, level, discipline, p1, "fume_switch", []);
+    expect(world.stations.fume_switch!.safetyEnabled).toBe(true);
 
     // 2. Load sample into requiresBalance centrifuge -> pauses in needsBalance = true
     const loadEvents: SimEvent[] = [];
@@ -368,12 +386,13 @@ describe("Phase 1: multi-room spatial architecture, science mechanics & alert-on
     expect(world.stations.centrifuge!.out).toBe("spun");
     expect(computeGuidance(world, level, discipline).targetStationId).toBe("centrifuge");
 
-    // Empty-handed interact inserts counterbalance tube and starts timer
+    // Empty-handed interact inserts counterbalance tube and starts timer with balance_lock SFX
     const balEvents: SimEvent[] = [];
     interactAtStation(world, level, discipline, p1, "centrifuge", balEvents);
     expect(world.stations.centrifuge!.needsBalance).toBe(false);
     expect(world.stations.centrifuge!.left).toBeCloseTo(1.5, 4);
     expect(world.message.text).toBe("已放入对称配平管并合盖启动！");
+    expect(balEvents.some((e) => e.type === "sound" && e.sfx === "balance_lock")).toBe(true);
 
     // Finish centrifuge and collect `spun`
     for (let i = 0; i < 110; i++) {
@@ -411,6 +430,7 @@ describe("Phase 1: multi-room spatial architecture, science mechanics & alert-on
           e.summary.includes("1735"),
       ),
     ).toBe(true);
+    expect(signOffEvents.some((e) => e.type === "sound" && e.sfx === "analysis_report")).toBe(true);
     expect(signOffEvents.some((e) => e.type === "experimentCompleted")).toBe(true);
     expect(signOffEvents.some((e) => e.type === "researchComplete")).toBe(true);
 
@@ -497,21 +517,26 @@ describe("Phase 1: multi-room spatial architecture, science mechanics & alert-on
 
     // Scoop fire_sand from sand_bucket and extinguish the metal fire cleanly
     p1.hand = "";
-    interactAtStation(world, level, discipline, p1, "sand_bucket", []);
+    const scoopEvents: SimEvent[] = [];
+    interactAtStation(world, level, discipline, p1, "sand_bucket", scoopEvents);
     expect(p1.hand).toBe(SAND_ITEM_ID);
     expect(world.stations.sand_bucket!.stock).toBe(5);
+    expect(scoopEvents.some((e) => e.type === "sound" && e.sfx === "sand_scoop")).toBe(true);
 
     const sandEvents: SimEvent[] = [];
     expect(useHeldTool(world, level, discipline, p1, sandEvents)).toBe(true);
     expect(world.stations.ftir!.onFire).toBe(false);
     expect(world.stations.ftir!.fireKind).toBeUndefined();
     expect(sandEvents.some((e) => e.type === "hazardCleared" && e.stationId === "ftir")).toBe(true);
+    expect(sandEvents.some((e) => e.type === "sound" && e.sfx === "sand_douse")).toBe(true);
 
-    // fire_sand also extinguishes ordinary chemical fires via E
+    // fire_sand also extinguishes ordinary chemical fires via E with sand_douse SFX
     world.stations.ftir!.onFire = true;
     world.stations.ftir!.fireKind = "chemical";
-    interactAtStation(world, level, discipline, p1, "ftir", []);
+    const chemSandEvents: SimEvent[] = [];
+    interactAtStation(world, level, discipline, p1, "ftir", chemSandEvents);
     expect(world.stations.ftir!.onFire).toBe(false);
+    expect(chemSandEvents.some((e) => e.type === "sound" && e.sfx === "sand_douse")).toBe(true);
 
     // Return fire_sand to sand_bucket restores stock
     interactAtStation(world, level, discipline, p1, "sand_bucket", []);
@@ -567,7 +592,7 @@ describe("Phase 1: multi-room spatial architecture, science mechanics & alert-on
     expect(world.droppedItems.some((d) => d.item === EXTINGUISHER_ITEM_ID)).toBe(true);
     expect(magEvents.some((e) => e.type === "itemDropped" && e.isExtinguisher)).toBe(true);
     expect(magEvents.some((e) => e.type === "blastImpulse")).toBe(true);
-    expect(magEvents.some((e) => e.type === "sound" && e.sfx === "explosion")).toBe(true);
+    expect(magEvents.some((e) => e.type === "sound" && e.sfx === "mag_pull")).toBe(true);
     expect(magEvents.some((e) => e.type === "shake")).toBe(true);
     expect(world.incidents[world.incidents.length - 1]?.kind).toBe("magnetic");
     expect(world.incidents[world.incidents.length - 1]?.severity).toBe(75);
@@ -604,5 +629,264 @@ describe("Phase 1: multi-room spatial architecture, science mechanics & alert-on
     expect(world.lockdownTriggered).toBe(true);
     expect(world.damageCost).toBe(0);
     expect(events.some((e) => e.type === "lockdownTriggered" && e.alertPoints === 220)).toBe(true);
+  });
+
+  it("emits portal-kind-matched door open/close SFX once per transition with hysteresis, no spam, both orientations, and P1/P2 co-op support", () => {
+    const discipline = createScienceTestDiscipline();
+    const baseLevel = createMultiRoomAnalysisLevel();
+    const cases: {
+      kind: PortalKind;
+      orientation: "x" | "z";
+      openSfx: SoundEffectId;
+      closeSfx: SoundEffectId;
+    }[] = [
+      {
+        kind: "sliding-glass",
+        orientation: "z",
+        openSfx: "door_glass_open",
+        closeSfx: "door_glass_close",
+      },
+      {
+        kind: "fire-door",
+        orientation: "z",
+        openSfx: "door_fire_open",
+        closeSfx: "door_fire_close",
+      },
+      {
+        kind: "airlock",
+        orientation: "x",
+        openSfx: "door_airlock_open",
+        closeSfx: "door_airlock_close",
+      },
+      {
+        kind: "mag-shield",
+        orientation: "x",
+        openSfx: "door_mag_open",
+        closeSfx: "door_mag_close",
+      },
+    ];
+
+    for (const tc of cases) {
+      const level: LevelDefinition = {
+        ...baseLevel,
+        lab: {
+          ...baseLevel.lab!,
+          rooms: [
+            {
+              id: "prep-room",
+              name: "前处理室",
+              minX: -6,
+              maxX: 6,
+              minZ: -4,
+              maxZ: 4,
+              height: 3.8,
+              role: "prep",
+            },
+          ],
+          portals: [
+            {
+              id: `portal-${tc.kind}`,
+              x: 0,
+              z: 0,
+              orientation: tc.orientation,
+              width: 1.8,
+              kind: tc.kind,
+              fromRoom: "prep-room",
+              toRoom: "prep-room",
+              walkable: true,
+            },
+            {
+              id: "hatch-nonwalkable",
+              x: 0,
+              z: 0,
+              orientation: tc.orientation,
+              width: 1.0,
+              kind: "pass-through",
+              fromRoom: "prep-room",
+              toRoom: "prep-room",
+              walkable: false,
+            },
+          ],
+        },
+      };
+
+      const world = createWorld(level, discipline, { controlMode: "coop-local" });
+      const portalId = `portal-${tc.kind}`;
+      expect(world.doorOpen[portalId]).toBe(0);
+      expect(world.doorDesiredOpen[portalId]).toBe(false);
+      expect(world.doorOpen["hatch-nonwalkable"]).toBeUndefined();
+      expect(world.doorDesiredOpen["hatch-nonwalkable"]).toBeUndefined();
+
+      // While mode === "ready", stepping emits zero door sounds even if standing at the portal
+      const [p1, p2] = world.players;
+      p1!.x = 0;
+      p1!.y = 0;
+      expect(stepWorld(world, level, discipline, {}, 1 / 60)).toEqual([]);
+      expect(world.doorOpen[portalId]).toBe(0);
+
+      // Start world with both players well outside the 2.15m close threshold -> zero sounds
+      p1!.x = -4;
+      p1!.y = 0;
+      p2!.x = 4;
+      p2!.y = 0;
+      startWorld(world, []);
+      expect(stepWorld(world, level, discipline, {}, 1 / 60)).toEqual([]);
+
+      // Approach from negative side along portal normal -> opens ONCE (< 1.85m)
+      if (tc.orientation === "z") {
+        p1!.x = -1.5;
+        p1!.y = 0;
+      } else {
+        p1!.x = 0;
+        p1!.y = -1.5;
+      }
+      const openEvents: SimEvent[] = [];
+      for (let i = 0; i < 20; i++) {
+        openEvents.push(...stepWorld(world, level, discipline, {}, 1 / 60));
+      }
+      expect(openEvents.filter((e) => e.type === "sound" && e.sfx === tc.openSfx)).toHaveLength(1);
+      expect(openEvents.some((e) => e.type === "sound" && e.sfx === tc.closeSfx)).toBe(false);
+      expect(world.doorOpen[portalId]).toBe(1);
+
+      // Hover inside hysteresis deadband (2.0m, between 1.85m and 2.15m) -> stays open, ZERO spam!
+      if (tc.orientation === "z") {
+        p1!.x = -2.0;
+        p1!.y = 0;
+      } else {
+        p1!.x = 0;
+        p1!.y = -2.0;
+      }
+      const deadbandEvents: SimEvent[] = [];
+      for (let i = 0; i < 15; i++) {
+        deadbandEvents.push(...stepWorld(world, level, discipline, {}, 1 / 60));
+      }
+      expect(deadbandEvents.filter((e) => e.type === "sound")).toEqual([]);
+      expect(world.doorOpen[portalId]).toBe(1);
+
+      // Move beyond 2.15m -> closes ONCE and reaches 0 cleanly (never stuck half-open)
+      if (tc.orientation === "z") {
+        p1!.x = -3.0;
+        p1!.y = 0;
+      } else {
+        p1!.x = 0;
+        p1!.y = -3.0;
+      }
+      const closeEvents: SimEvent[] = [];
+      for (let i = 0; i < 30; i++) {
+        closeEvents.push(...stepWorld(world, level, discipline, {}, 1 / 60));
+      }
+      expect(closeEvents.filter((e) => e.type === "sound" && e.sfx === tc.closeSfx)).toHaveLength(
+        1,
+      );
+      expect(world.doorOpen[portalId]).toBe(0);
+
+      // Now P2 approaches from the opposite (+positive) side -> opens ONCE for P2!
+      if (tc.orientation === "z") {
+        p2!.x = 1.4;
+        p2!.y = 0;
+      } else {
+        p2!.x = 0;
+        p2!.y = 1.4;
+      }
+      const p2OpenEvents: SimEvent[] = [];
+      for (let i = 0; i < 20; i++) {
+        p2OpenEvents.push(...stepWorld(world, level, discipline, {}, 1 / 60));
+      }
+      expect(p2OpenEvents.filter((e) => e.type === "sound" && e.sfx === tc.openSfx)).toHaveLength(
+        1,
+      );
+      expect(world.doorOpen[portalId]).toBe(1);
+    }
+  });
+
+  it("supports full fire_sand lifecycle (drop, pickup, throw, empty-bucket guidance), analysis sign-off while holding a reagent, multi-room void drop rejection, and sink rinse", () => {
+    const discipline = createScienceTestDiscipline();
+    const level = createMultiRoomAnalysisLevel();
+    const world = createWorld(level, discipline, { controlMode: "coop-local" });
+    startWorld(world, []);
+    const [p1, p2] = world.players;
+
+    // 1. Full fire_sand lifecycle: scoop -> drop (G) -> pickup -> throw (F) -> pickup -> return
+    p1!.x = -2.5;
+    p1!.y = -1.5;
+    interactAtStation(world, level, discipline, p1!, "sand_bucket", []);
+    expect(p1!.hand).toBe(SAND_ITEM_ID);
+
+    // Drop fire_sand with G -> lands as droppedItem with sand color
+    expect(dropHeldItem(world, level, discipline, p1!, [], false)).toBe(true);
+    expect(p1!.hand).toBe("");
+    const droppedSand = world.droppedItems.find((d) => d.item === SAND_ITEM_ID);
+    expect(droppedSand).toBeDefined();
+    expect(droppedSand?.color).toBe("#d9b775");
+
+    // Empty sand bucket + metal fire -> guidance directs player to pick up dropped fire_sand
+    world.stations.sand_bucket!.stock = 0;
+    world.stations.ftir!.onFire = true;
+    world.stations.ftir!.fireKind = "metal";
+    expect(computeGuidance(world, level, discipline).text).toContain("捡回场内的消防黄沙");
+
+    // Pick up dropped fire_sand -> teammate guidance recognizes sand possession
+    expect(pickupNearbyDroppedItem(world, discipline, p1!, [])).toBe(true);
+    expect(p1!.hand).toBe(SAND_ITEM_ID);
+    world.activePlayerId = "p2";
+    expect(computeGuidance(world, level, discipline).text).toContain("队友");
+    world.activePlayerId = "p1";
+
+    // Throw fire_sand with F -> delegates to physical drop, then pick back up and extinguish
+    expect(throwHeldItem(world, level, discipline, p1!, [])).toBe(true);
+    expect(p1!.hand).toBe("");
+    expect(world.droppedItems.some((d) => d.item === SAND_ITEM_ID)).toBe(true);
+    expect(pickupNearbyDroppedItem(world, discipline, p1!, [])).toBe(true);
+    expect(p1!.hand).toBe(SAND_ITEM_ID);
+
+    p1!.x = 2.8;
+    p1!.y = 2.0;
+    p1!.nearestStation = "ftir";
+    const douseEvents: SimEvent[] = [];
+    expect(useHeldTool(world, level, discipline, p1!, douseEvents)).toBe(true);
+    expect(world.stations.ftir!.onFire).toBe(false);
+    expect(douseEvents.some((e) => e.type === "sound" && e.sfx === "sand_douse")).toBe(true);
+
+    // Return fire_sand to sand_bucket
+    interactAtStation(world, level, discipline, p1!, "sand_bucket", []);
+    expect(p1!.hand).toBe("");
+    expect(world.stations.sand_bucket!.stock).toBe(1);
+
+    // 2. Analysis sign-off succeeds even while player holds a non-tool reagent (without discarding hand)
+    p1!.hand = "sample";
+    world.stations.ftir!.ready = true;
+    world.stations.ftir!.activeRecipeId = "spectrum";
+    world.stations.ftir!.out = "spectrum";
+    const analysisEvents: SimEvent[] = [];
+    interactAtStation(world, level, discipline, p1!, "ftir", analysisEvents);
+    expect(p1!.hand).toBe("sample");
+    expect(world.stations.ftir!.ready).toBe(false);
+    expect(analysisEvents.some((e) => e.type === "analysisSignedOff")).toBe(true);
+    expect(analysisEvents.some((e) => e.type === "sound" && e.sfx === "analysis_report")).toBe(
+      true,
+    );
+
+    // 3. Precision drop into the L-shaped exterior void (x > 0, z < 0) is rejected cleanly
+    p1!.x = -0.5;
+    p1!.y = -2.0;
+    const voidDropOk = dropHeldItem(world, level, discipline, p1!, [], false, {
+      x: 1.0,
+      y: -2.0,
+      z: 0,
+      onBench: false,
+    });
+    expect(voidDropOk).toBe(false);
+    expect(p1!.hand).toBe("sample");
+
+    // 4. Emergency sink rinsing heals burn/toxic and emits airshower rinse SFX
+    p2!.hp = 45;
+    p2!.burnTimer = 2.0;
+    p2!.toxicTimer = 1.5;
+    const rinseEvents: SimEvent[] = [];
+    expect(rinseAtSink(world, p2!, rinseEvents)).toBe(true);
+    expect(p2!.hp).toBe(p2!.maxHp);
+    expect(p2!.burnTimer).toBe(0);
+    expect(p2!.toxicTimer).toBe(0);
+    expect(rinseEvents.some((e) => e.type === "sound" && e.sfx === "airshower")).toBe(true);
   });
 });

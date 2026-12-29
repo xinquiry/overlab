@@ -561,7 +561,11 @@ export function dropHeldItem(
 
     const room = getRoomClampBounds(level);
     const outOfRoom =
-      target.x < room.minX || target.x > room.maxX || target.y < room.minY || target.y > room.maxY;
+      target.x < room.minX ||
+      target.x > room.maxX ||
+      target.y < room.minY ||
+      target.y > room.maxY ||
+      (Boolean(level.lab?.rooms?.length) && !isInsideRoomUnion(level, target.x, target.y, 0.05));
     const hitPartition = hitsSolidPartitionAt(level, target.x, target.y);
 
     if (hitPartition || outOfRoom) {

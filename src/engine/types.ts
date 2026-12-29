@@ -627,7 +627,22 @@ export type SoundEffectId =
   | "alarm"
   | "slip"
   | "clatter"
-  | "decant";
+  | "decant"
+  | "door_glass_open"
+  | "door_glass_close"
+  | "door_fire_open"
+  | "door_fire_close"
+  | "door_airlock_open"
+  | "door_airlock_close"
+  | "door_mag_open"
+  | "door_mag_close"
+  | "safety_on"
+  | "safety_off"
+  | "sand_scoop"
+  | "sand_douse"
+  | "balance_lock"
+  | "analysis_report"
+  | "mag_pull";
 
 export type SimEvent =
   | { type: "sound"; sfx: SoundEffectId }
@@ -876,6 +891,8 @@ export interface WorldState {
   incidents: IncidentEntry[];
   /** Walkable door portal open fraction (0 = closed, 1 = open) */
   doorOpen: Record<string, number>;
+  /** Hysteresis latch tracking whether each walkable portal is currently commanded open */
+  doorDesiredOpen: Record<string, boolean>;
   /** Physical items dropped or placed freely anywhere in the laboratory */
   droppedItems: DroppedItemState[];
   /** Active order projections synchronized with incomplete checklist experiments */

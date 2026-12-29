@@ -2,7 +2,7 @@ import type { SoundEngine } from "../audio/soundEngine.ts";
 import { CHARACTERS, getCharacter } from "../content/characters/index.ts";
 import { DISCIPLINES } from "../content/disciplines/index.ts";
 import { LEVELS } from "../content/levels/index.ts";
-import { boundedPosition, isBlocked } from "../engine/navigation.ts";
+import { isBlocked } from "../engine/navigation.ts";
 import {
   assistStation,
   beginHoldSkill,
@@ -16,6 +16,7 @@ import {
   EXTINGUISHER_ITEM_ID,
   finishSession,
   interactAtStation,
+  isInsideRoomUnion,
   isInSkillZone,
   pickupDroppedItemById,
   pickupNearbyDroppedItem,
@@ -420,17 +421,22 @@ export class StageScene {
     if (!pick || pick.kind !== "surface") return null;
 
     const dist = Math.hypot(pick.x - player.x, pick.y - player.y);
-    const halfW = this.level.lab?.roomSize
-      ? this.level.lab.roomSize.width / 2 - 0.25
-      : this.level.bounds.maxX + 1.6;
-    const halfD = this.level.lab?.roomSize
-      ? this.level.lab.roomSize.depth / 2 - 0.25
-      : this.level.bounds.maxY + 1.6;
-    const inRoom =
-      pick.x >= Math.min(this.level.bounds.minX - 0.8, -halfW) &&
-      pick.x <= Math.max(this.level.bounds.maxX + 0.8, halfW) &&
-      pick.y >= Math.min(this.level.bounds.minY - 0.8, -halfD) &&
-      pick.y <= Math.max(this.level.bounds.maxY + 0.8, halfD);
+    let inRoom: boolean;
+    if (this.level.lab?.rooms && this.level.lab.rooms.length > 0) {
+      inRoom = isInsideRoomUnion(this.level, pick.x, pick.y, 0.05);
+    } else {
+      const halfW = this.level.lab?.roomSize
+        ? this.level.lab.roomSize.width / 2 - 0.25
+        : this.level.bounds.maxX + 1.6;
+      const halfD = this.level.lab?.roomSize
+        ? this.level.lab.roomSize.depth / 2 - 0.25
+        : this.level.bounds.maxY + 1.6;
+      inRoom =
+        pick.x >= Math.min(this.level.bounds.minX - 0.8, -halfW) &&
+        pick.x <= Math.max(this.level.bounds.maxX + 0.8, halfW) &&
+        pick.y >= Math.min(this.level.bounds.minY - 0.8, -halfD) &&
+        pick.y <= Math.max(this.level.bounds.maxY + 0.8, halfD);
+    }
     const surfaceValid =
       inRoom &&
       !this.hitsSolidPartition(pick.x, pick.y) &&
@@ -502,7 +508,7 @@ export class StageScene {
   private performSinkRinse(anchor: Vec2 | null): void {
     if (this.world.mode !== "running") return;
     const activePlayer = this.world.players.find((p) => p.id === this.world.activePlayerId);
-    if (!activePlayer) return;
+    if (!activePlayer || activePlayer.recoveringTimer > 0) return;
     const dist = anchor ? Math.hypot(anchor.x - activePlayer.x, anchor.y - activePlayer.y) : 0;
     if (!anchor || dist <= 2.4) {
       const events: SimEvent[] = [];
@@ -518,9 +524,8 @@ export class StageScene {
       }
       return;
     }
-    const floorPos = boundedPosition(anchor.x, anchor.y, this.level.bounds, this.level.obstacles);
     this.pendingSinkRinsePos = { x: anchor.x, y: anchor.y };
-    commandWalkToFloor(this.world, this.level, activePlayer.id, floorPos);
+    commandWalkToFloor(this.world, this.level, activePlayer.id, anchor);
     this.sound.play("pop");
   }
 
