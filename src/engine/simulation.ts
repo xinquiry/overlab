@@ -1,13 +1,21 @@
 import {
   clearHazardWithExtinguisher,
+  clearHazardWithSand,
   clearNearbySpills,
   damagePlayer,
   findStationHazardByTrigger,
   findWrongInputHazard,
-  recordDestruction,
+  recordAlertIncident,
   triggerHazard,
 } from "./hazards.ts";
-import { boundedPosition, clamp, distance, floorToStage } from "./navigation.ts";
+import {
+  boundedPosition,
+  clamp,
+  distance,
+  findRoomAt,
+  floorToStage,
+  isPortalWalkable,
+} from "./navigation.ts";
 import type {
   ControlMode,
   DisciplineDefinition,
@@ -35,6 +43,7 @@ import {
 } from "./guidance.ts";
 import {
   EXTINGUISHER_ITEM_ID,
+  SAND_ITEM_ID,
   advancePlayerMotion,
   canAct,
   clearDecanting,
@@ -51,6 +60,7 @@ import {
   pickupDroppedItemById,
   pickupNearbyDroppedItem,
   pushDroppedItem,
+  roomInteriorBounds,
   say,
   stationFloorPos,
   triggerJumpOrClimb,
@@ -63,6 +73,7 @@ export { canAssistStation, computeGuidance, computeSkillValue, isInSkillZone } f
 export {
   COUNTER_HEIGHT,
   EXTINGUISHER_ITEM_ID,
+  SAND_ITEM_ID,
   clearDecanting,
   dropHeldItem,
   emptyInput,
@@ -71,6 +82,7 @@ export {
   getAimVector,
   hitsBenchCabinet,
   hitsSolidPartition,
+  isInsideRoomUnion,
   pickupDroppedItemById,
   pickupNearbyDroppedItem,
   rinseAtSink,
@@ -159,7 +171,9 @@ export function createWorld(
         ? (spec.initialStock ?? 6)
         : spec.kind === "extinguisher"
           ? (spec.initialStock ?? 1)
-          : 0;
+          : spec.kind === "sand_bucket"
+            ? (spec.initialStock ?? 6)
+            : 0;
     stations[spec.id] = {
       id: spec.id,
       kind: spec.kind,
@@ -175,13 +189,23 @@ export function createWorld(
       flashUntil: 0,
       stash: "",
       onFire: false,
+      fireKind: undefined,
       burnTimer: 0,
       fireBurnAccum: 0,
       charred: false,
       damageCount: 0,
       stock: initialStock,
       maxStock: initialStock,
+      safetyEnabled: spec.kind === "safety_control" ? (spec.initialSafetyEnabled ?? false) : false,
+      needsBalance: false,
     };
+  }
+
+  const doorOpen: Record<string, number> = {};
+  for (const portal of level.lab?.portals ?? []) {
+    if (isPortalWalkable(portal)) {
+      doorOpen[portal.id] = 0;
+    }
   }
 
   const experiments = (
@@ -241,6 +265,7 @@ export function createWorld(
     focusOrderId: null,
     experiments,
     researchCompleted: false,
+    alertPoints: 0,
     damageCost: 0,
     alertLevel: 0,
     integrity: 100,
@@ -251,6 +276,7 @@ export function createWorld(
     firesActive: 0,
     lockdownTriggered: false,
     incidents: [],
+    doorOpen,
     droppedItems: [],
     orders,
     players,
@@ -277,6 +303,7 @@ export function createWorld(
 
   for (const p of world.players) {
     p.nearestStation = findNearestStation(p, level);
+    p.currentRoomId = findRoomAt(level.lab?.rooms, p.x, p.y)?.id ?? "";
   }
   world.guidance = computeGuidance(world, level, discipline);
   return world;
@@ -379,18 +406,99 @@ function finishProcessor(
   events.push({ type: "sound", sfx: manual ? "boost" : "ding" });
 
   const skill = station.stationType ? discipline.stationSkills[station.stationType] : undefined;
+  const activeRecipe =
+    (station.activeRecipeId ? discipline.recipes[station.activeRecipeId] : undefined) ??
+    discipline.recipes[station.out];
+  const isAnalysis = activeRecipe?.mode === "analysis";
   if (manual) {
     world.boosts++;
     if (actingPlayer) actingPlayer.bump = 0.22;
-    say(world, `${skill?.verb ?? "加速"}成功！再按一次取走`, "good", 1.3, events);
+    say(
+      world,
+      isAnalysis
+        ? `${skill?.verb ?? "加速"}成功！按 E 签发检测报告`
+        : `${skill?.verb ?? "加速"}成功！再按一次取走`,
+      "good",
+      1.3,
+      events,
+    );
   } else if (actingPlayer && !actingPlayer.hand && actingPlayer.nearestStation === station.id) {
     say(
       world,
-      `${getItemName(discipline, station.out)}好了，点${spec?.label ?? ""}或按 E 取走`,
+      isAnalysis
+        ? `${spec?.label ?? ""}检测完成，按 E 签发${getItemName(discipline, station.out)}报告`
+        : `${getItemName(discipline, station.out)}好了，点${spec?.label ?? ""}或按 E 取走`,
       "good",
       1.35,
       events,
     );
+  }
+}
+
+function checkSafetyRequirement(
+  world: WorldState,
+  level: LevelDefinition,
+  discipline: DisciplineDefinition,
+  station: StationState,
+  spec: LevelStationSpec,
+  recipe: RecipeDefinition,
+  events: SimEvent[],
+): void {
+  if (!recipe.requiresSafetyStation || !level.hazardsEnabled) return;
+  const safetySt = world.stations[recipe.requiresSafetyStation];
+  if (!safetySt || safetySt.safetyEnabled) return;
+
+  const safetySpec = getStationSpec(level, recipe.requiresSafetyStation);
+  const safetyName = safetySpec?.safetyLabel ?? safetySpec?.label ?? "安全防护开关";
+  const title = `未开启${safetyName}`;
+  const detail = `在未开启${safetyName}的情况下启动了${getItemName(discipline, recipe.output)}工艺，引发挥发暴露/氧化警报！`;
+  const pos = stationFloorPos(level, spec);
+  world.hazardsTriggered++;
+  recordAlertIncident(world, 25, 6, "hazard", title, detail, pos, events, station.id);
+  events.push(
+    {
+      type: "hazardTriggered",
+      hazardId: `safety-bypass-${recipe.id}`,
+      stationId: station.id,
+      kind: "spill",
+      color: recipe.color,
+      damageCost: 0,
+    },
+    { type: "sound", sfx: "alarm" },
+    { type: "shake", intensity: 7, duration: 0.24 },
+  );
+  for (const p of world.players) {
+    if (distance(p, pos) <= 2.2) {
+      damagePlayer(world, level, p, 10, "toxic", title, events, { applyToxicSeconds: 2.5 });
+    }
+  }
+  say(world, `⚠ 未开启${safetyName}！请立即开启防护装置（安全警戒 +25）`, "danger", 2.8, events);
+}
+
+function startLoadedRecipe(
+  world: WorldState,
+  level: LevelDefinition,
+  discipline: DisciplineDefinition,
+  station: StationState,
+  spec: LevelStationSpec,
+  doneRecipe: RecipeDefinition,
+  speedMul: number,
+  events: SimEvent[],
+): void {
+  const dur = doneRecipe.duration / Math.max(1, speedMul);
+  station.activeRecipeId = doneRecipe.id;
+  station.out = doneRecipe.output;
+  station.duration = dur;
+  station.taps = 0;
+  station.heat = 0;
+  if (doneRecipe.requiresBalance) {
+    station.needsBalance = true;
+    station.left = 0;
+    say(world, "样品已装入，空手按 E 放入对称配平管并合盖启动！", "warn", 2.0, events);
+  } else {
+    station.needsBalance = false;
+    station.left = dur;
+    checkSafetyRequirement(world, level, discipline, station, spec, doneRecipe, events);
   }
 }
 
@@ -575,10 +683,20 @@ function deliverOrder(
   _targetOrder: OrderState | undefined,
   throwBonus: number,
   events: SimEvent[],
+  analysisSummary?: string,
 ): number {
   world.streak++;
   world.bestStreak = Math.max(world.bestStreak, world.streak);
   world.completed++;
+
+  if (analysisSummary !== undefined) {
+    events.push({
+      type: "analysisSignedOff",
+      stationId: spec.id,
+      product: item,
+      summary: analysisSummary,
+    });
+  }
 
   const matchedExp = world.experiments.find((e) => !e.completed && e.product === item);
   let checklistJustFinished = false;
@@ -620,31 +738,37 @@ function deliverOrder(
   const itemName = getItemName(discipline, item);
   const doneCount = world.experiments.filter((e) => e.completed).length;
   const labelText = checklistJustFinished
-    ? `全部 ${world.experiments.length} 项实验达成！可查看结题报告，或留下来继续探索与破坏`
-    : matchedExp
-      ? `实验完成 (${doneCount}/${world.experiments.length}) · ${itemName} +${earned}`
-      : throwBonus > 0
-        ? `精准凌空投递 · ${itemName} +${earned}`
-        : `额外样品入库 · ${itemName} +${earned}${milestoneIdx >= 0 ? ` · ${milestoneIdx + 1}★` : ""}`;
-  say(world, labelText, "good", checklistJustFinished ? 3.8 : 1.9, events);
+    ? analysisSummary
+      ? `检测签发（${analysisSummary}）· 全部 ${world.experiments.length} 项实验达成！`
+      : `全部 ${world.experiments.length} 项实验达成！可查看结题报告，或留下来继续探索`
+    : analysisSummary
+      ? `检测签发 (${doneCount}/${world.experiments.length}) · ${analysisSummary} +${earned}`
+      : matchedExp
+        ? `实验完成 (${doneCount}/${world.experiments.length}) · ${itemName} +${earned}`
+        : throwBonus > 0
+          ? `精准凌空投递 · ${itemName} +${earned}`
+          : `额外样品入库 · ${itemName} +${earned}${milestoneIdx >= 0 ? ` · ${milestoneIdx + 1}★` : ""}`;
+  say(world, labelText, "good", checklistJustFinished ? 3.8 : 2.1, events);
 
   const [ax, ay] = spec.anchor;
   events.push(
     { type: "burst", x: ax, y: ay + 4, color: throwBonus > 0 ? "#19a88e" : "#e59a1a", count: 24 },
     {
       type: "floatText",
-      x: ax + (throwBonus > 0 ? 0 : 107),
+      x: ax + (throwBonus > 0 || analysisSummary ? 0 : 107),
       y: ay - 32,
       text: checklistJustFinished
         ? "全套实验达成！"
-        : throwBonus > 0
-          ? `凌空投递 +${earned}`
-          : `+${earned}`,
-      color: throwBonus > 0 ? "#19a88e" : undefined,
+        : analysisSummary
+          ? `签发报告 +${earned}`
+          : throwBonus > 0
+            ? `凌空投递 +${earned}`
+            : `+${earned}`,
+      color: throwBonus > 0 || analysisSummary ? "#19a88e" : undefined,
     },
     { type: "sound", sfx: "ok" },
   );
-  if (level.lab?.layout === "scifi") {
+  if (analysisSummary === undefined && level.lab?.layout === "scifi") {
     world.robotDeliverUntil = world.elapsed + 1.35;
     events.push({ type: "robotDeliver", item }, { type: "sound", sfx: "servo" });
   }
@@ -653,11 +777,25 @@ function deliverOrder(
 }
 
 const EXTINGUISHER_HINT = "左键或按 Q 喷射 CO₂ · 靠近灭火器柜按 E 归位 · 按 G 放下";
+const SAND_HINT = "靠近起火点按 E 或左键/Q 撒沙覆盖灭火 · 靠近消防沙桶按 E 归位 · 按 G 放下";
 
 function nearbyCabinet(level: LevelDefinition, player: PlayerState, radius: number): string {
   return (
     level.stations.find((spec) => {
       if (spec.kind !== "extinguisher") return false;
+      const position = level.lab?.positions[spec.id];
+      return (
+        (position && Math.hypot(player.x - position[0], player.y - position[1]) <= radius) ||
+        spec.docks.some(([x, y]) => Math.hypot(player.x - x, player.y - y) <= radius)
+      );
+    })?.id ?? ""
+  );
+}
+
+function nearbySandBucket(level: LevelDefinition, player: PlayerState, radius: number): string {
+  return (
+    level.stations.find((spec) => {
+      if (spec.kind !== "sand_bucket") return false;
       const position = level.lab?.positions[spec.id];
       return (
         (position && Math.hypot(player.x - position[0], player.y - position[1]) <= radius) ||
@@ -677,10 +815,12 @@ export function interactAtStation(
 ): void {
   if (!canAct(player)) return;
 
-  // Empty-handed players standing right next to a dropped item pick it up cleanly (unless station is ready/processing)
+  // Empty-handed players standing right next to a dropped item pick it up cleanly (unless station is ready/processing/awaiting balance)
   if (!player.hand) {
     const stCheck = stationId ? world.stations[stationId] : undefined;
-    const stationUrgent = Boolean(stCheck && (stCheck.ready || stCheck.left > 0));
+    const stationUrgent = Boolean(
+      stCheck && (stCheck.ready || stCheck.left > 0 || stCheck.needsBalance),
+    );
     if (!stationUrgent && pickupNearbyDroppedItem(world, discipline, player, events)) {
       return;
     }
@@ -690,6 +830,13 @@ export function interactAtStation(
   // Keyboard interaction resolves a concrete target before reaching this path.
   if (player.hand === EXTINGUISHER_ITEM_ID && !stationId) {
     stationId = nearbyCabinet(level, player, 1.85);
+    if (!stationId) {
+      useHeldTool(world, level, discipline, player, events);
+      return;
+    }
+  }
+  if (player.hand === SAND_ITEM_ID && !stationId) {
+    stationId = nearbySandBucket(level, player, 1.85);
     if (!stationId) {
       useHeldTool(world, level, discipline, player, events);
       return;
@@ -717,17 +864,76 @@ export function interactAtStation(
 
   // Handle station on fire first.
   if (station.onFire) {
-    if (player.hand === EXTINGUISHER_ITEM_ID) {
+    if (player.hand === SAND_ITEM_ID) {
+      clearHazardWithSand(world, player, station, spec, events);
+    } else if (player.hand === EXTINGUISHER_ITEM_ID) {
       clearHazardWithExtinguisher(world, player, station, spec, events);
     } else {
-      say(world, `${spec.label}着火了！快去拿灭火器扑灭！`, "danger", 1.8, events);
+      say(
+        world,
+        station.fireKind === "metal"
+          ? `${spec.label}发生金属/高温火情！CO₂ 无效，快去取消防黄沙覆盖扑灭！`
+          : `${spec.label}着火了！快去拿灭火器扑灭！`,
+        "danger",
+        1.8,
+        events,
+      );
       events.push({ type: "sound", sfx: "bad" });
     }
     return;
   }
 
+  // Safety control toggles work frictionlessly whether empty-handed or holding any item/tool
+  if (station.kind === "safety_control") {
+    station.safetyEnabled = !station.safetyEnabled;
+    const label = spec.safetyLabel ?? spec.label;
+    events.push({ type: "sound", sfx: "switch" });
+    say(
+      world,
+      station.safetyEnabled ? `已开启${label}` : `已关闭${label}`,
+      station.safetyEnabled ? "good" : "warn",
+      1.8,
+      events,
+    );
+    return;
+  }
+
   if (player.hand === EXTINGUISHER_ITEM_ID && station.kind !== "extinguisher") {
     say(world, EXTINGUISHER_HINT, "warn", 2.5, events);
+    return;
+  }
+
+  if (player.hand === SAND_ITEM_ID && station.kind !== "sand_bucket") {
+    say(world, SAND_HINT, "warn", 2.2, events);
+    return;
+  }
+
+  if (station.kind === "sand_bucket") {
+    if (!player.hand) {
+      if (station.stock <= 0) {
+        events.push({ type: "sound", sfx: "bad" });
+        say(world, `${spec.label}已空 (0/${station.maxStock})`, "warn", 1.8, events);
+        return;
+      }
+      station.stock--;
+      player.hand = SAND_ITEM_ID;
+      player.handFreshUntil = 0;
+      clearDecanting(player);
+      emitTransfer(world, discipline, player, SAND_ITEM_ID, station.id, true, station.kind, events);
+      events.push({ type: "sound", sfx: "pop" });
+      say(world, "已舀取消防黄沙！靠近金属火或化学火按 E / 左键 / Q 覆盖扑灭", "good", 1.8, events);
+    } else if (player.hand === SAND_ITEM_ID) {
+      station.stock = Math.min(Math.max(6, station.maxStock), station.stock + 1);
+      emitTransfer(world, discipline, player, player.hand, station.id, false, station.kind, events);
+      player.hand = "";
+      player.handFreshUntil = 0;
+      clearDecanting(player);
+      events.push({ type: "sound", sfx: "put" });
+      say(world, "消防黄沙已放回沙桶", "good", 1.4, events);
+    } else {
+      say(world, "先放下手里的样品，才能舀取消防黄沙", "warn", 1.5, events);
+      events.push({ type: "sound", sfx: "bad" });
+    }
     return;
   }
 
@@ -819,6 +1025,29 @@ export function interactAtStation(
         return;
       }
       const produced = station.out;
+      const activeRecipe =
+        (station.activeRecipeId ? discipline.recipes[station.activeRecipeId] : undefined) ??
+        discipline.recipes[produced];
+      station.ready = false;
+      station.needsBalance = false;
+      station.input = [];
+      station.activeRecipeId = null;
+      station.out = "";
+      station.taps = 0;
+      station.heat = 0;
+      station.burnTimer = 0;
+      station.flashUntil = 0;
+
+      if (activeRecipe?.mode === "analysis") {
+        const matchingOrders = world.orders.filter((o) => o.product === produced);
+        const targetOrder =
+          matchingOrders.find((o) => o.id === world.focusOrderId) ?? matchingOrders[0];
+        const summary =
+          activeRecipe.resultSummary ?? `${getItemName(discipline, produced)} 检测确认`;
+        deliverOrder(world, level, discipline, spec, produced, targetOrder, 0, events, summary);
+        return;
+      }
+
       emitTransfer(world, discipline, player, produced, station.id, true, station.kind, events);
       player.hand = produced;
       player.handFreshUntil = 0;
@@ -834,15 +1063,30 @@ export function interactAtStation(
       } else if (level.freshnessBonus && level.freshnessBonus.items.includes(produced)) {
         player.handFreshUntil = world.elapsed + level.freshnessBonus.windowSeconds;
       }
-      station.ready = false;
-      station.input = [];
-      station.activeRecipeId = null;
-      station.out = "";
+      events.push({ type: "sound", sfx: "pop" });
+      return;
+    }
+
+    if (station.needsBalance) {
+      if (player.hand) {
+        say(world, "请先腾出手，空手按 E 放入对称配平管并合盖启动", "warn", 1.7, events);
+        events.push({ type: "sound", sfx: "bad" });
+        return;
+      }
+      const pendingRecipe =
+        (station.activeRecipeId ? discipline.recipes[station.activeRecipeId] : undefined) ??
+        discipline.recipes[station.out];
+      const dur = station.duration > 0 ? station.duration : (pendingRecipe?.duration ?? 4);
+      station.needsBalance = false;
+      station.duration = dur;
+      station.left = dur;
       station.taps = 0;
       station.heat = 0;
-      station.burnTimer = 0;
-      station.flashUntil = 0;
-      events.push({ type: "sound", sfx: "pop" });
+      events.push({ type: "sound", sfx: "ok" });
+      say(world, "已放入对称配平管并合盖启动！", "good", 1.8, events);
+      if (pendingRecipe) {
+        checkSafetyRequirement(world, level, discipline, station, spec, pendingRecipe, events);
+      }
       return;
     }
 
@@ -938,13 +1182,7 @@ export function interactAtStation(
     if (doneRecipe) {
       const speedMul =
         wasHotQuench && level.hotQuenchBonus ? level.hotQuenchBonus.speedMultiplier : 1;
-      const dur = doneRecipe.duration / Math.max(1, speedMul);
-      station.activeRecipeId = doneRecipe.id;
-      station.out = doneRecipe.output;
-      station.duration = dur;
-      station.left = dur;
-      station.taps = 0;
-      station.heat = 0;
+      startLoadedRecipe(world, level, discipline, station, spec, doneRecipe, speedMul, events);
     } else {
       const nextNeeded = remainingNeededItems(matching, station.input);
       if (nextNeeded.length > 0) {
@@ -1196,7 +1434,7 @@ export function throwHeldItem(
     say(world, "手里空空的，拿上试剂或灭火器再按 F 抛掷", "warn", 1.2, events);
     return false;
   }
-  if (player.hand === EXTINGUISHER_ITEM_ID) {
+  if (player.hand === EXTINGUISHER_ITEM_ID || player.hand === SAND_ITEM_ID) {
     return dropHeldItem(world, level, discipline, player, events, true, throwTarget);
   }
   if (!explicitStationId && (throwTarget?.onBench || player.z >= 0.7)) {
@@ -1369,10 +1607,10 @@ function resolveThrownLanding(
       st.damageCount++;
       world.powerOverload = true;
       world.shatteredCount++;
-      const shortCost = Math.round((spec.assetValue ?? 200_000) * 0.55);
-      recordDestruction(
+      const shortSeverity = 50;
+      recordAlertIncident(
         world,
-        shortCost,
+        shortSeverity,
         14,
         "overload",
         "主控电闸短路爆弧",
@@ -1391,13 +1629,13 @@ function resolveThrownLanding(
           y: thrown.to.y,
           color: thrown.color,
           isLiquid: true,
-          cost: shortCost,
+          cost: 0,
         },
         { type: "throwLanded", x: thrown.to.x, y: thrown.to.y, hit: false, color: thrown.color },
       );
       say(
         world,
-        `⚡ 主控电闸被砸短路！全舱跳闸 · 定损 +¥${shortCost.toLocaleString("zh-CN")}`,
+        `⚡ 主控电闸被砸短路！全舱跳闸 · 安全警戒 +${shortSeverity}`,
         "danger",
         2.4,
         events,
@@ -1405,7 +1643,7 @@ function resolveThrownLanding(
       return;
     }
 
-    if (!st.onFire && st.kind === "processor" && st.left <= 0 && !st.ready) {
+    if (!st.onFire && st.kind === "processor" && st.left <= 0 && !st.ready && !st.needsBalance) {
       const candidates = getRecipesForStation(discipline, st.stationType);
       const matching = canAcceptInput(candidates, st.input, thrown.item);
       if (matching.length > 0) {
@@ -1414,12 +1652,7 @@ function resolveThrownLanding(
         awardScore(world, level, 10, events);
         const doneRecipe = findCompletedRecipe(matching, st.input);
         if (doneRecipe) {
-          st.activeRecipeId = doneRecipe.id;
-          st.out = doneRecipe.output;
-          st.duration = doneRecipe.duration;
-          st.left = doneRecipe.duration;
-          st.taps = 0;
-          st.heat = 0;
+          startLoadedRecipe(world, level, discipline, st, spec, doneRecipe, 1, events);
         }
         const [ax, ay] = spec.anchor;
         events.push(
@@ -1428,7 +1661,9 @@ function resolveThrownLanding(
           { type: "floatText", x: ax, y: ay - 36, text: "精准投料 +10", color: "#19a88e" },
           { type: "throwLanded", x: thrown.to.x, y: thrown.to.y, hit: true, color: thrown.color },
         );
-        say(world, `精准投进${spec.label}！+10`, "good", 1.3, events);
+        if (!doneRecipe?.requiresBalance) {
+          say(world, `精准投进${spec.label}！+10`, "good", 1.3, events);
+        }
         return;
       }
       const isDuplicateValidInput = candidates.some((r) => r.inputs.includes(thrown.item));
@@ -1439,15 +1674,19 @@ function resolveThrownLanding(
           return;
         }
       }
-    } else if (!st.onFire && st.kind === "processor" && (st.left > 0 || st.ready)) {
+    } else if (
+      !st.onFire &&
+      st.kind === "processor" &&
+      (st.left > 0 || st.ready || st.needsBalance)
+    ) {
       // Throwing glassware straight at a running or loaded precision instrument damages & disrupts it!
       st.charred = true;
       st.damageCount++;
       world.shatteredCount++;
-      const sabotageCost = Math.round((spec.assetValue ?? 90_000) * 0.22);
-      recordDestruction(
+      const sabotageSeverity = 22;
+      recordAlertIncident(
         world,
-        sabotageCost,
+        sabotageSeverity,
         8,
         "sabotage",
         `砸损${spec.label}`,
@@ -1465,17 +1704,11 @@ function resolveThrownLanding(
           y: thrown.to.y,
           color: thrown.color,
           isLiquid: Boolean(discipline.items[thrown.item]?.pourColor),
-          cost: sabotageCost,
+          cost: 0,
         },
         { type: "throwLanded", x: thrown.to.x, y: thrown.to.y, hit: false, color: thrown.color },
       );
-      say(
-        world,
-        `💥 直接砸中${spec.label}！定损 +¥${sabotageCost.toLocaleString("zh-CN")}`,
-        "danger",
-        2.0,
-        events,
-      );
+      say(world, `💥 直接砸中${spec.label}！安全警戒 +${sabotageSeverity}`, "danger", 2.0, events);
       return;
     } else if (!st.onFire && st.kind === "tray" && !st.stash) {
       st.stash = thrown.item;
@@ -1523,7 +1756,7 @@ function resolveThrownLanding(
   const spillY = safeSpill.y;
   const isLiquid = Boolean(discipline.items[thrown.item]?.pourColor);
   world.shatteredCount++;
-  const shatterCost = isLiquid ? 2_800 : 4_200;
+  const shatterSeverity = isLiquid ? 10 : 12;
   if (isLiquid) {
     world.spills.push({
       id: ++world.spillSeq,
@@ -1536,9 +1769,9 @@ function resolveThrownLanding(
     });
   }
   const itemName = getItemName(discipline, thrown.item);
-  recordDestruction(
+  recordAlertIncident(
     world,
-    shatterCost,
+    shatterSeverity,
     3,
     "shatter",
     `摔碎${itemName}`,
@@ -1554,7 +1787,7 @@ function resolveThrownLanding(
       type: "floatText",
       x: pt.x,
       y: pt.y - 38,
-      text: `+¥${shatterCost.toLocaleString("zh-CN")} 碎瓶！`,
+      text: "碎瓶！",
       color: "#dc2626",
     },
     { type: "shake", intensity: 7, duration: 0.2 },
@@ -1564,17 +1797,11 @@ function resolveThrownLanding(
       y: spillY,
       color: thrown.color,
       isLiquid,
-      cost: shatterCost,
+      cost: 0,
     },
     { type: "throwLanded", x: spillX, y: spillY, hit: false, color: thrown.color },
   );
-  say(
-    world,
-    `💥 摔碎${itemName}！定损 +¥${shatterCost.toLocaleString("zh-CN")}`,
-    "warn",
-    1.6,
-    events,
-  );
+  say(world, `💥 摔碎${itemName}！安全警戒 +${shatterSeverity}`, "warn", 1.6, events);
   if (isLiquid && discipline.items[thrown.item]?.toxic) {
     for (const p of world.players) {
       if (distance(p, { x: spillX, y: spillY }) <= 1.35) {
@@ -1596,9 +1823,23 @@ function interactNearby(
 ): void {
   const nearId = player.nearestStation;
   if (player.hand === EXTINGUISHER_ITEM_ID) {
-    const target = world.stations[nearId]?.onFire ? nearId : nearbyCabinet(level, player, 1.95);
+    const nearSt = world.stations[nearId];
+    const target =
+      nearSt?.onFire || nearSt?.kind === "safety_control"
+        ? nearId
+        : nearbyCabinet(level, player, 1.95);
     if (target) interactAtStation(world, level, discipline, player, target, events);
     else say(world, EXTINGUISHER_HINT, "", 2.5, events);
+    return;
+  }
+  if (player.hand === SAND_ITEM_ID) {
+    const nearSt = world.stations[nearId];
+    const target =
+      nearSt?.onFire || nearSt?.kind === "safety_control"
+        ? nearId
+        : nearbySandBucket(level, player, 1.95);
+    if (target) interactAtStation(world, level, discipline, player, target, events);
+    else say(world, SAND_HINT, "", 2.2, events);
     return;
   }
 
@@ -1745,6 +1986,7 @@ export function stepWorld(
             targetSpec.kind === "processor" &&
             !targetStation.onFire &&
             !targetStation.ready &&
+            !targetStation.needsBalance &&
             targetStation.left <= 0
           ) {
             const recs = getRecipesForStation(discipline, targetStation.stationType);
@@ -1754,20 +1996,26 @@ export function stepWorld(
               events.push({ type: "sound", sfx: "servo" });
               const done = findCompletedRecipe(matching, targetStation.input);
               if (done) {
-                targetStation.activeRecipeId = done.id;
-                targetStation.out = done.output;
-                targetStation.duration = done.duration;
-                targetStation.left = done.duration;
-                targetStation.taps = 0;
-                targetStation.heat = 0;
+                startLoadedRecipe(
+                  world,
+                  level,
+                  discipline,
+                  targetStation,
+                  targetSpec,
+                  done,
+                  1,
+                  events,
+                );
               }
-              say(
-                world,
-                `机械臂已将${getItemName(discipline, transfer.item)}自动送入${targetSpec.label}`,
-                "good",
-                1.5,
-                events,
-              );
+              if (!done?.requiresBalance) {
+                say(
+                  world,
+                  `机械臂已将${getItemName(discipline, transfer.item)}自动送入${targetSpec.label}`,
+                  "good",
+                  1.5,
+                  events,
+                );
+              }
               deliveredOrLoaded = true;
             }
           }
@@ -1834,7 +2082,7 @@ export function stepWorld(
         const eligibleProcs = level.stations.filter((s) => {
           if (s.kind !== "processor") return false;
           const st = world.stations[s.id];
-          if (!st || st.onFire || st.ready || st.left > 0) return false;
+          if (!st || st.onFire || st.ready || st.needsBalance || st.left > 0) return false;
           const recs = getRecipesForStation(discipline, s.stationType);
           return canAcceptInput(recs, st.input, item).length > 0;
         });
@@ -1899,10 +2147,9 @@ export function stepWorld(
       if (station.fireBurnAccum >= 3.5) {
         station.fireBurnAccum -= 3.5;
         const pos = level.lab?.positions[spec.id];
-        const burnCost = Math.round((spec.assetValue ?? 100_000) * 0.14);
-        recordDestruction(
+        recordAlertIncident(
           world,
-          burnCost,
+          12,
           2,
           "fire",
           `${spec.label}持续焚毁`,
@@ -1970,10 +2217,170 @@ export function stepWorld(
   }
   world.firesActive = firesActive;
 
-  // Move & interact players
+  // Move & interact players, then evaluate multi-room tracking & spatial hazards
   for (const player of world.players) {
     const input = inputs[player.id] ?? emptyInput();
     movePlayer(world, level, discipline, player, input, dt, events);
+
+    const nextRoomId = findRoomAt(level.lab?.rooms, player.x, player.y)?.id ?? "";
+    player.currentRoomId = nextRoomId;
+
+    // Domain rule: reverse contamination (carrying blocked items into forbidden clean/pre-PCR rooms)
+    const rc = level.reverseContamination;
+    if (rc) {
+      if (!nextRoomId || !rc.forbiddenRooms.includes(nextRoomId)) {
+        player.lastContaminationRoomId = "";
+      } else if (
+        player.hand &&
+        rc.blockedItems.includes(player.hand) &&
+        player.lastContaminationRoomId !== nextRoomId
+      ) {
+        player.lastContaminationRoomId = nextRoomId;
+        const severity = rc.severity ?? 30;
+        world.hazardsTriggered++;
+        recordAlertIncident(
+          world,
+          severity,
+          8,
+          "contamination",
+          rc.title,
+          rc.detail,
+          { x: player.x, y: player.y },
+          events,
+        );
+        events.push(
+          {
+            type: "hazardTriggered",
+            hazardId: `reverse-contamination-${nextRoomId}`,
+            stationId: nextRoomId,
+            kind: "spill",
+            color: "#84cc16",
+            damageCost: 0,
+          },
+          { type: "sound", sfx: "alarm" },
+          { type: "shake", intensity: 7, duration: 0.25 },
+        );
+        say(world, `☣ ${rc.title}：${rc.detail}`, "danger", 3.0, events);
+      }
+    }
+
+    // Domain rule: ferromagnetic projectile / quench hazard inside NMR shield room
+    const mh = level.magneticHazard;
+    if (mh && nextRoomId === mh.roomId && player.hand && mh.metalItems.includes(player.hand)) {
+      const yankedItem = player.hand;
+      player.hand = "";
+      player.handFreshUntil = 0;
+      clearDecanting(player);
+      player.stun = Math.max(player.stun, 0.8);
+      player.vx = 0;
+      player.vy = 0;
+      player.route = [];
+      player.destination = "";
+      player.dash = 0;
+
+      const targetSpec = getStationSpec(level, mh.targetStationId);
+      const targetPos = targetSpec
+        ? stationFloorPos(level, targetSpec)
+        : { x: player.x, y: player.y };
+      const targetSt = world.stations[mh.targetStationId];
+      if (targetSt) {
+        targetSt.charred = true;
+        targetSt.damageCount++;
+      }
+
+      const dx = targetPos.x - player.x;
+      const dy = targetPos.y - player.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const fullRoom = roomInteriorBounds(level);
+      const landSpot = targetSpec?.docks[0]
+        ? { x: targetSpec.docks[0][0], y: targetSpec.docks[0][1] }
+        : targetPos;
+      const dropX = clamp(landSpot.x, fullRoom.minX, fullRoom.maxX);
+      const dropY = clamp(landSpot.y, fullRoom.minY, fullRoom.maxY);
+      const isExt = yankedItem === EXTINGUISHER_ITEM_ID;
+      const color = isExt
+        ? "#c4382f"
+        : (discipline.items[yankedItem]?.pourColor ??
+          discipline.recipes[yankedItem]?.color ??
+          "#94a3b8");
+      const dropId = ++world.droppedSeq;
+      pushDroppedItem(world, {
+        id: dropId,
+        item: yankedItem,
+        x: dropX,
+        y: dropY,
+        z: 0.95,
+        yaw: Math.atan2(nx, ny),
+        onBench: false,
+        color,
+        isExtinguisher: isExt,
+      });
+
+      const severity = mh.severity ?? 75;
+      world.hazardsTriggered++;
+      recordAlertIncident(
+        world,
+        severity,
+        18,
+        "magnetic",
+        mh.title,
+        mh.detail,
+        targetPos,
+        events,
+        mh.targetStationId,
+      );
+      events.push(
+        {
+          type: "itemDropped",
+          id: dropId,
+          playerId: player.id,
+          item: yankedItem,
+          x: dropX,
+          y: dropY,
+          z: 0.95,
+          vx: nx * 9.5,
+          vy: ny * 9.5,
+          vz: 1.4,
+          thrown: true,
+          isExtinguisher: isExt,
+          color,
+        },
+        {
+          type: "hazardTriggered",
+          hazardId: `magnetic-quench-${mh.roomId}`,
+          stationId: mh.targetStationId,
+          kind: "explosion",
+          color: "#38bdf8",
+          damageCost: 0,
+        },
+        {
+          type: "blastImpulse",
+          x: targetPos.x,
+          y: targetPos.y,
+          z: 1.0,
+          radius: 4.5,
+          strength: 11.0,
+        },
+        { type: "sound", sfx: "explosion" },
+        { type: "shake", intensity: 16, duration: 0.5 },
+      );
+      say(world, `🧲 ${mh.title}！${mh.detail}`, "danger", 3.2, events);
+    }
+  }
+
+  // Smoothly open/close walkable door portals when any player is within 1.85m
+  if (level.lab?.portals) {
+    for (const portal of level.lab.portals) {
+      if (!isPortalWalkable(portal)) continue;
+      const someoneNear = world.players.some(
+        (p) => Math.hypot(p.x - portal.x, p.y - portal.z) <= 1.85,
+      );
+      const cur = world.doorOpen[portal.id] ?? 0;
+      const next = someoneNear ? Math.min(1, cur + dt * 4.5) : Math.max(0, cur - dt * 3.2);
+      world.doorOpen[portal.id] = Math.round(next * 10000) / 10000;
+    }
   }
 
   world.guidance = computeGuidance(world, level, discipline);

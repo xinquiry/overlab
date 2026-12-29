@@ -527,10 +527,11 @@ describe("player HP, burn/toxic damage, rinse healing, and emergency revive", ()
     p1.y = 1.0;
     p1.z = 0.97;
     const downEvents: SimEvent[] = [];
-    const cost = world.damageCost;
+    const pointsBefore = world.alertPoints;
     damagePlayer(world, LEVEL_ORGANIC_01, p1, 200, "burn", "测试致死灼烧", downEvents);
     expect(world.injuryCount).toBe(1);
-    expect(world.damageCost).toBe(cost + 15_000);
+    expect(world.alertPoints).toBe(pointsBefore + 25);
+    expect(world.damageCost).toBe(0);
     expect(p1).toMatchObject({
       hp: 0,
       recoveringTimer: 2.8,

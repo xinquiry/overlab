@@ -1,18 +1,22 @@
 import {
   clearHazardWithExtinguisher,
+  clearHazardWithSand,
   damagePlayer,
   decontaminatePlayer,
-  recordDestruction,
+  recordAlertIncident,
 } from "./hazards.ts";
 import {
   boundedPosition,
   clamp,
+  computeRoomVoidObstacles,
+  computeRoomsBounds,
   distance,
   faceFromVector,
   findPath,
   floorToStage,
   hasLineOfSight,
   isBlocked,
+  isPointInRoomUnion,
 } from "./navigation.ts";
 import type {
   DisciplineDefinition,
@@ -31,6 +35,7 @@ import type {
 } from "./types.ts";
 
 export const EXTINGUISHER_ITEM_ID = "extinguisher";
+export const SAND_ITEM_ID = "fire_sand";
 
 export const COUNTER_HEIGHT = 0.97;
 
@@ -102,6 +107,8 @@ export function createPlayer(id: PlayerId, characterId: string, spawn: Vec2): Pl
     recoveringTimer: 0,
     recoveringDuration: 0,
     recoveringReason: "",
+    currentRoomId: "",
+    lastContaminationRoomId: "",
   };
 }
 
@@ -114,6 +121,7 @@ export function getStationSpec(
 
 export function getItemName(discipline: DisciplineDefinition, itemId: string): string {
   if (itemId === EXTINGUISHER_ITEM_ID) return "灭火器";
+  if (itemId === SAND_ITEM_ID) return "消防黄沙";
   return discipline.items[itemId]?.name ?? itemId;
 }
 
@@ -230,7 +238,8 @@ export function hitsSolidPartition(
 ): boolean {
   return Boolean(
     level.lab?.partitions?.some((part) => {
-      if (part.kind === "low-wall" && playerZ >= 1.15) return false;
+      const lowWallClearZ = part.height !== undefined ? Math.max(0.4, part.height - 0.2) : 1.15;
+      if (part.kind === "low-wall" && playerZ >= lowWallClearZ) return false;
       const pad = PARTITION_PAD;
       return Math.abs(x - part.x) <= part.w / 2 + pad && Math.abs(y - part.z) <= part.d / 2 + pad;
     }),
@@ -247,10 +256,33 @@ function hitsSolidPartitionAt(level: LevelDefinition, x: number, y: number): boo
   );
 }
 
-export function getElevatedWalkBounds(level: LevelDefinition): RoomBounds {
-  const halfW = (level.lab?.roomSize?.width ?? 15.2) / 2 - 0.35;
-  const halfD = (level.lab?.roomSize?.depth ?? 10.6) / 2 - 0.35;
+function rawLabEnvelope(level: LevelDefinition): RoomBounds {
+  const rooms = level.lab?.rooms;
+  if (rooms && rooms.length > 0) {
+    return computeRoomsBounds(rooms);
+  }
+  const halfW = (level.lab?.roomSize?.width ?? 15.2) / 2;
+  const halfD = (level.lab?.roomSize?.depth ?? 10.6) / 2;
   return { minX: -halfW, maxX: halfW, minY: -halfD, maxY: halfD };
+}
+
+export function isInsideRoomUnion(
+  level: LevelDefinition,
+  x: number,
+  y: number,
+  pad = 0.28,
+): boolean {
+  return isPointInRoomUnion(level.lab?.rooms, level.lab?.portals, x, y, pad);
+}
+
+export function getElevatedWalkBounds(level: LevelDefinition): RoomBounds {
+  const env = rawLabEnvelope(level);
+  return {
+    minX: env.minX + 0.35,
+    maxX: env.maxX - 0.35,
+    minY: env.minY + 0.35,
+    maxY: env.maxY - 0.35,
+  };
 }
 
 export function canOccupy(
@@ -260,6 +292,12 @@ export function canOccupy(
   y: number,
 ): boolean {
   if (hitsSolidPartition(level, x, y, player.z)) return false;
+  if (level.lab?.rooms && level.lab.rooms.length > 0) {
+    if (!isInsideRoomUnion(level, x, y, 0.28)) {
+      const curInside = isInsideRoomUnion(level, player.x, player.y, 0.28);
+      if (curInside || !isInsideRoomUnion(level, x, y, 0)) return false;
+    }
+  }
   // Require near-countertop height (0.93m) to enter over a benchtop so a player
   // falling past the edge cannot re-enter mid-air and snap instantaneously up to 0.97m.
   if (player.z >= COUNTER_HEIGHT - 0.04) return true;
@@ -280,8 +318,12 @@ function partitionRects(level: LevelDefinition): ObstacleRect[] {
 }
 
 export function findPlayerPath(level: LevelDefinition, player: PlayerState, target: Vec2): Vec2[] {
-  // The visibility graph needs the cabinet footprints as well as the original aisle obstacles.
-  const obstacles = [...level.obstacles, ...partitionRects(level)];
+  // The visibility graph needs the cabinet footprints, partitions, and exterior room voids.
+  const obstacles = [
+    ...level.obstacles,
+    ...partitionRects(level),
+    ...computeRoomVoidObstacles(level.lab?.rooms, level.lab?.portals, 0.28),
+  ];
   for (const { id, x, z, w, d, angle = 0 } of level.lab?.benches ?? []) {
     const cos = Math.abs(Math.cos(angle));
     const sin = Math.abs(Math.sin(angle));
@@ -301,24 +343,30 @@ export function findPlayerPath(level: LevelDefinition, player: PlayerState, targ
 }
 
 export function roomInteriorBounds(level: LevelDefinition): RoomBounds {
-  const halfW = (level.lab?.roomSize?.width ?? 15.2) / 2 - 0.14;
-  const halfD = (level.lab?.roomSize?.depth ?? 10.6) / 2 - 0.14;
+  const env = rawLabEnvelope(level);
   return {
-    minX: Math.min(level.bounds.minX - 0.8, -halfW),
-    maxX: Math.max(level.bounds.maxX + 0.8, halfW),
-    minY: Math.min(level.bounds.minY - 0.8, -halfD),
-    maxY: Math.max(level.bounds.maxY + 0.8, halfD),
+    minX: Math.min(level.bounds.minX - 0.8, env.minX + 0.14),
+    maxX: Math.max(level.bounds.maxX + 0.8, env.maxX - 0.14),
+    minY: Math.min(level.bounds.minY - 0.8, env.minY + 0.14),
+    maxY: Math.max(level.bounds.maxY + 0.8, env.maxY - 0.14),
   };
 }
 
 function getRoomClampBounds(level: LevelDefinition): RoomBounds {
-  const halfW = level.lab?.roomSize ? level.lab.roomSize.width / 2 - 0.25 : level.bounds.maxX + 1.6;
-  const halfD = level.lab?.roomSize ? level.lab.roomSize.depth / 2 - 0.25 : level.bounds.maxY + 1.6;
+  if (level.lab?.rooms?.length || level.lab?.roomSize) {
+    const env = rawLabEnvelope(level);
+    return {
+      minX: Math.min(level.bounds.minX - 0.8, env.minX + 0.25),
+      maxX: Math.max(level.bounds.maxX + 0.8, env.maxX - 0.25),
+      minY: Math.min(level.bounds.minY - 0.8, env.minY + 0.25),
+      maxY: Math.max(level.bounds.maxY + 0.8, env.maxY - 0.25),
+    };
+  }
   return {
-    minX: Math.min(level.bounds.minX - 0.8, -halfW),
-    maxX: Math.max(level.bounds.maxX + 0.8, halfW),
-    minY: Math.min(level.bounds.minY - 0.8, -halfD),
-    maxY: Math.max(level.bounds.maxY + 0.8, halfD),
+    minX: level.bounds.minX - 1.6,
+    maxX: level.bounds.maxX + 1.6,
+    minY: level.bounds.minY - 1.6,
+    maxY: level.bounds.maxY + 1.6,
   };
 }
 
@@ -591,7 +639,9 @@ export function dropHeldItem(
   const vz = thrown ? (slideBench ? 0.95 : isExtinguisher ? 2.2 : 1.8) : 0;
   const color = isExtinguisher
     ? "#c4382f"
-    : (discipline.items[item]?.pourColor ?? discipline.recipes[item]?.color ?? "#8fd5e8");
+    : item === SAND_ITEM_ID
+      ? "#d9b775"
+      : (discipline.items[item]?.pourColor ?? discipline.recipes[item]?.color ?? "#8fd5e8");
 
   const id = ++world.droppedSeq;
   pushDroppedItem(world, {
@@ -633,9 +683,9 @@ export function dropHeldItem(
 
   if (thrown && isExtinguisher) {
     events.push({ type: "shake", intensity: 5, duration: 0.16 });
-    recordDestruction(
+    recordAlertIncident(
       world,
-      4_500,
+      10,
       2,
       "sabotage",
       "乱扔重型 CO₂ 灭火器",
@@ -728,7 +778,7 @@ export function triggerPlayerSlip(
 
   let droppedItemName: string | undefined;
   const heldBefore = player.hand;
-  if (heldBefore === EXTINGUISHER_ITEM_ID) {
+  if (heldBefore === EXTINGUISHER_ITEM_ID || heldBefore === SAND_ITEM_ID) {
     droppedItemName = heldBefore;
     dropHeldItem(world, level, discipline, player, events, true);
   } else if (heldBefore) {
@@ -768,9 +818,9 @@ export function triggerPlayerSlip(
   player.holdingHeatStation = null;
   world.slipCount++;
 
-  recordDestruction(
+  recordAlertIncident(
     world,
-    1_200,
+    6,
     1,
     "sabotage",
     reason === "ice" ? "液氮冰面重摔滑倒" : "踩中化学残液打滑摔倒",
@@ -815,7 +865,7 @@ export function useHeldTool(
   events: SimEvent[],
 ): boolean {
   if (world.mode !== "running" || !canAct(player)) return false;
-  if (player.hand !== EXTINGUISHER_ITEM_ID) return false;
+  if (player.hand !== EXTINGUISHER_ITEM_ID && player.hand !== SAND_ITEM_ID) return false;
 
   const { fx, fy } = getAimVector(player);
   // A docked fire is reachable even when the camera is facing away.
@@ -836,8 +886,19 @@ export function useHeldTool(
       closest = range;
     }
   }
+
+  if (player.hand === SAND_ITEM_ID) {
+    if (target) {
+      return clearHazardWithSand(world, player, world.stations[target.id]!, target, events);
+    }
+    say(world, "靠近起火仪器按 E 或左键/Q 撒沙覆盖灭火 · 靠近消防沙桶按 E 归位", "", 1.8, events);
+    events.push({ type: "sound", sfx: "tap" });
+    return true;
+  }
+
   if (target) {
-    return clearHazardWithExtinguisher(world, player, world.stations[target.id]!, target, events);
+    clearHazardWithExtinguisher(world, player, world.stations[target.id]!, target, events);
+    return true;
   }
 
   const sprayBounds = roomInteriorBounds(level);
@@ -857,10 +918,10 @@ export function useHeldTool(
     },
     { type: "sound", sfx: "extinguish" },
   );
-  const sprayCost = nearSpill ? 3_800 : 1_800;
-  recordDestruction(
+  const spraySeverity = nearSpill ? 10 : 5;
+  recordAlertIncident(
     world,
-    sprayCost,
+    spraySeverity,
     nearSpill ? 3 : 1.5,
     "spray",
     nearSpill ? "高压干冰吹散化学残液" : "违规乱喷 CO₂ 灭火剂",
@@ -873,8 +934,8 @@ export function useHeldTool(
   say(
     world,
     nearSpill
-      ? `高压 CO₂ 把残液吹散满地！定损 +¥${sprayCost.toLocaleString("zh-CN")}`
-      : `白雾弥漫！违规乱喷 CO₂ 灭火器 · 定损 +¥${sprayCost.toLocaleString("zh-CN")}`,
+      ? `高压 CO₂ 把残液吹散满地！安全警戒 +${spraySeverity}`
+      : `白雾弥漫！违规乱喷 CO₂ 灭火器 · 安全警戒 +${spraySeverity}`,
     "warn",
     1.7,
     events,
@@ -962,6 +1023,7 @@ export function updatePlayerHealth(
         pt.x <= level.bounds.maxX &&
         pt.y >= level.bounds.minY &&
         pt.y <= level.bounds.maxY &&
+        isInsideRoomUnion(level, pt.x, pt.y, 0.28) &&
         !isBlocked(pt.x, pt.y, level.obstacles) &&
         !hitsSolidPartition(level, pt.x, pt.y, 0) &&
         !level.stations.some(

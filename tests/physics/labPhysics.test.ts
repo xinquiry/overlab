@@ -325,4 +325,97 @@ describe("LabPhysicsWorld (cannon-es) & new sandbox freedom mechanics", () => {
     expect(dropped.z).toBeLessThan(0.5);
     expect(dropped.x).toBeLessThan(-0.15);
   });
+
+  it("enforces L-shaped multi-room outer bounds, void colliders, and extended partition kinds/heights in LabPhysicsWorld", () => {
+    const multiRoomLevel = {
+      ...LEVEL_ORGANIC_01,
+      id: "multi-room-physics",
+      lab: {
+        layout: "scifi" as const,
+        rooms: [
+          {
+            id: "west-prep",
+            name: "前处理室",
+            minX: -6,
+            maxX: 0,
+            minZ: -4,
+            maxZ: 4,
+            height: 3.8,
+            role: "prep" as const,
+          },
+          {
+            id: "east-wing",
+            name: "东翼分析室",
+            minX: 0,
+            maxX: 6,
+            minZ: 0,
+            maxZ: 4,
+            height: 4.5,
+            role: "nmr-shield" as const,
+          },
+        ],
+        portals: [
+          {
+            id: "door-main",
+            x: 0,
+            z: 2,
+            orientation: "z" as const,
+            width: 1.6,
+            kind: "mag-shield" as const,
+            fromRoom: "west-prep",
+            toRoom: "east-wing",
+          },
+        ],
+        partitions: [
+          {
+            id: "shield-wall",
+            x: 2.5,
+            z: 2,
+            w: 0.24,
+            d: 2.4,
+            kind: "shielded" as const,
+            height: 3.6,
+          },
+        ],
+        benches: [],
+        positions: {},
+      },
+    };
+
+    const physics = new LabPhysicsWorld(multiRoomLevel);
+    // Throw an item from east-wing north toward the exterior L-notch (x=3, z<0) -> must bounce back into z>=0!
+    physics.spawnDroppedBody(1, {
+      x: 3.0,
+      y: 0.5,
+      z: 0.8,
+      vx: 0,
+      vy: 0.4,
+      vz: -5.5,
+      isExtinguisher: false,
+      thrown: true,
+    });
+    for (let i = 0; i < 45; i++) {
+      physics.step(1 / 60);
+    }
+    const afterNotch = physics.getDroppedTransform(1)!;
+    expect(afterNotch.z).toBeGreaterThanOrEqual(-0.08);
+
+    // Throw an item east into the shielded partition at x=2.5 -> must stay on west side of x=2.5
+    physics.spawnDroppedBody(2, {
+      x: 1.6,
+      y: 0.8,
+      z: 2.0,
+      vx: 5.0,
+      vy: 0.5,
+      vz: 0,
+      isExtinguisher: false,
+      thrown: true,
+    });
+    for (let i = 0; i < 45; i++) {
+      physics.step(1 / 60);
+    }
+    const afterShield = physics.getDroppedTransform(2)!;
+    expect(afterShield.x).toBeLessThan(2.5);
+    physics.dispose();
+  });
 });

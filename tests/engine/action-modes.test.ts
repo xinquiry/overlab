@@ -41,7 +41,8 @@ describe("CO₂ tool use and station interaction", () => {
     expect(useHeldTool(world, level, discipline, player, events)).toBe(true);
     expect(events).toContainEqual(expect.objectContaining({ type: "extinguisherSpray" }));
     expect(world.sprayedCount).toBe(1);
-    expect(world.damageCost).toBe(1800);
+    expect(world.alertPoints).toBe(5);
+    expect(world.damageCost).toBe(0);
     expect(cabinet.stock).toBe(0);
     expect(player.hand).toBe(EXTINGUISHER_ITEM_ID);
   });
@@ -142,7 +143,8 @@ describe("CO₂ tool use and station interaction", () => {
       expect.objectContaining({ type: "extinguisherSpray", targetX: -1.5 }),
     );
     expect(world.sprayedCount).toBe(1);
-    expect(world.damageCost).toBe(1800);
+    expect(world.alertPoints).toBe(5);
+    expect(world.damageCost).toBe(0);
   });
 
   it("ignores tool use once the session ends", () => {

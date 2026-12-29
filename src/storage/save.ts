@@ -7,12 +7,12 @@ export interface LevelProgress {
   stars: number;
   bestStreak: number;
   plays: number;
-  /** Highest GTA-style destruction cost (RMB) recorded in this bay */
-  maxDamageCost?: number;
-  /** Highest alert level (0..5) reached in this bay */
+  /** Highest safety alert level (0..5) reached in this bay */
   maxAlertLevel?: number;
   /** Whether the curated 5-experiment checklist was ever completed in this bay */
   researchCompleted?: boolean;
+  /** @deprecated Legacy RMB field kept only for safe JSON migration */
+  maxDamageCost?: number;
 }
 
 export interface SaveDataV1 {
@@ -76,15 +76,18 @@ export function migrateSaveData(raw: unknown): SaveDataV1 {
       if (UNSAFE_KEYS.has(id) || !entry || typeof entry !== "object" || Array.isArray(entry)) {
         continue;
       }
-      levels[id] = {
+      const migrated: LevelProgress = {
         bestScore: safeFiniteNonNeg(entry.bestScore),
         stars: safeFiniteNonNeg(entry.stars, 3),
         bestStreak: safeFiniteNonNeg(entry.bestStreak),
         plays: safeFiniteNonNeg(entry.plays),
-        maxDamageCost: safeFiniteNonNeg(entry.maxDamageCost),
         maxAlertLevel: safeFiniteNonNeg(entry.maxAlertLevel, 5),
         researchCompleted: Boolean(entry.researchCompleted),
       };
+      if (entry.maxDamageCost !== undefined) {
+        migrated.maxDamageCost = safeFiniteNonNeg(entry.maxDamageCost);
+      }
+      levels[id] = migrated;
     }
   }
 
@@ -134,6 +137,7 @@ export function totalStars(save: SaveDataV1): number {
   return sum;
 }
 
+/** @deprecated Kept temporarily for Phase 2 UI cleanup; alert telemetry uses maxAlertLevel. */
 export function totalMaxDamage(save: SaveDataV1): number {
   let sum = 0;
   for (const progress of Object.values(save.levels)) {
@@ -150,9 +154,10 @@ export function recordLevelResult(
   bestStreak: number,
   accidents: readonly string[],
   sandboxStats?: {
-    damageCost?: number;
     alertLevel?: number;
     researchCompleted?: boolean;
+    /** @deprecated Legacy optional field kept only for temporary caller compatibility */
+    damageCost?: number;
   },
 ): SaveDataV1 {
   const prev = save.levels[levelId] ?? {
@@ -160,7 +165,6 @@ export function recordLevelResult(
     stars: 0,
     bestStreak: 0,
     plays: 0,
-    maxDamageCost: 0,
     maxAlertLevel: 0,
     researchCompleted: false,
   };
@@ -168,23 +172,26 @@ export function recordLevelResult(
   const safeScore = safeFiniteNonNeg(score);
   const safeStars = safeFiniteNonNeg(stars, 3);
   const safeStreak = safeFiniteNonNeg(bestStreak);
-  const safeDamage = safeFiniteNonNeg(sandboxStats?.damageCost);
   const safeAlert = safeFiniteNonNeg(sandboxStats?.alertLevel, 5);
+  const nextEntry: LevelProgress = {
+    bestScore: Math.max(prev.bestScore, safeScore),
+    stars: Math.max(prev.stars, safeStars),
+    bestStreak: Math.max(prev.bestStreak, safeStreak),
+    plays: prev.plays + 1,
+    maxAlertLevel: Math.max(prev.maxAlertLevel ?? 0, safeAlert),
+    researchCompleted: Boolean(prev.researchCompleted || sandboxStats?.researchCompleted),
+  };
+  const nextDamage = Math.max(prev.maxDamageCost ?? 0, safeFiniteNonNeg(sandboxStats?.damageCost));
+  if (nextDamage > 0 || prev.maxDamageCost !== undefined) {
+    nextEntry.maxDamageCost = nextDamage;
+  }
   return {
     ...save,
     lastLevelId: levelId,
     discoveredAccidents: mergedAccidents,
     levels: {
       ...save.levels,
-      [levelId]: {
-        bestScore: Math.max(prev.bestScore, safeScore),
-        stars: Math.max(prev.stars, safeStars),
-        bestStreak: Math.max(prev.bestStreak, safeStreak),
-        plays: prev.plays + 1,
-        maxDamageCost: Math.max(prev.maxDamageCost ?? 0, safeDamage),
-        maxAlertLevel: Math.max(prev.maxAlertLevel ?? 0, safeAlert),
-        researchCompleted: Boolean(prev.researchCompleted || sandboxStats?.researchCompleted),
-      },
+      [levelId]: nextEntry,
     },
   };
 }

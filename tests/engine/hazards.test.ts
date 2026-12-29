@@ -13,7 +13,7 @@ import {
 import type { SimEvent } from "../../src/engine/types.ts";
 
 describe("Stage 01 scientific hazards, GTA-style destruction, and CO2 sandbox mischief", () => {
-  it("ignites flammable amber alcohol in rotavap, logs RMB damage cost, allows free CO2 spray, and cleans spills empty-handed", () => {
+  it("ignites flammable amber alcohol in rotavap, logs alert severity, allows free CO2 spray, and cleans spills empty-handed", () => {
     const world = createWorld(LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, { controlMode: "solo" });
     const events: SimEvent[] = [];
     startWorld(world, events);
@@ -32,7 +32,8 @@ describe("Stage 01 scientific hazards, GTA-style destruction, and CO2 sandbox mi
     expect(world.spills).toHaveLength(1);
     expect(world.spills[0]?.color).toBe(ORGANIC_DISCIPLINE.items.amber!.pourColor);
     expect(p1.stun).toBeGreaterThan(0);
-    expect(world.damageCost).toBeGreaterThanOrEqual(40_000);
+    expect(world.damageCost).toBe(0);
+    expect(world.alertPoints).toBeGreaterThanOrEqual(45);
     expect(world.alertLevel).toBeGreaterThanOrEqual(2);
     expect(world.integrity).toBeLessThan(100);
     expect(world.discoveredAccidents).toContain("organic-amber-ignition");
@@ -59,14 +60,14 @@ describe("Stage 01 scientific hazards, GTA-style destruction, and CO2 sandbox mi
       true,
     );
 
-    // Sandbox mischief: pressing Space with CO2 extinguisher when there is no fire sprays frost mist & adds damage cost!
-    const costBeforeSpray = world.damageCost;
+    // Sandbox mischief: pressing Space with CO2 extinguisher when there is no fire sprays frost mist & raises alert severity!
+    const pointsBeforeSpray = world.alertPoints;
     p1.x = world.spills[0]!.x;
     p1.y = world.spills[0]!.y;
     interactAtStation(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, "", clearEvents);
     expect(world.spills).toHaveLength(1); // CO2 still does NOT clean chemical spills!
     expect(world.sprayedCount).toBe(1);
-    expect(world.damageCost).toBeGreaterThan(costBeforeSpray);
+    expect(world.alertPoints).toBeGreaterThan(pointsBeforeSpray);
     expect(clearEvents.some((e) => e.type === "extinguisherSpray")).toBe(true);
 
     // Return extinguisher to cabinet, then blot the spill empty-handed with absorbent pads
@@ -136,7 +137,8 @@ describe("Stage 01 scientific hazards, GTA-style destruction, and CO2 sandbox mi
     expect(world.stations.rotavap?.onFire).toBe(true);
     expect(world.stations.stirrer?.onFire).toBe(true);
     expect(world.firesActive).toBe(2);
-    expect(world.damageCost).toBeGreaterThan(100_000);
+    expect(world.alertPoints).toBeGreaterThanOrEqual(90);
+    expect(world.alertLevel).toBeGreaterThanOrEqual(3);
     expect(world.discoveredAccidents).toContain("organic-crystal-burnout");
     expect(world.discoveredAccidents).toContain("organic-stirrer-burnout");
   });
@@ -164,14 +166,14 @@ describe("Stage 01 scientific hazards, GTA-style destruction, and CO2 sandbox mi
     expect(p1.holdingHeatStation).toBeNull();
     expect(p1.stun).toBeGreaterThan(0);
 
-    // Dropping solid recrystallized dish shatters glass, logs damage cost, without creating a liquid puddle
+    // Dropping solid recrystallized dish shatters glass, logs alert severity, without creating a liquid puddle
     p1.stun = 0;
     p1.hand = "crystal";
     p1.x = 0.2;
     p1.y = 1.4;
     p1.face = 4;
     const spillsBefore = world.spills.length;
-    const costBefore = world.damageCost;
+    const pointsBefore = world.alertPoints;
     expect(throwHeldItem(world, LEVEL_ORGANIC_01, ORGANIC_DISCIPLINE, p1, events)).toBe(true);
     const shatterEvents: SimEvent[] = [];
     for (let i = 0; i < 30; i++) {
@@ -179,7 +181,7 @@ describe("Stage 01 scientific hazards, GTA-style destruction, and CO2 sandbox mi
     }
     expect(shatterEvents.some((e) => e.type === "glassShatter")).toBe(true);
     expect(world.shatteredCount).toBe(1);
-    expect(world.damageCost).toBeGreaterThan(costBefore);
+    expect(world.alertPoints).toBeGreaterThan(pointsBefore);
     expect(world.spills).toHaveLength(spillsBefore);
   });
 

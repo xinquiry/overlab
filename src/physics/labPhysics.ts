@@ -1,4 +1,5 @@
 import * as CANNON from "cannon-es";
+import { computeRoomVoidObstacles, computeRoomsBounds } from "../engine/navigation.ts";
 import type { LevelDefinition, PlayerId } from "../engine/types.ts";
 
 export interface BodyTransform {
@@ -85,9 +86,39 @@ export class LabPhysicsWorld {
   >();
   private readonly playerBodies = new Map<PlayerId, CANNON.Body>();
   private readonly pendingImpacts: ImpactEvent[] = [];
+  private readonly envBounds: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+    height: number;
+  };
   private accumulator = 0;
 
   constructor(private readonly level: LevelDefinition) {
+    const rooms = level.lab?.rooms;
+    if (rooms && rooms.length > 0) {
+      const b = computeRoomsBounds(rooms);
+      const maxRoomHeight = rooms.reduce((acc, r) => Math.max(acc, r.height ?? 0), 0);
+      this.envBounds = {
+        minX: b.minX,
+        maxX: b.maxX,
+        minZ: b.minY,
+        maxZ: b.maxY,
+        height: Math.max(level.lab?.roomSize?.height ?? 4.1, maxRoomHeight),
+      };
+    } else {
+      const halfW = (level.lab?.roomSize?.width ?? 15.2) / 2;
+      const halfD = (level.lab?.roomSize?.depth ?? 10.6) / 2;
+      this.envBounds = {
+        minX: -halfW,
+        maxX: halfW,
+        minZ: -halfD,
+        maxZ: halfD,
+        height: level.lab?.roomSize?.height ?? 4.1,
+      };
+    }
+
     this.world = new CANNON.World({
       gravity: new CANNON.Vec3(0, -9.82, 0),
     });
@@ -157,19 +188,19 @@ export class LabPhysicsWorld {
     floor.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.addStatic(floor);
 
-    // 2. Room perimeter walls
-    const width = this.level.lab?.roomSize?.width ?? 15.2;
-    const depth = this.level.lab?.roomSize?.depth ?? 10.6;
-    const height = this.level.lab?.roomSize?.height ?? 4.1;
-    const halfW = width / 2;
-    const halfD = depth / 2;
+    // 2. Room perimeter walls (covering union of multi-room zones when defined, or roomSize fallback)
+    const { minX, maxX, minZ, maxZ, height } = this.envBounds;
+    const width = maxX - minX;
+    const depth = maxZ - minZ;
+    const centerX = (minX + maxX) / 2;
+    const centerZ = (minZ + maxZ) / 2;
     const wallThick = 0.4;
 
     const wallSpecs: [number, number, number, number, number, number][] = [
-      [0, height / 2, -halfD - wallThick / 2, width, height, wallThick],
-      [0, height / 2, halfD + wallThick / 2, width, height, wallThick],
-      [-halfW - wallThick / 2, height / 2, 0, wallThick, height, depth],
-      [halfW + wallThick / 2, height / 2, 0, wallThick, height, depth],
+      [centerX, height / 2, minZ - wallThick / 2, width, height, wallThick],
+      [centerX, height / 2, maxZ + wallThick / 2, width, height, wallThick],
+      [minX - wallThick / 2, height / 2, centerZ, wallThick, height, depth],
+      [maxX + wallThick / 2, height / 2, centerZ, wallThick, height, depth],
     ];
     for (const [x, y, z, w, h, d] of wallSpecs) {
       const body = new CANNON.Body({
@@ -179,6 +210,24 @@ export class LabPhysicsWorld {
         shape: new CANNON.Box(new CANNON.Vec3(w / 2, h / 2, d / 2)),
       });
       this.addStatic(body);
+    }
+
+    // 2b. Exterior void colliders for non-rectangular (L-shaped / stepped) multi-room layouts
+    const rooms = this.level.lab?.rooms;
+    if (rooms && rooms.length > 0) {
+      const voids = computeRoomVoidObstacles(rooms, this.level.lab?.portals, 0);
+      for (const v of voids) {
+        const vw = v.maxX - v.minX;
+        const vd = v.maxY - v.minY;
+        if (vw < 0.05 || vd < 0.05) continue;
+        const body = new CANNON.Body({
+          type: CANNON.Body.STATIC,
+          material: this.floorMat,
+          position: new CANNON.Vec3((v.minX + v.maxX) / 2, height / 2, (v.minY + v.maxY) / 2),
+          shape: new CANNON.Box(new CANNON.Vec3(vw / 2, height / 2, vd / 2)),
+        });
+        this.addStatic(body);
+      }
     }
 
     // 3. Architectural benches (top surface at y = COUNTER_HEIGHT)
@@ -195,9 +244,15 @@ export class LabPhysicsWorld {
       this.addStatic(body);
     }
 
-    // 4. Partitions (respecting pass-through opening if defined)
+    // 4. Partitions (respecting extended kinds, custom height, and pass-through openings)
     for (const part of this.level.lab?.partitions ?? []) {
-      const partHeight = part.kind === "low-wall" ? 1.35 : 2.6;
+      const defaultHeight =
+        part.kind === "low-wall"
+          ? 1.35
+          : part.kind === "shielded" || part.kind === "drywall" || part.kind === "cleanroom"
+            ? height
+            : 2.6;
+      const partHeight = part.height ?? defaultHeight;
       if (part.passThroughZ !== undefined) {
         // Upper lintel above the pass-through opening (y = 1.9..partHeight)
         const lintelH = Math.max(0.25, partHeight - 1.9);
@@ -487,8 +542,10 @@ export class LabPhysicsWorld {
     const clampedDt = Math.min(dt, 0.1);
     this.accumulator = Math.min(this.accumulator + clampedDt, FIXED_DT * 3);
     let steps = 0;
-    const halfW = (this.level.lab?.roomSize?.width ?? 15.2) / 2 - 0.14;
-    const halfD = (this.level.lab?.roomSize?.depth ?? 10.6) / 2 - 0.14;
+    const minX = this.envBounds.minX + 0.14;
+    const maxX = this.envBounds.maxX - 0.14;
+    const minZ = this.envBounds.minZ + 0.14;
+    const maxZ = this.envBounds.maxZ - 0.14;
     while (this.accumulator >= FIXED_DT && steps < 3) {
       this.world.step(FIXED_DT);
       // Guard against tunnelling through the room walls beyond the benches.
@@ -503,9 +560,9 @@ export class LabPhysicsWorld {
         }
         if (body.sleepState === CANNON.Body.SLEEPING) continue;
         body.updateAABB();
-        const x = Math.max(-halfW, Math.min(halfW, p.x));
+        const x = Math.max(minX, Math.min(maxX, p.x));
         const y = body.aabb.lowerBound.y < 0 ? p.y - body.aabb.lowerBound.y : p.y;
-        const z = Math.max(-halfD, Math.min(halfD, p.z));
+        const z = Math.max(minZ, Math.min(maxZ, p.z));
         if (x !== p.x) body.velocity.x *= -0.28;
         if (y !== p.y && body.velocity.y < 0) body.velocity.y *= -0.2;
         if (z !== p.z) body.velocity.z *= -0.28;

@@ -20,20 +20,20 @@ import type {
 } from "./types.ts";
 
 export const ALERT_THRESHOLDS: readonly [number, number, number, number, number] = [
-  5_000, 40_000, 150_000, 400_000, 800_000,
+  15, 45, 90, 150, 220,
 ];
 
-export function computeAlertLevel(damageCost: number): 0 | 1 | 2 | 3 | 4 | 5 {
+export function computeAlertLevel(alertPoints: number): 0 | 1 | 2 | 3 | 4 | 5 {
   let level = 0;
   for (const threshold of ALERT_THRESHOLDS) {
-    if (damageCost >= threshold) level++;
+    if (alertPoints >= threshold) level++;
   }
   return level as 0 | 1 | 2 | 3 | 4 | 5;
 }
 
-export function recordDestruction(
+export function recordAlertIncident(
   world: WorldState,
-  cost: number,
+  severity: number,
   integrityLoss: number,
   kind: IncidentKind,
   title: string,
@@ -42,18 +42,20 @@ export function recordDestruction(
   events: SimEvent[],
   stationId?: string,
 ): void {
-  const safeCost = Math.max(0, Math.round(cost));
+  const safeSeverity = Math.max(0, Math.round(severity));
   const prevAlert = world.alertLevel;
-  world.damageCost += safeCost;
+  world.alertPoints += safeSeverity;
+  world.damageCost = 0;
   world.integrity = Math.max(0, Math.round((world.integrity - integrityLoss) * 10) / 10);
-  world.alertLevel = computeAlertLevel(world.damageCost);
+  world.alertLevel = computeAlertLevel(world.alertPoints);
 
   world.incidents.push({
     id: ++world.incidentSeq,
     time: world.elapsed,
     title,
     detail,
-    cost: safeCost,
+    severity: safeSeverity,
+    cost: 0,
     kind,
     stationId,
   });
@@ -63,8 +65,10 @@ export function recordDestruction(
 
   events.push({
     type: "damageAdded",
-    cost: safeCost,
-    totalCost: world.damageCost,
+    cost: 0,
+    totalCost: 0,
+    severity: safeSeverity,
+    totalAlertPoints: world.alertPoints,
     alertLevel: world.alertLevel,
     label: title,
     kind,
@@ -76,7 +80,8 @@ export function recordDestruction(
     events.push({
       type: "alertLevelChanged",
       level: world.alertLevel,
-      totalCost: world.damageCost,
+      totalCost: 0,
+      totalAlertPoints: world.alertPoints,
     });
     if (world.alertLevel >= 3) {
       events.push({ type: "sound", sfx: "alarm" });
@@ -85,10 +90,26 @@ export function recordDestruction(
       world.lockdownTriggered = true;
       events.push({
         type: "lockdownTriggered",
-        damageCost: world.damageCost,
+        damageCost: 0,
+        alertPoints: world.alertPoints,
       });
     }
   }
+}
+
+/** @deprecated Delegates to recordAlertIncident; kept temporarily for backward compatibility. */
+export function recordDestruction(
+  world: WorldState,
+  severity: number,
+  integrityLoss: number,
+  kind: IncidentKind,
+  title: string,
+  detail: string,
+  pos: { x: number; y: number },
+  events: SimEvent[],
+  stationId?: string,
+): void {
+  recordAlertIncident(world, severity, integrityLoss, kind, title, detail, pos, events, stationId);
 }
 
 export function findWrongInputHazard(
@@ -123,16 +144,12 @@ export function findStationHazardByTrigger(
   );
 }
 
-function estimateHazardDamageCost(
-  hazard: HazardReactionDefinition,
-  spec: LevelStationSpec,
-): number {
-  if (hazard.damageCost !== undefined) return hazard.damageCost;
-  const asset = spec.assetValue ?? 80_000;
-  if (hazard.effect === "explosion") return Math.round(asset * 0.65);
-  if (hazard.effect === "fire" || hazard.startsFire) return Math.round(asset * 0.45);
-  if (hazard.effect === "foam") return Math.round(asset * 0.25);
-  return Math.round(asset * 0.15);
+function estimateHazardSeverity(hazard: HazardReactionDefinition): number {
+  if (hazard.severity !== undefined) return hazard.severity;
+  if (hazard.effect === "explosion") return 65;
+  if (hazard.effect === "fire" || hazard.startsFire) return 45;
+  if (hazard.effect === "foam") return 25;
+  return 15;
 }
 
 const TREATMENT_DURATION = 2.8;
@@ -253,9 +270,9 @@ export function damagePlayer(
       kind === "burn"
         ? "实验员因高温灼伤倒地，启动紧急救治。"
         : "实验员因有毒物质侵蚀倒地，启动紧急洗消救治。";
-    recordDestruction(
+    recordAlertIncident(
       world,
-      15_000,
+      25,
       6,
       "hazard",
       injuryTitle,
@@ -332,12 +349,14 @@ export function triggerHazard(
   station.out = "";
   station.left = 0;
   station.ready = false;
+  station.needsBalance = false;
   station.taps = 0;
   station.heat = 0;
   station.burnTimer = 0;
 
   if (hazard.startsFire || hazard.effect === "fire") {
     station.onFire = true;
+    station.fireKind = hazard.fireKind ?? "chemical";
     station.charred = true;
   }
   if (hazard.effect === "explosion") {
@@ -376,12 +395,12 @@ export function triggerHazard(
     });
   }
 
-  const damageCost = estimateHazardDamageCost(hazard, spec);
+  const severity = estimateHazardSeverity(hazard);
   const integrityLoss =
     hazard.effect === "explosion" ? 14 : hazard.startsFire || hazard.effect === "fire" ? 10 : 7;
-  recordDestruction(
+  recordAlertIncident(
     world,
-    damageCost,
+    severity,
     integrityLoss,
     hazard.effect === "fire" ? "fire" : "hazard",
     hazard.name,
@@ -453,7 +472,7 @@ export function triggerHazard(
     stationId: station.id,
     kind: hazard.effect,
     color: resolvedColor,
-    damageCost,
+    damageCost: 0,
   });
   events.push({
     type: "sound",
@@ -496,13 +515,16 @@ export function triggerHazard(
     type: "floatText",
     x: ax,
     y: ay - 24,
-    text: `+¥${damageCost.toLocaleString("zh-CN")} ${hazard.name}`,
+    text: `⚠ ${hazard.name}`,
     color: "#dc2626",
   });
 
-  const msg = `${hazard.name}！定损 +¥${damageCost.toLocaleString("zh-CN")}${
-    station.onFire ? " · 可取 CO₂ 灭火或放任其继续燃烧" : ""
-  }`;
+  const fireTip = station.onFire
+    ? station.fireKind === "metal"
+      ? " · 金属/高温火情！请取消防黄沙覆盖扑灭"
+      : " · 可取 CO₂ 灭火器或消防黄沙扑灭"
+    : "";
+  const msg = `${hazard.name}！安全警戒 +${severity}${fireTip}`;
   world.message = { text: msg, tone: "danger", until: world.elapsed + 3.0 };
   events.push({ type: "message", text: msg, tone: "danger", duration: 3.0 });
 
@@ -540,7 +562,15 @@ export function clearHazardWithExtinguisher(
   events: SimEvent[],
 ): boolean {
   if (player.recoveringTimer > 0 || !station.onFire) return false;
+  if (station.fireKind === "metal") {
+    events.push({ type: "sound", sfx: "bad" }, { type: "shake", intensity: 5, duration: 0.18 });
+    const msg = "CO₂ 灭火器对活泼金属/高温火无效！请改用消防黄沙覆盖扑灭！";
+    world.message = { text: msg, tone: "danger", until: world.elapsed + 2.4 };
+    events.push({ type: "message", text: msg, tone: "danger", duration: 2.4 });
+    return false;
+  }
   station.onFire = false;
+  station.fireKind = undefined;
   station.fireBurnAccum = 0;
   station.flashUntil = world.elapsed + 0.55;
   world.hazardsCleared++;
@@ -554,6 +584,35 @@ export function clearHazardWithExtinguisher(
   const msg = `火势已扑灭，${spec.label}已恢复可用`;
   world.message = { text: msg, tone: "good", until: world.elapsed + 1.8 };
   events.push({ type: "message", text: msg, tone: "good", duration: 1.8 });
+  return true;
+}
+
+export function clearHazardWithSand(
+  world: WorldState,
+  player: PlayerState,
+  station: StationState,
+  spec: LevelStationSpec,
+  events: SimEvent[],
+): boolean {
+  if (player.recoveringTimer > 0 || !station.onFire) return false;
+  const wasMetal = station.fireKind === "metal";
+  station.onFire = false;
+  station.fireKind = undefined;
+  station.fireBurnAccum = 0;
+  station.flashUntil = world.elapsed + 0.55;
+  world.hazardsCleared++;
+  world.integrity = Math.min(100, Math.round((world.integrity + 3.5) * 10) / 10);
+  player.bump = 0.22;
+
+  const [ax, ay] = spec.anchor;
+  events.push({ type: "hazardCleared", stationId: station.id });
+  events.push({ type: "sound", sfx: "extinguish" });
+  events.push({ type: "burst", x: ax, y: ay, color: "#e5c17b", count: 26 });
+  const msg = wasMetal
+    ? `消防黄沙有效隔绝氧气，${spec.label}金属火已扑灭`
+    : `消防黄沙已覆盖扑灭火势，${spec.label}已恢复可用`;
+  world.message = { text: msg, tone: "good", until: world.elapsed + 1.9 };
+  events.push({ type: "message", text: msg, tone: "good", duration: 1.9 });
   return true;
 }
 

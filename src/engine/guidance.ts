@@ -1,4 +1,9 @@
-import { EXTINGUISHER_ITEM_ID, getItemName, getStationSpec } from "./playerActions.ts";
+import {
+  EXTINGUISHER_ITEM_ID,
+  SAND_ITEM_ID,
+  getItemName,
+  getStationSpec,
+} from "./playerActions.ts";
 import type {
   DisciplineDefinition,
   GuidanceState,
@@ -80,8 +85,49 @@ function emergencyGuidance(
 ): GuidanceState | undefined {
   const burningStation = Object.values(world.stations).find((s) => s.onFire);
   if (burningStation) {
-    if (player.hand === EXTINGUISHER_ITEM_ID) {
-      const burnSpec = getStationSpec(level, burningStation.id);
+    const burnSpec = getStationSpec(level, burningStation.id);
+    if (burningStation.fireKind === "metal") {
+      if (player.hand === SAND_ITEM_ID) {
+        return {
+          targetStationId: burningStation.id,
+          text: `快用消防黄沙覆盖扑灭${burnSpec?.label ?? "起火点"}的金属火！`,
+          iconKey: "",
+        };
+      }
+      if (player.hand === EXTINGUISHER_ITEM_ID) {
+        const extSpec = level.stations.find((s) => s.kind === "extinguisher");
+        if (extSpec) {
+          return {
+            targetStationId: extSpec.id,
+            text: "金属/高温火 CO₂ 无效！先放回灭火器再去取消防黄沙",
+            iconKey: player.hand,
+          };
+        }
+      }
+      if (player.hand) {
+        const freeTray = level.stations.find(
+          (s) => s.kind === "tray" && !world.stations[s.id]?.stash,
+        );
+        const dropSpot = freeTray ?? level.stations.find((s) => s.kind === "bin");
+        if (dropSpot) {
+          return {
+            targetStationId: dropSpot.id,
+            text: `金属/高温火情！先去${dropSpot.label}腾出手取消防黄沙`,
+            iconKey: player.hand,
+          };
+        }
+      }
+      const sandSpec = level.stations.find((s) => s.kind === "sand_bucket");
+      if (sandSpec) {
+        return {
+          targetStationId: sandSpec.id,
+          text: "金属/高温火情！CO₂ 无效，先去取消防黄沙",
+          iconKey: "",
+        };
+      }
+    }
+
+    if (player.hand === EXTINGUISHER_ITEM_ID || player.hand === SAND_ITEM_ID) {
       return {
         targetStationId: burningStation.id,
         text: `快去扑灭${burnSpec?.label ?? "起火点"}的火！`,
@@ -131,12 +177,28 @@ function emergencyGuidance(
         iconKey: "",
       };
     }
+    const sandSpec = level.stations.find((s) => s.kind === "sand_bucket");
+    if (sandSpec) {
+      return {
+        targetStationId: sandSpec.id,
+        text: "仪器着火了！先去取消防黄沙",
+        iconKey: "",
+      };
+    }
   }
 
   if (player.hand === EXTINGUISHER_ITEM_ID) {
     return {
       targetStationId: level.stations.find((s) => s.kind === "extinguisher")?.id ?? "",
       text: "靠近灭火器柜按 E 归位 · 按 G 放下",
+      iconKey: player.hand,
+    };
+  }
+
+  if (player.hand === SAND_ITEM_ID) {
+    return {
+      targetStationId: level.stations.find((s) => s.kind === "sand_bucket")?.id ?? "",
+      text: "靠近消防沙桶按 E 归位 · 按 G 放下",
       iconKey: player.hand,
     };
   }
@@ -187,31 +249,54 @@ function resolveOrderTarget(
 ): string {
   const processorFor = (recipe: RecipeDefinition) =>
     level.stations.find((s) => s.kind === "processor" && s.stationType === recipe.stationType);
+  const missingSafetyFor = (recipe: RecipeDefinition): string => {
+    if (!recipe.requiresSafetyStation) return "";
+    const safetySt = world.stations[recipe.requiresSafetyStation];
+    return safetySt && !safetySt.safetyEnabled ? safetySt.id : "";
+  };
+
   if (player.hand) {
     const delivery = level.stations.find((s) => s.kind === "deliver");
     if (delivery && world.orders.some((o) => o.product === player.hand)) {
       const next = Object.values(discipline.recipes).find(
         (r) => r.output === product && r.inputs.includes(player.hand),
       );
+      if (next) {
+        const safetyId = missingSafetyFor(next);
+        if (safetyId) return safetyId;
+      }
       const processor = next && processorFor(next);
       const state = processor && world.stations[processor.id];
-      return state && !state.ready && state.left <= 0 && !state.onFire ? state.id : delivery.id;
+      return state && !state.ready && !state.needsBalance && state.left <= 0 && !state.onFire
+        ? state.id
+        : delivery.id;
     }
 
     const processor = level.stations.find((spec) => {
       if (spec.kind !== "processor") return false;
       const state = world.stations[spec.id];
-      if (!state || state.onFire) return false;
+      if (!state || state.onFire || state.ready || state.needsBalance || state.left > 0) {
+        return false;
+      }
       const recipes = getRecipesForStation(discipline, spec.stationType);
       return canAcceptInput(recipes, state.input, player.hand).length > 0;
     });
-    const state = processor && world.stations[processor.id];
-    if (state && !state.ready && state.left <= 0) return state.id;
+    if (processor) {
+      const state = world.stations[processor.id]!;
+      const recipes = getRecipesForStation(discipline, processor.stationType);
+      const matching = canAcceptInput(recipes, state.input, player.hand);
+      const targetRecipe = matching.find((r) => r.output === product) ?? matching[0];
+      if (targetRecipe) {
+        const safetyId = missingSafetyFor(targetRecipe);
+        if (safetyId) return safetyId;
+      }
+      return state.id;
+    }
     const tray = level.stations.find((s) => s.kind === "tray" && !world.stations[s.id]?.stash);
     return tray?.id ?? level.stations.find((s) => s.kind === "bin")?.id ?? "";
   }
 
-  // Work back from the requested product to the first missing ingredient.
+  // Work back from the requested product to the first missing ingredient or safety toggle.
   const sourceFor = (item: string) =>
     level.stations.find((s) => s.kind === "source" && s.providesItem === item)?.id ?? "";
   const resolveStep = (item: string, depth = 0): string => {
@@ -220,10 +305,14 @@ function resolveOrderTarget(
     if (tray) return tray.id;
     const recipe = discipline.recipes[item];
     if (!recipe) return sourceFor(item);
+    const safetyId = missingSafetyFor(recipe);
+    if (safetyId) return safetyId;
     const processor = processorFor(recipe);
     const state = processor && world.stations[processor.id];
     if (state) {
-      if ((state.ready || state.left > 0) && state.out === item) return state.id;
+      if ((state.ready || state.needsBalance || state.left > 0) && state.out === item) {
+        return state.id;
+      }
       const missing = recipe.inputs.find((input) => !state.input.includes(input));
       if (missing) return resolveStep(missing, depth + 1);
     }
@@ -251,7 +340,7 @@ export function computeGuidance(
           Object.values(world.stations).some(
             (s) =>
               (s.kind === "tray" && s.stash === o.product) ||
-              (s.kind === "processor" && s.ready && s.out === o.product),
+              (s.kind === "processor" && (s.ready || s.needsBalance) && s.out === o.product),
           ),
         )
       : undefined) ??
@@ -264,7 +353,11 @@ export function computeGuidance(
   const targetState = targetId ? world.stations[targetId] : undefined;
   let text = "";
 
-  if (targetState?.kind === "tray") {
+  if (targetState?.kind === "safety_control") {
+    text = `先去开启${targetSpec?.safetyLabel ?? targetSpec?.label ?? "安全防护开关"}`;
+  } else if (targetState?.kind === "sand_bucket") {
+    text = `去${targetSpec?.label ?? "消防沙桶"}舀取消防黄沙`;
+  } else if (targetState?.kind === "tray") {
     text = player.hand
       ? `先把${getItemName(discipline, player.hand)}放到${targetSpec?.label}`
       : `去${targetSpec?.label}取走${getItemName(discipline, targetState.stash)}`;
@@ -274,7 +367,15 @@ export function computeGuidance(
     text = `把${getItemName(discipline, player.hand)}送到${targetSpec?.label ?? "机械臂交付"}`;
   } else if (targetState?.kind === "processor") {
     if (targetState.ready) {
-      text = `去${targetSpec?.label ?? ""}取走${getItemName(discipline, targetState.out)}`;
+      const readyRecipe =
+        (targetState.activeRecipeId ? discipline.recipes[targetState.activeRecipeId] : undefined) ??
+        discipline.recipes[targetState.out];
+      text =
+        readyRecipe?.mode === "analysis"
+          ? `去${targetSpec?.label ?? ""}按 E 签发${getItemName(discipline, targetState.out)}检测报告`
+          : `去${targetSpec?.label ?? ""}取走${getItemName(discipline, targetState.out)}`;
+    } else if (targetState.needsBalance) {
+      text = `空手按 E 为${targetSpec?.label ?? "离心机"}放入配平管并启动`;
     } else if (targetState.left > 0) {
       text = `${targetSpec?.label ?? ""}还需 ${Math.ceil(targetState.left)} 秒，也可先做别单`;
     } else {

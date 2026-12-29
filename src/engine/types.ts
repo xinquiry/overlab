@@ -7,11 +7,38 @@ export type StationKind =
   | "bin"
   | "tray"
   | "extinguisher"
-  | "breaker";
+  | "breaker"
+  | "safety_control"
+  | "sand_bucket";
 export type HazardKind = "explosion" | "fire" | "spill" | "foam";
 export type MessageTone = "" | "good" | "warn" | "danger";
-export type IncidentKind = "shatter" | "hazard" | "fire" | "spray" | "sabotage" | "overload";
+export type IncidentKind =
+  | "shatter"
+  | "hazard"
+  | "fire"
+  | "spray"
+  | "sabotage"
+  | "overload"
+  | "contamination"
+  | "magnetic";
 export type RoomArchitecturePreset = "atrium" | "split-kiln" | "cleanroom-suite" | "radial-hub";
+export type RoomRole =
+  | "prep"
+  | "synthesis"
+  | "kiln"
+  | "cryo"
+  | "cleanroom"
+  | "pcr"
+  | "corridor"
+  | "nmr-shield"
+  | "airlock";
+export type RoomLightingPreset =
+  | "daylight"
+  | "warm-industrial"
+  | "sterile-cool"
+  | "darkroom"
+  | "night-hub";
+export type PortalKind = "sliding-glass" | "fire-door" | "airlock" | "pass-through" | "mag-shield";
 
 export interface Vec2 {
   x: number;
@@ -51,13 +78,42 @@ export interface BenchSpec {
   angle?: number;
 }
 
+export interface RoomZoneSpec {
+  id: string;
+  name: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height?: number;
+  role: RoomRole;
+  lighting?: RoomLightingPreset;
+  floorColor?: string;
+  wallColor?: string;
+  ambientHazard?: "magnetic" | "sterile-only" | "fume-zone";
+  hasNorthWindow?: boolean;
+}
+
+export interface DoorPortalSpec {
+  id: string;
+  x: number;
+  z: number;
+  orientation: "x" | "z";
+  width: number;
+  kind: PortalKind;
+  fromRoom: string;
+  toRoom: string;
+  walkable?: boolean;
+}
+
 export interface PartitionSpec {
   id: string;
   x: number;
   z: number;
   w: number;
   d: number;
-  kind: "glass" | "refractory" | "low-wall";
+  kind: "glass" | "refractory" | "low-wall" | "cleanroom" | "shielded" | "drywall";
+  height?: number;
   passThroughZ?: number;
 }
 
@@ -83,6 +139,8 @@ export interface IncidentEntry {
   time: number;
   title: string;
   detail: string;
+  severity: number;
+  /** @deprecated Kept as 0 during Phase 2 UI cleanup */
   cost: number;
   kind: IncidentKind;
   stationId?: string;
@@ -169,6 +227,10 @@ export interface RecipeDefinition {
   why: string;
   extraOrderLife?: number;
   volatile?: boolean;
+  mode?: "synthesis" | "analysis";
+  requiresSafetyStation?: string;
+  requiresBalance?: boolean;
+  resultSummary?: string;
 }
 
 export type HazardTrigger =
@@ -199,7 +261,11 @@ export interface HazardReactionDefinition {
   startsFire: boolean;
   createsSpill?: boolean;
   scorePenalty: number;
-  /** Optional explicit RMB equipment damage valuation for this incident */
+  /** Alert severity points (defaults: explosion=65, fire=45, foam=25, spill=15) */
+  severity?: number;
+  /** Fire classification (metal fires resist CO2 and require fire_sand) */
+  fireKind?: "chemical" | "metal";
+  /** @deprecated Legacy RMB field kept only for temporary content compatibility */
   damageCost?: number;
 }
 
@@ -231,10 +297,14 @@ export interface LevelStationSpec {
   face?: number;
   sign?: string;
   tint?: string;
-  /** Approximate RMB value of the instrument/station for damage invoices */
+  /** @deprecated Legacy RMB field kept only for temporary content compatibility */
   assetValue?: number;
   /** Initial finite bottle/dose stock for source stations (defaults to 6) */
   initialStock?: number;
+  /** Initial enabled state for safety_control stations (defaults to false) */
+  initialSafetyEnabled?: boolean;
+  /** Display label for safety_control toggles (e.g. "通风橱排风") */
+  safetyLabel?: string;
 }
 
 export interface LevelVisualTheme {
@@ -267,6 +337,8 @@ export interface LevelDefinition {
     bayPreset?: BayPresetId;
     architecture?: RoomArchitecturePreset;
     roomSize?: { width: number; depth: number; height?: number };
+    rooms?: RoomZoneSpec[];
+    portals?: DoorPortalSpec[];
     benches?: BenchSpec[];
     partitions?: PartitionSpec[];
     positions: Record<string, [number, number]>;
@@ -322,6 +394,23 @@ export interface LevelDefinition {
     overclockSeconds: number;
     overclockMultiplier: number;
     resetBonus: number;
+  };
+  /** Domain rule: carrying blocked items into forbidden rooms triggers a one-shot contamination alert */
+  reverseContamination?: {
+    blockedItems: string[];
+    forbiddenRooms: string[];
+    title: string;
+    detail: string;
+    severity?: number;
+  };
+  /** Domain rule: carrying ferromagnetic metal items into an NMR shield room yanks them to the magnet */
+  magneticHazard?: {
+    roomId: string;
+    metalItems: string[];
+    targetStationId: string;
+    title: string;
+    detail: string;
+    severity?: number;
   };
 }
 
@@ -408,6 +497,10 @@ export interface PlayerState {
   recoveringDuration: number;
   /** Cause of current emergency treatment */
   recoveringReason: "" | "burn" | "toxic";
+  /** ID of the RoomZoneSpec currently containing the player (or "" if none) */
+  currentRoomId: string;
+  /** Tracks the last forbidden room that triggered a reverse-contamination alert until exited */
+  lastContaminationRoomId: string;
 }
 
 export interface StationState {
@@ -425,6 +518,7 @@ export interface StationState {
   flashUntil: number;
   stash: string;
   onFire: boolean;
+  fireKind?: "chemical" | "metal";
   burnTimer: number;
   /** Ongoing fire tick accumulator for passive burn damage escalation */
   fireBurnAccum: number;
@@ -432,10 +526,14 @@ export interface StationState {
   charred: boolean;
   /** Count of destructive events suffered by this station */
   damageCount: number;
-  /** Remaining finite reagent stock for source stations (0 when depleted or non-source) */
+  /** Remaining finite reagent stock for source/tool stations (0 when depleted or non-stock) */
   stock: number;
-  /** Maximum reagent capacity for source stations (0 for non-source) */
+  /** Maximum reagent capacity for source/tool stations (0 for non-stock) */
   maxStock: number;
+  /** Whether a safety_control station is currently enabled */
+  safetyEnabled: boolean;
+  /** Whether a processor with requiresBalance is awaiting empty-handed counterbalance */
+  needsBalance: boolean;
 }
 
 export interface FloorSpill {
@@ -595,9 +693,17 @@ export type SimEvent =
       damageCost: number;
     }
   | {
+      type: "analysisSignedOff";
+      stationId: string;
+      product: string;
+      summary: string;
+    }
+  | {
       type: "damageAdded";
       cost: number;
       totalCost: number;
+      severity?: number;
+      totalAlertPoints?: number;
       alertLevel: 0 | 1 | 2 | 3 | 4 | 5;
       label: string;
       kind: IncidentKind;
@@ -608,10 +714,12 @@ export type SimEvent =
       type: "alertLevelChanged";
       level: 0 | 1 | 2 | 3 | 4 | 5;
       totalCost: number;
+      totalAlertPoints?: number;
     }
   | {
       type: "lockdownTriggered";
       damageCost: number;
+      alertPoints?: number;
     }
   | {
       type: "extinguisherSpray";
@@ -753,7 +861,9 @@ export interface WorldState {
   /** Curated 5-experiment sandbox checklist */
   experiments: ExperimentTaskState[];
   researchCompleted: boolean;
-  /** GTA-style destruction & chaos telemetry */
+  /** Alert-only safety & incident telemetry */
+  alertPoints: number;
+  /** @deprecated Kept as 0 during Phase 2 UI cleanup */
   damageCost: number;
   alertLevel: 0 | 1 | 2 | 3 | 4 | 5;
   integrity: number;
@@ -764,6 +874,8 @@ export interface WorldState {
   firesActive: number;
   lockdownTriggered: boolean;
   incidents: IncidentEntry[];
+  /** Walkable door portal open fraction (0 = closed, 1 = open) */
+  doorOpen: Record<string, number>;
   /** Physical items dropped or placed freely anywhere in the laboratory */
   droppedItems: DroppedItemState[];
   /** Active order projections synchronized with incomplete checklist experiments */
