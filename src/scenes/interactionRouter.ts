@@ -233,7 +233,9 @@ export function routeLockedFirstPersonClick(
 
   const aimedStationId = pick?.kind === "station" ? pick.stationId : "";
   const aimedSt = aimedStationId ? stations[aimedStationId] : undefined;
-  const aimedUrgent = Boolean(aimedSt && (aimedSt.ready || aimedSt.left > 0));
+  const aimedUrgent = Boolean(
+    aimedSt && (aimedSt.ready || aimedSt.left > 0 || aimedSt.needsBalance),
+  );
 
   if (
     !activePlayer.hand &&
